@@ -1,4 +1,14 @@
 use super::*;
+use std::path::{Path, PathBuf};
+
+use karst_core::{Block, BlockKind, Command, Frontmatter, NoteId, ParsedNote};
+use karst_index::IndexDb;
+use karst_ui::backend::Waker;
+use karst_ui::{Backend, BackendEvent, ChangeKind, Intent, UiError};
+use karst_vault::{FileEvent, Vault, VaultWatcher};
+
+use crate::backend::{restore_blocks_with_index, to_ui_error};
+use crate::events::process_file_event;
 
 #[allow(dead_code)]
 impl App {

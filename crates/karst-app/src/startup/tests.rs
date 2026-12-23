@@ -1,7 +1,11 @@
 use super::*;
+use std::fs;
+
 use crate::test_support::TempDir;
-use karst_core::{Block, BlockId, BlockKind, Command, Cursor, Frontmatter, NoteId};
-use karst_vault::Vault;
+use karst_core::{
+    Block, BlockId, BlockKind, Command, Cursor, Frontmatter, NoteId, ParsedNote, fnv1a64,
+};
+use karst_vault::{JournalState, Vault};
 
 fn note_id(hex: &str) -> NoteId {
     NoteId::parse(hex).unwrap()
