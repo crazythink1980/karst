@@ -2,8 +2,8 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 文档版本 | v0.22（2026-12：工程收敛 + Markdown 扩展结构闭环 + 文档整理） |
-| 适用阶段 | M0–M2.5 与 M2.6 工程收敛已完成；后续里程碑以 [ROADMAP.md](ROADMAP.md) 为准 |
+| 文档版本 | v0.23（2026-12：M3 前置整改：Git/CI、app 拆分、UOS/Deepin glow 默认、基准基线） |
+| 适用阶段 | M0–M2.5、M2.6 工程收敛与 M3 前置整改已完成；M3a 待开始，后续里程碑以 [ROADMAP.md](ROADMAP.md) 为准 |
 | 基线工具链 | `cargo 1.100.1 (3acc79c0c 2026-11-05)`、`rustc 1.100.1 (20ddd0171 2026-11-25)`（本机实测） |
 | 需求基线 | 本会话用户提供的项目规格（定位、技术栈、架构原则、硬约束） |
 
@@ -13,9 +13,9 @@
 - `未实现`：只有设计，无代码。
 - `待验证`：设计依赖某个外部事实（crate 是否存在/版本/API/平台能力），实现前必须先确认。
 
-> **当前状态（2026-12-23）**：M0–M2.5 与 M2.6 工程收敛已完成；9 个 crate 已实现（`karst-core`/`karst-markdown`/`karst-editor`/`karst-editor-egui`/`karst-vault`/`karst-index`/`karst-ui`/`karst-shell`/`karst-app`），`karst-clipper`/`karst-ai`/`karst-sync` 仍为空壳。全工作区 **573 个测试**通过，`cargo fmt --all -- --check` 与 `cargo clippy --offline --workspace --all-targets -- -D warnings` 通过。
+> **当前状态（2026-12-23）**：M0–M2.5、M2.6 工程收敛与 M3 前置整改已完成；9 个产品 crate 已实现（`karst-core`/`karst-markdown`/`karst-editor`/`karst-editor-egui`/`karst-vault`/`karst-index`/`karst-ui`/`karst-shell`/`karst-app`），`karst-clipper`/`karst-ai`/`karst-sync` 仍为空壳；另有基准工具 crate `karst-bench`。全工作区 **575 个测试**通过，`cargo fmt --all -- --check` 与 `cargo clippy --offline --workspace --all-targets -- -D warnings` 通过。
 >
-> 工程收敛包含：Markdown 解析/序列化抽离为 `karst-markdown`；单写线程、缓冲 journal、异步打开/保存、最近文档 LRU、`StartupGate`；视口懒布局与 O(n) 布局缓存更新；测试与生产代码分离；超大模块目录化；Markdown 扩展结构闭环（块/行内能力、解析与序列化规则、渲染分发、扩展清单）。文档索引见 [README.md](README.md)；最新评审见 [PROJECT-REVIEW-2026-12.md](PROJECT-REVIEW-2026-12.md)，后续里程碑见 [ROADMAP.md](ROADMAP.md)；历史 M2/M2.5 报告已归档到 `docs/archive/`。
+> 工程收敛包含：Markdown 解析/序列化抽离为 `karst-markdown`；单写线程、缓冲 journal、异步打开/保存、最近文档 LRU、`StartupGate`；视口懒布局与 O(n) 布局缓存更新；测试与生产代码分离；超大模块目录化；Markdown 扩展结构闭环（块/行内能力、解析与序列化规则、渲染分发、扩展清单）。M3 前置整改已完成：Git 基线 + CI 门禁、`karst-app` 模块拆分、UOS/Deepin 默认 glow + wgpu display_handle 注入、性能基准骨架与 [BENCH-BASELINE.md](BENCH-BASELINE.md)。文档索引见 [README.md](README.md)；最新评审见 [PROJECT-REVIEW-2026-12.md](PROJECT-REVIEW-2026-12.md)，后续里程碑见 [ROADMAP.md](ROADMAP.md)；历史 M2/M2.5 报告已归档到 `docs/archive/`。
 
 ---
 
@@ -23,7 +23,7 @@
 
 | 项目 | 状态 | 说明 |
 | --- | --- | --- |
-| Cargo workspace | 已实现 | 根 `Cargo.toml`（workspace，resolver 3）+ 12 个 crate + `Cargo.lock` |
+| Cargo workspace | 已实现 | 根 `Cargo.toml`（workspace，resolver 3）+ 9 个产品实现 crate + 3 个空壳 crate + 工具 crate `karst-bench` + `Cargo.lock`；已纳入 Git（`master` 基线提交 + 阶段性提交） |
 | `karst-core` | 已实现（M0/M1） | 类型、trait、哈希、`match_block_ids`、`Frontmatter`/`yaml_bridge`、`NoteId`、`KarstError`、`SessionState`/`WindowSession`、`Table` 块类型、`BlockKind` 结构能力方法；44 单测 |
 | `karst-markdown` | 已实现（抽取 + 扩展结构闭环） | 块级/行内/表格解析、frontmatter 拆分、序列化、`ParseOptions`、`block/rules`/`serialize/rules`、`InlineStyle`/`InlineRunKind`/`MarkerInfo`；18 单测 + 38 集成测试 |
 | `karst-editor` | 已实现（M0/M2） | `DocumentSession`、`DocHandler`、撤销/重做、`BlockIdAllocator`、`LayoutCache`/`MemoryLayoutCache`、`TextMeasurer`、`ImeState`、`translate_input`、输入拦截、布局测量；Markdown 解析/序列化由 `karst-markdown` 提供，本 crate 仅保留兼容 re-export；155 单测 + 5 集成测试 |
@@ -31,10 +31,10 @@
 | `karst-vault` | 已实现（M1/M2） | 原子写入、Vault 读写、缓冲 journal（单调 seq、`next_block_id` hint）、`.state`、session、notify watcher（多 hash 登记 + 二次判定）；61 单测 |
 | `karst-index` | 已实现（M2） | schema/能力探测、FTS5/trigram + LIKE 搜索、重建与启动对账、`block_ids` 高水位与 block 同步、`note_id_by_path`/`all_note_paths`；26 单测 |
 | `karst-ui` | 已实现（M1/M2.5） | `Backend`、`UiState`、`design`、`widgets`、`icons`、主题切换与持久化、侧边栏/搜索/标签、冲突条 A/B、自动保存与失败重试、`flush`、最近文档缓存；68 单测 |
-| `karst-shell` | 已实现（M1/M2.5） | winit 事件循环与单窗口、系统默认字体、渲染后端选择与降级、`WindowHostImpl`、自动保存/重试 deadline 驱动、关闭 flush；13 单测 |
-| `karst-app` | 已实现（M1/M2 + 工程收敛） | 入口、`--vault`、启动流程（索引重建/对账、journal 回放、后台启动）、`IndexReady`、`Backend` 实现、单写线程与缓冲 journal、异步打开/保存、notify 消费、搜索 request_id/错误回传；45 单测 |
+| `karst-shell` | 已实现（M1/M2.5） | winit 事件循环与单窗口、系统默认字体、渲染后端选择与降级（UOS/Deepin 按 `/etc/os-release` 默认 glow；wgpu 注入 `OwnedDisplayHandle`）、`WindowHostImpl`、自动保存/重试 deadline 驱动、关闭 flush；15 单测 |
+| `karst-app` | 已实现（M1/M2 + 工程收敛 + 模块拆分） | 入口、`--vault`；模块：`app.rs`（App 创建）、`backend.rs`（`Backend` 实现与笔记辅助）、`events.rs`（notify 消费/外部事件）、`startup/{mod,index,reconcile,replay}.rs`（重建/对账/回放）、`writer.rs`（单写线程）；异步打开/保存、搜索 request_id/错误回传；45 单测 |
 | `karst-clipper` / `karst-ai` / `karst-sync` | 未实现（空壳） | 只有 `Cargo.toml` + `lib.rs` 中文 doc 注释；分别对应后续 M6 / M7 / M9 |
-| 依赖版本锁定 | 已实现 | 精确版本 + `Cargo.lock`；见 §15 |
+| 依赖版本锁定 | 已实现 | 精确版本 + `Cargo.lock`；CI（`scripts/ci.sh` + GitHub Actions）与基准见 §15/ROADMAP |
 | 平台适配（Windows/X11/Wayland） | 部分实现 | 单窗口与无托盘路径已实现；托盘、Wayland token、Windows 托盘等按 ROADMAP M8 收口 |
 
 当前依赖版本以根 `Cargo.toml` 与 `Cargo.lock` 为准（精确锁定）。当前主要外部依赖：
@@ -141,6 +141,7 @@ karst-app
 | `karst-ai` | 确认层类型与流程、检索查询构造、模型适配（ONNX/Candle/Ollama/远程）、降级 | 没有任何绕过 Command 的写权限 |
 | `karst-sync` | git2 封装、时间线/提交浏览、合并产出 Command 批次 | 不自动后台 push 覆盖用户工作区 |
 | `karst-app` | 二进制入口、全局状态、tokio runtime、实现 `Backend`、日志与启动参数解析（如 `--vault`） | 不承载 UI 布局逻辑；无子命令 |
+| `karst-bench` | 仅用于性能基准的工具 crate：4 个基线场景（10k 块打开/首次布局、文档切换 LRU、Markdown 粘贴、索引重建/搜索） | 不参与产品二进制；结果记录在 `docs/BENCH-BASELINE.md` |
 
 ### 4.3 跨 crate 关键接口（设计草案）
 
@@ -377,17 +378,21 @@ pub trait PlatformShell {
 ### 6.6 渲染后端选择与降级
 
 ```
-启动（KARST_RENDERER=auto，缺省）：
-  先尝试 egui_wgpu::winit::Painter（WgpuConfiguration 默认即可）
+启动（未设置 KARST_RENDERER 时）：
+  读取 /etc/os-release 的 ID / ID_LIKE：
+    ├─ UOS / Deepin（uos|deepin|linuxdeepin|uniontech）→ 默认 glow（Glenfly 等驱动上 wgpu GL 管线渲染不完整）
+    └─ 其它系统 → 默认 auto
+  KARST_RENDERER=auto：先尝试 egui_wgpu::winit::Painter（注入 winit OwnedDisplayHandle）
     ├─ 成功 → Renderer::Wgpu
     └─ 失败（无可用 adapter/device/surface 创建失败）→ 记录日志 → glutin 创建 GL 上下文/表面 → egui_glow::Painter → Renderer::Glow
   KARST_RENDERER=wgpu：只走 wgpu，失败直接报错
   KARST_RENDERER=glow：只走 glow，不尝试 wgpu
 ```
 
-- wgpu 失败在**首帧前**判定（`Painter::new` 异步；`set_window` 时初始化设备/表面，失败返回错误）。
+- 选择优先级：显式 `KARST_RENDERER`（大小写不敏感；空值视为未设置）> `/etc/os-release` 平台默认。
+- wgpu 失败在**首帧前**判定（`Painter::new` 异步；`set_window` 时初始化设备/表面，失败返回错误）。创建实例时通过 `WgpuSetup::from_display_handle(event_loop.owned_display_handle())` 注入显示句柄，提升 GL/EGL/Wayland 环境下 surface 创建成功率。
 - glow 路径：`glutin` 0.32.3 + `glutin-winit` 0.5.0 创建 EGL/GLX 显示、上下文与窗口表面（`ApiPreference::FallbackEgl` 失败时再试 `PreferEgl`），`egui_glow` 0.37.0 用 `glow::Context` 绘制；`paint_and_update_textures` 前手动 clear，消费 `textures_delta` 后清空 set/free 并 `swap_buffers`；`GlowBackend::drop` 调 `painter.destroy()`。
-- 回退只在启动/创建窗口时发生，运行中不热切换。启动日志打印 `karst-shell: 渲染后端：wgpu|glow`；失败日志提示 `KARST_RENDERER=glow`、`WINIT_UNIX_BACKEND=x11` 与显卡驱动检查。
+- 回退只在启动/创建窗口时发生，运行中不热切换。启动日志打印 `karst-shell: 渲染后端：wgpu|glow`；UOS/Deepin 默认 glow 时打印提示；失败日志提示 `KARST_RENDERER=glow`、`WINIT_UNIX_BACKEND=x11` 与显卡驱动检查。
 - 可复用的跨项目规则（UI/交互 + egui wgpu→glow 回退）见 [REUSABLE-RULES.md](REUSABLE-RULES.md)。
 - 窗口销毁重建（Win/X11 隐藏或 Wayland 重建）后，`Painter` 需为新 `Window` 重新 `set_window`，并释放旧窗口对应的 surface（R2）。
 
@@ -1327,6 +1332,7 @@ pub struct DiffHunk {
 - **M2 Vault 与检索**：notify 矩阵、索引/FTS5/trigram/LIKE、搜索、自动保存、冲突状态、BlockId 高水位与 `.state`。
 - **M2.5 设计系统与编辑器体验**：`design`/`widgets`、主题、行内灰色揭示、格式快捷键、硬换行、系统字体。
 - **M2.6 工程收敛**：`karst-markdown` 抽取、单写线程/缓冲 journal/异步 IO、视口懒布局、测试分离与模块拆分、Markdown 扩展结构闭环。
+- **M3 前置整改**：Git/CI 基线、`karst-app` 模块拆分、UOS/Deepin 默认 glow + display_handle 注入、`karst-bench` 基准与 `BENCH-BASELINE.md`；M3 拆分为 M3a/M3b。
 
 历史 M2/M2.5 报告保存在 `docs/archive/`；新计划统一了原 `DESIGN.md` 的 M3–M6 与 `MARKDOWN-EDITOR-SPEC.md` 的 Markdown 阶段命名。
 
@@ -1336,7 +1342,7 @@ pub struct DiffHunk {
 
 | 编号 | 风险 | 影响 | 验证/缓解 |
 | --- | --- | --- | --- |
-| R1 | `egui_glow` 只绘制不创建 GL 上下文 | 渲染降级无法落地 | 已解决：引入 `glutin 0.32.3` + `glutin-winit 0.5.0` 创建 GL 上下文/表面，`KARST_RENDERER=auto` 时 wgpu 失败回退 glow；UOS X11 实测通过 |
+| R1 | `egui_glow` 只绘制不创建 GL 上下文；Glenfly 等驱动上 wgpu GL 管线渲染不完整 | 渲染降级无法落地 / UOS 界面显示缺失 | 已解决（M3 前置）：引入 `glutin 0.32.3` + `glutin-winit 0.5.0` 创建 GL 上下文/表面；UOS/Deepin 按 `/etc/os-release` 默认 glow；wgpu 注入 `OwnedDisplayHandle`；`KARST_RENDERER=auto|wgpu|glow` 可覆盖；UOS X11 实测 glow 可用 |
 | R2 | `egui_wgpu::winit::Painter` 窗口销毁/重建时的 surface 生命周期（按 `ViewportId` 缓存；`set_window` 替换/释放语义） | Wayland 销毁重建、X11 隐藏后再显示 | 实现时读本地源码 `egui-wgpu-0.37.0/src/winit.rs` 确认；验证“销毁窗口 → 再 `set_window`”无泄漏/崩溃 |
 | R3 | Wayland 托盘唤起时 activation token 的获取（**已确认存在候选 API**：`ksni` 0.3.7+ 提供 `ksni::current_xdg_activation_token()`，见 §6.4） | 新窗口可能不被合成器聚焦；若目标版本 API 不同需改 `platform/linux.rs` | 待验证：实现前用 `cargo info ksni` 与源码确认目标 `ksni` 版本（≥0.3.7）确实有 `current_xdg_activation_token()` 且可在托盘 `activate` 回调中调用；路径：托盘回调 → 该函数 → `ShellEvent::TrayShow { token }` → 创建窗口后 `xdg_activation_v1.activate(token, wl_surface)`。token 为 `None` 或 API 不可用时退化为“创建窗口但由合成器决定是否聚焦”，不报错 |
 | R4 | egui 默认字体无 CJK，中文显示为方块 | 中文输入验收失败 | `fontdb` 加载系统 CJK 字体或打包字体；M1 前必须解决 |
@@ -1385,14 +1391,14 @@ pub struct DiffHunk {
 
 | 分类 | 内容 |
 | --- | --- |
-| 已实现 | **M0 + M1 + M2 + M2.5 + M2.6 工程收敛完成**：9 个 crate 已实现（`karst-clipper`/`karst-ai`/`karst-sync` 为空壳）。`karst-core`（类型/命令/frontmatter/哈希/BlockId 匹配/session/BlockKind 能力）；`karst-markdown`（块/行内/表格解析、序列化、`ParseOptions`、`block/rules`/`serialize/rules`、InlineStyle/InlineRunKind/MarkerInfo）；`karst-editor`（`DocumentSession`、`DocHandler`、撤销、布局缓存、输入拦截、IME）；`karst-editor-egui`（视图/渲染/命中/输入/行编辑模式/渲染分发）；`karst-vault`（原子写、缓冲 journal/.state、notify 去重）；`karst-index`（FTS5/trigram/LIKE、重建与对账、BlockId 高水位）；`karst-ui`（Backend、状态机、设计系统/组件/图标、主题、侧边栏、冲突条、自动保存重试、LRU）；`karst-shell`（winit 单窗口、字体、渲染后端、自动保存驱动）；`karst-app`（启动/对账/回放、单写线程、异步打开/保存、notify 消费）。测试 **573 个全绿**（core 44；markdown 18+38；editor 155+5；editor-egui 100；vault 61；index 26；ui 68；shell 13；app 45）；fmt/clippy/test 通过 |
-| 未实现 / 后续 | `karst-clipper`、`karst-ai`、`karst-sync` 为空壳（计划 M6/M7/M9）。具体 Markdown 扩展尚未接入：任务列表仅部分链路；Callout、图片/附件、脚注、高亮/上下标、数学、Wikilink、引用式链接/自动链接、HTML 粘贴等在 ROADMAP M3–M5。编辑器边界：跨块选区、Shift+方向键、Home/End、Ctrl+A、表格单元格编辑、块拖拽等未实现；平台收口（托盘/Wayland token/Windows/glow 回退）在 M8；同步在 M9 |
-| 待验证 | 真实窗口/真实 inotify/IME 回归/Wayland/Windows 手工验收；性能基准尚未入库（历史探针结论见评审 §5，需可重复基准）；CI/Git 版本控制、结构化日志待补；`karst-app` 的 `app.rs`/`startup.rs` 建议在 M6 前拆分；`ParseOptions` 预留字段（footnotes/math/wikilinks/callouts）到对应扩展接入前仅透传开关 |
+| 已实现 | **M0 + M1 + M2 + M2.5 + M2.6 工程收敛 + M3 前置整改完成**：9 个产品 crate 已实现（`karst-clipper`/`karst-ai`/`karst-sync` 为空壳），另有 `karst-bench` 工具 crate。`karst-core`（类型/命令/frontmatter/哈希/BlockId 匹配/session/BlockKind 能力）；`karst-markdown`（块/行内/表格解析、序列化、`ParseOptions`、`block/rules`/`serialize/rules`、InlineStyle/InlineRunKind/MarkerInfo）；`karst-editor`（`DocumentSession`、`DocHandler`、撤销、布局缓存、输入拦截、IME）；`karst-editor-egui`（视图/渲染/命中/输入/行编辑模式/渲染分发）；`karst-vault`（原子写、缓冲 journal/.state、notify 去重）；`karst-index`（FTS5/trigram/LIKE、重建与对账、BlockId 高水位）；`karst-ui`（Backend、状态机、设计系统/组件/图标、主题、侧边栏、冲突条、自动保存重试、LRU）；`karst-shell`（winit 单窗口、字体、渲染后端、自动保存驱动）；`karst-app`（启动/对账/回放、单写线程、异步打开/保存、notify 消费）。测试 **575 个全绿**（core 44；markdown 18+38；editor 155+5；editor-egui 100；vault 61；index 26；ui 68；shell 15；app 45）；fmt/clippy/test 通过；Git 基线 + `scripts/ci.sh`/GitHub Actions 已建立；基准基线见 `BENCH-BASELINE.md` |
+| 未实现 / 后续 | `karst-clipper`、`karst-ai`、`karst-sync` 为空壳（计划 M6/M7/M9）。具体 Markdown 扩展尚未接入：任务列表仅部分链路；Callout、图片/附件、脚注、高亮/上下标、数学、Wikilink、引用式链接/自动链接、HTML 粘贴等在 ROADMAP M3a/M3b–M5。编辑器边界：跨块选区、Shift+方向键、Home/End、Ctrl+A、表格单元格编辑、块拖拽等未实现；渲染回退（UOS/Deepin 默认 glow + display_handle 注入）已在 M3 前置完成；平台收口（托盘/Wayland token/Windows）在 M8；同步在 M9 |
+| 待验证 | 真实窗口/真实 inotify/IME 回归/Wayland/Windows 手工验收（含 UOS/Deepin 上 glow 默认与 Fedora 上 wgpu 路径的真机验证）；结构化日志待补；`Backend` 方法分组待整理；`ParseOptions` 与 M3a/M3b 具体扩展（任务列表、Callout、图片/附件）尚未接入；`store_attachment` 摘要算法（建议 SHA-256，需确认 `sha2` 依赖）待决策 |
 ---
 
 ## 20. M2 手工验收清单（历史记录）
 
-> 本清单保留自 M2 阶段，已归档供追溯；当前自动化门禁为 573 个测试，后续验收以 [ROADMAP.md](ROADMAP.md) 与各里程碑清单为准。原文记录见 `docs/archive/M2-FINAL-REPORT.md` / `docs/archive/M2.5-REPORT.md`。
+> 本清单保留自 M2 阶段，已归档供追溯；当前自动化门禁为 575 个测试，后续验收以 [ROADMAP.md](ROADMAP.md) 与各里程碑清单为准。原文记录见 `docs/archive/M2-FINAL-REPORT.md` / `docs/archive/M2.5-REPORT.md`。
 
 0. 环境记录：
    ```sh

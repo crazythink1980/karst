@@ -1,4 +1,4 @@
-# Karst 路线图（2026-12 修订版）
+# Karst 路线图（2026-12 修订版，M3 前置整改后更新）
 
 本文档取代旧文档中的阶段排期（`DESIGN.md` 旧 §16.2 与 `MARKDOWN-EDITOR-SPEC.md` 旧 §9 中的 M3–M6 命名存在冲突）。**旧文档中的 M3–M6 仅作历史参考，后续里程碑以本文为准。**
 
@@ -10,16 +10,21 @@
 - **M1 首个可运行应用**：单窗口、vault 原子保存、journal/session、无托盘关闭路径。
 - **M2 Vault 与检索**：notify 矩阵、索引/FTS5/trigram/LIKE、搜索、自动保存、冲突状态、BlockId 高水位与 `.state`。
 - **M2.5 设计系统与编辑器体验**：`design`/`widgets`、主题、行内灰色揭示、格式快捷键、硬换行、系统字体。
-- **M2.6 工程收敛（已完成，编号为本路线图引入）**：
+- **M2.6 工程收敛**：
   - Markdown 抽取为 `karst-markdown`；
   - 单写线程、缓冲 journal、异步打开/保存、最近文档 LRU、启动后台化；
   - 视口懒布局、O(n) 布局缓存更新、revision 缓存；
   - 测试与生产代码分离、超大模块目录化；
   - Markdown 扩展结构闭环（`BlockKind` 能力、`ParseOptions` 矩阵、块解析/序列化规则、行内样式/语义/标记元数据、渲染分发、扩展清单）。
+- **M3 前置整改（已完成）**：
+  - Git 仓库基线 + `.gitignore` + `scripts/ci.sh` + GitHub Actions 门禁；
+  - `karst-app` 拆分：`app.rs` / `backend.rs` / `events.rs` / `startup/{mod,index,reconcile,replay}.rs`；
+  - 渲染器：UOS/Deepin 通过 `/etc/os-release` 默认 `glow`，保留 `KARST_RENDERER=auto|wgpu|glow` 覆盖；wgpu 创建实例时注入 winit `OwnedDisplayHandle`；
+  - 性能基准骨架 `karst-bench`（`cargo bench -p karst-bench --bench baseline`）及 [BENCH-BASELINE.md](BENCH-BASELINE.md)。
 
-当前门禁：573 个测试全绿；`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --all-targets -- -D warnings` 通过。
+当前门禁：**575 个测试全绿**；`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --all-targets -- -D warnings`、基准可运行。系统基线：见 `docs/BENCH-BASELINE.md`。
 
-**优先级调整说明**：原设计把剪藏桥放在 M3、AI 放在 M4；考虑到 Markdown 扩展结构刚刚闭环且编辑器是当前核心使用路径，新计划先完成 Markdown/编辑体验（M3–M5），再进入剪藏桥、AI、平台与同步（M6–M9）。如产品优先级改变，可将 M6 剪藏桥整体前移。
+**优先级调整说明**：原设计把剪藏桥放在 M3、AI 放在 M4；考虑到 Markdown 扩展结构刚刚闭环且编辑器是当前核心使用路径，新计划先完成 Markdown/编辑体验（M3a/M3b–M5），再进入剪藏桥、AI、平台与同步（M6–M9）。如产品优先级改变，可将 M6 剪藏桥整体前移。
 
 ---
 
@@ -27,44 +32,69 @@
 
 | 里程碑 | 主题 | 主要范围 | 依赖 |
 | --- | --- | --- | --- |
-| **M3** | Markdown 扩展 I | 任务列表、Callout、图片与附件 | M2.6 扩展结构 |
-| **M4** | Markdown 扩展 II | 脚注、高亮/上下标、链接增强、HTML 粘贴、远程图片开关 | M3 的块/附件/规则经验 |
-| **M5** | 编辑体验与性能 | 数学降级、语法高亮、表格单元格编辑、跨块选区、Wikilink、命令面板、孤儿附件清理、基准 | M3/M4 语法模型 |
-| **M6** | 剪藏桥 | axum、端口协商、token、Joplin 剪藏子集、命令通道 | M2.6 IO/Backend；建议先完成 app/startup 拆分 |
-| **M7** | AI 确认层 | `AiProposal`/diff 卡片、确认式写入、语义检索、模型适配与降级 | M6 前后均可；依赖 `karst-core` 提案类型 |
-| **M8** | 平台收口 | Wayland 销毁重建/token、托盘、Windows、无托盘环境、glow 回退 | M1/M2 窗口路径 |
+| **M3a** | Markdown 扩展 I-a | 任务列表 E2E、Callout（5 种核心类型） | M2.6 扩展结构、M3 前置整改 |
+| **M3b** | Markdown 扩展 I-b | 图片与附件（行内/块级、粘贴/拖放、内容寻址附件） | M3a 验证过的规则/渲染链路 |
+| **M4** | Markdown 扩展 II | 脚注、高亮/上下标、链接增强、HTML 粘贴、远程图片开关 | M3a/M3b |
+| **M5** | 编辑体验与性能 | 数学降级、语法高亮、表格单元格编辑、跨块选区、Wikilink、命令面板、孤儿附件清理 | M3/M4 语法模型 |
+| **M6** | 剪藏桥 | axum、端口协商、token、Joplin 剪藏子集、命令通道 | M2.6 IO/Backend；app 拆分已完成 |
+| **M7** | AI 确认层 | `AiProposal`/diff 卡片、确认式写入、语义检索、模型适配与降级 | `karst-core` 提案类型（M5/M6 期间可先补纯类型） |
+| **M8** | 平台收口 | Wayland 销毁重建/token、托盘、Windows、无托盘环境 | 先做托盘依赖探测；渲染回退已在 M3 前置完成 |
 | **M9** | 同步 | git2 提交/时间线/确认式合并 | M7 的确认式写入模式 |
 
 ---
 
-## M3 — Markdown 扩展 I
+## M3a — Markdown 扩展 I-a（任务列表 + Callout）
 
-**目标**：用已闭环的扩展结构完成第一批用户可见语法，验证解析→模型→序列化→渲染→交互链路。
+**目标**：用已闭环的扩展结构完成两种相对纯粹的语法，端到端验证解析→模型→序列化→渲染→交互链路。
 
 **范围**：
 
 1. **任务列表 E2E**
-   - 块级列表项支持 `checked: Option<bool>`（含旧数据兼容）；
+   - 块级列表项支持 `checked: Option<bool>`（`#[serde(default)]` 兼容旧数据）；
    - `- [ ]` / `- [x]` 解析、序列化、渲染、勾选交互与撤销/重做；
-   - 更新 `ListItem` 不变量与 `BlockKind` 能力/哈希编码。
+   - 更新 `ListItem` 不变量、`BlockKind` 能力与 `content_hash` 编码（旧数据哈希保持兼容策略需说明）；
+   - `ParseOptions.task_lists` 从 `PARTIAL` 移入 `FULLY_SUPPORTED`（更新 `options.rs`、`MARKDOWN-EXTENSIONS.md`）。
 2. **Callout**
    - 先支持 5 种核心类型（Note/Tip/Warning/Important/Caution）；
-   - `BlockKind`/Quote 扩展、解析与序列化、按类型渲染颜色/边框/图标；
-   - 非法类型降级为普通引用。
-3. **图片与附件**
-   - 行内图片与独立块图片（按 MARKDOWN-EDITOR-SPEC MD-1）；
-   - `karst-vault::store_attachment`（内容寻址、去重、相对路径）；
-   - 粘贴/拖放插入、缺失图片降级占位、渲染与命中/光标处理；
-   - 远程图片默认关闭（M4 再做 opt-in）。
+   - 块级表示扩展（沿用 `Quote` 扩展或新变体，实现前按扩展清单确认）与解析/序列化；
+   - 按类型渲染颜色/边框/图标；非法类型降级为普通引用。
 
 **验收**：
 
-- 上述语法 roundtrip 测试全部通过；旧笔记可正常打开（`#[serde(default)]` 兼容）。
-- 重启/崩溃恢复路径对新增块类型保持 BlockId 高水位与 journal 回放正确。
+- 两种语法 roundtrip 测试全部通过；旧笔记可正常打开（`#[serde(default)]` 兼容）。
+- 重启/崩溃恢复路径对新增字段/块类型保持 BlockId 高水位与 journal 回放正确。
 - `MARKDOWN-EXTENSIONS.md` 支持矩阵与 `MARKDOWN-EDITOR-SPEC.md` 语法矩阵同步更新。
-- 建议同时补一个基准初版（见“跨里程碑工程项”）。
+- 运行 `cargo bench -p karst-bench --bench baseline`，与 [BENCH-BASELINE.md](BENCH-BASELINE.md) 对比无异常回退。
+- 独立验收并打 tag `m3a`，再进入 M3b。
 
-**风险**：图片附件引入文件系统写路径，必须走 vault/单写线程的既有原子写与去重约定；任务列表的交互需要遵守 `Command` 通道，不能绕过 journal。
+**风险**：任务列表勾选交互必须走 `Command` 通道（不能绕过 journal/撤销）；`content_hash` 编码变更需考虑已存索引/`.state` 的兼容与重建。
+
+---
+
+## M3b — Markdown 扩展 I-b（图片 + 附件）
+
+**目标**：补齐图片与本地附件，首次建立“内容寻址附件”路径。
+
+**开工前需确认的决策**：
+
+- `karst-vault::store_attachment` 的 API 签名与摘要算法：建议使用 **SHA-256** 做内容寻址（附件去重避免碰撞），笔记 `content_hash` 仍保留 fnv1a64；引入 `sha2` 依赖需在开工前确认（离线缓存/版本锁定）；若暂不引入新依赖，可先用 fnv1a64 但需在文档中明确碰撞风险并限制为本地内部路径。
+- 附件目录布局：`<vault>/attachments/<sha256>.<ext>`（见 `MARKDOWN-EDITOR-SPEC.md` §5.3），返回相对 vault 的 Markdown 路径。
+
+**范围**：
+
+- 行内图片与独立块图片（按 MARKDOWN-EDITOR-SPEC MD-1）；
+- 粘贴/拖放插入、缺失图片降级占位、渲染与命中/光标处理、宽高比布局；
+- `karst-vault::store_attachment`（内容寻址、去重、原子写、相对路径）；
+- 远程图片默认关闭（M4 再做 opt-in）；
+- 孤儿附件清理只做设计预留（M5 实现手动清理工具）。
+
+**验收**：
+
+- 粘贴图片 → 附件落盘（去重）→ 渲染；缺失附件降级占位且不丢源码。
+- 图片语法 roundtrip、序列化、未识别/远程图片降级测试通过。
+- M3b 独立验收并打 tag `m3b`。
+
+**风险**：附件写路径必须走 vault/单写线程的既有原子写与去重约定；图片纹理缓存/布局失效可能影响滚动帧时间（基准对比）；远程图片裁剪/加载涉及隐私与安全边界。
 
 ---
 
@@ -93,7 +123,7 @@
 
 ## M5 — 编辑体验与性能
 
-**目标**：把编辑体验从“行编辑 + 稳定渲染”推进到“接近完整块编辑器”，并固化性能基线。
+**目标**：把编辑体验从“行编辑 + 稳定渲染”推进到“接近完整块编辑器”。
 
 **范围**：
 
@@ -102,9 +132,9 @@
 - 表格单元格编辑（从当前整块源码编辑升级）；
 - 跨块选区、Shift+方向键扩展、Home/End、Ctrl+A；
 - Wikilink 解析/补全/跳转；
-- 命令面板（`Ctrl/Cmd+P`）；
+- 命令面板（`Ctrl/Cmd+P`；已确认当前代码未占用该快捷键）；
 - 孤儿附件清理（不自动删除，需手动确认）；
-- **性能基准集**：文档打开/切换（10k 块）、布局、粘贴、索引重建/搜索、启动耗时；记录基线与回归对比。
+- 扩展性能基准场景（启动耗时、滚动到底部后的重排等；基础 4 场景已在 M3 前置建立）。
 
 **验收**：
 
@@ -114,13 +144,15 @@
 
 **风险**：表格单元格编辑会冲击现有“单块源码 + 网格渲染”双模式，需控制状态机复杂度；跨块选区影响输入/IME/剪切板多个路径，应分步交付。
 
+**可并行前置项**：`AiProposal`、`DiffHunk`、`AiSource`、`ProposalId` 等纯类型可在 M5 或 M6 期间加入 `karst-core`（无需等 M7 开工），以便 M7/M6 的 API 设计稳定。
+
 ---
 
 ## M6 — 剪藏桥（`karst-clipper`）
 
 **目标**：实现 Joplin Web Clipper/Data API 的剪藏子集，写入统一走命令通道/vault。
 
-**前置工程项**：拆分 `karst-app/src/app.rs`、`startup.rs`，梳理 `Backend` 方法分组；引入最小结构化日志。
+**前置工程项**：`karst-app` 模块拆分已完成（`app/backend/events/startup`）；仍需梳理 `Backend` 方法分组；引入最小结构化日志（替换关键路径 `eprintln!`）。
 
 **范围**：
 
@@ -147,7 +179,7 @@
 
 **范围**：
 
-- `karst-core` 补 `AiProposal`、`DiffHunk`、`AiSource`、`ProposalId` 等类型；
+- `karst-core` 补 `AiProposal`、`DiffHunk`、`AiSource`、`ProposalId` 等类型（建议 M5/M6 期间先加纯类型）；
 - 检索查询构造与本地 embedding（ONNX，默认）适配，Ollama 可选探测；无模型时降级；
 - 提案/diff 卡片（`karst-ui` + `karst-editor-egui` 的 `apply_batch` 入口）；
 - 接受 → 作为一次可撤销批次进入 journal；拒绝 → 不产生文件改动；
@@ -165,15 +197,21 @@
 
 ## M8 — 平台收口
 
-**目标**：补齐桌面平台行为与托盘/后端降级。
+**目标**：补齐桌面平台行为与托盘；渲染后端回退已前置到 M3（UOS/Deepin 默认 glow + display_handle 注入）。
+
+**开工前依赖探测（M6 后、M8 前）**：
+
+- `ksni`（≥0.3.7）是否提供 `current_xdg_activation_token()`、zbus 依赖与版本兼容；
+- `tray-icon` 的 Linux KSNI/feature 与 X11 运行依赖；
+- 确认前不写入 `Cargo.toml`，避免 M8 开工后返工。
 
 **范围**：
 
 - Wayland 销毁重建 + activation token；
 - 托盘（ksni / Windows tray / 无托盘环境行为）；
 - Windows 托盘与平台验证；
-- glow/wgpu 渲染后端选择与降级路径验证；
-- 关闭到托盘、托盘点击重建窗口、无托盘关闭即退出。
+- 关闭到托盘、托盘点击重建窗口、无托盘关闭即退出；
+- 渲染后端回退的回归验证（不在 M8 新实现，仅验收 UOS/Deepin/Fedora 行为）。
 
 **验收**：
 
@@ -210,10 +248,10 @@
 
 这些工作不单独设里程碑，但应随各阶段推进：
 
-1. **性能基准**（M3 起）：建立可重复运行的 bench/探针；至少覆盖 10k 块文档切换、首帧布局、大段粘贴、索引重建/搜索、启动时间。
-2. **质量门禁**：在 Git 仓库基础上配置 fmt/clippy/test CI；每次合并前运行。
-3. **日志与可观测性**：用结构化日志替换关键路径的临时 `eprintln!`；保留启动、保存、冲突、索引、剪藏事件字段。
-4. **应用层拆分**：M6 前拆分 `karst-app` 的 `app.rs`/`startup.rs`，并整理 `Backend` API 分组。
+1. **性能基准**：`karst-bench` 基础 4 场景已建立并记录 [BENCH-BASELINE.md](BENCH-BASELINE.md)；M3a/M3b/M4 每接入一种语法后对比基线并更新记录；M5 补启动耗时/滚动重排等场景。
+2. **质量门禁**：Git 基线、`scripts/ci.sh` 与 `.github/workflows/ci.yml` 已建立；所有改动在本地门禁通过后提交，每个里程碑打 tag（`m3a`、`m3b` 等）。
+3. **日志与可观测性**：用结构化日志替换关键路径的临时 `eprintln!`；保留启动、保存、冲突、索引、剪藏事件字段（M6 前）。
+4. **应用层拆分**：`karst-app` 的 `app.rs`/`startup.rs` 已拆分为 `app/backend/events/startup`；继续整理 `Backend` 方法分组（M6 前）。
 5. **文档同步**：每个里程碑结束更新 `DESIGN.md`、`MARKDOWN-EXTENSIONS.md`、`MARKDOWN-EDITOR-SPEC.md` 的支持矩阵，必要时新增该日期评审报告；历史报告归档。
 6. **命令/回放兼容**：新增块类型或 `BlockKind` 变体必须检查 `content_hash`、序列化、journal/state 回放与旧数据反序列化默认值。
 
@@ -223,8 +261,9 @@
 
 每个里程碑关闭前需满足：
 
-- 对应范围的实现与单元/集成测试通过，`cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 全绿；
-- 新增语法/功能遵循 `MARKDOWN-EXTENSIONS.md` 清单并更新支持矩阵；
-- 涉及 GUI/IME/文件监听的路径有手工验收记录；
-- 数据安全路径（保存、冲突、崩溃回放、BlockId 分配）有回归测试或手工验证；
+- 对应范围的实现与单元/集成测试通过，`cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 全绿（本地用 `scripts/ci.sh`）。
+- 新增语法/功能遵循 `MARKDOWN-EXTENSIONS.md` 清单并更新支持矩阵。
+- 涉及 GUI/IME/文件监听的路径有手工验收记录。
+- 数据安全路径（保存、冲突、崩溃回放、BlockId 分配）有回归测试或手工验证。
+- 性能基准对比完成（至少运行 `cargo bench -p karst-bench --bench baseline` 并与基线对比）。
 - 文档状态与实际代码一致，过期报告归档。

@@ -8,7 +8,8 @@
 | --- | --- | --- |
 | [DESIGN.md](DESIGN.md) | 架构主文档：crate 边界、数据模型、命令模型、持久化、索引、线程/窗口设计 | 架构或契约变更时 |
 | [PROJECT-REVIEW-2026-12.md](PROJECT-REVIEW-2026-12.md) | 2026-12 整体评审：代码、性能、可扩展性、可维护性与风险 | 每次大阶段结束后 |
-| [ROADMAP.md](ROADMAP.md) | 新的里程碑计划与验收标准（取代旧文档中的 M3–M6 排期） | 里程碑调整时 |
+| [ROADMAP.md](ROADMAP.md) | 新的里程碑计划与验收标准（M3a/M3b；取代旧文档中的 M3–M6 排期） | 里程碑调整时 |
+| [BENCH-BASELINE.md](BENCH-BASELINE.md) | 性能基线（4 个场景）与回归对比方法 | 每次基准运行后 |
 | [DESIGN-UI.md](DESIGN-UI.md) | UI 设计规范：token、组件、主题、行内揭示 | UI 规范变更时 |
 | [MARKDOWN-EDITOR-SPEC.md](MARKDOWN-EDITOR-SPEC.md) | Markdown 语法矩阵、交互与渲染规范 | 接入新语法前 |
 | [MARKDOWN-EXTENSIONS.md](MARKDOWN-EXTENSIONS.md) | Markdown 扩展结构清单与 `ParseOptions` 支持矩阵 | 新增/调整扩展时 |
@@ -25,18 +26,18 @@
 | [archive/M2-FINAL-REPORT.md](archive/M2-FINAL-REPORT.md) | M2 最终报告（Phase A+B+C 与手工反馈修复） |
 | [archive/M2.5-REPORT.md](archive/M2.5-REPORT.md) | M2.5 设计系统、行内揭示、快捷键与 UI 重构报告 |
 
-历史报告中的测试数量、文件路径和结论只代表当时状态；例如 M2 报告中的 397–543 个测试已不代表当前门禁（当前为 573 个）。
+历史报告中的测试数量、文件路径和结论只代表当时状态；例如 M2 报告中的 397–543 个测试已不代表当前门禁（当前为 575 个）。
 
 ## 当前基线（2026-12-23）
 
-- 已实现 crate（9）：`karst-core`、`karst-markdown`、`karst-editor`、`karst-editor-egui`、`karst-vault`、`karst-index`、`karst-ui`、`karst-shell`、`karst-app`。
+- 已实现产品 crate（9）：`karst-core`、`karst-markdown`、`karst-editor`、`karst-editor-egui`、`karst-vault`、`karst-index`、`karst-ui`、`karst-shell`、`karst-app`；另有基准工具 crate `karst-bench`。
 - 空壳（3）：`karst-clipper`、`karst-ai`、`karst-sync`。
-- 测试：573 个全绿；`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --all-targets -- -D warnings` 通过。
-- 工程收敛已完成：Markdown crate 抽取、单写线程与异步保存/打开、缓冲 journal、视口懒布局与 O(log n) 查询、测试与生产代码分离、超大模块目录化、Markdown 扩展结构闭环。
+- 测试：575 个全绿；`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --all-targets -- -D warnings` 通过；Git 基线 + `scripts/ci.sh`/GitHub Actions 已建立。
+- 工程收敛已完成：Markdown crate 抽取、单写线程与异步保存/打开、缓冲 journal、视口懒布局与 O(log n) 查询、测试与生产代码分离、超大模块目录化、Markdown 扩展结构闭环、`karst-app` 模块拆分、UOS/Deepin glow 默认 + display_handle 注入、性能基准基线。
 
 ## 文档维护约定
 
 1. 架构/契约变化更新 `DESIGN.md`；产品阶段变化更新 `ROADMAP.md`。
 2. 新 Markdown 语法按 `MARKDOWN-EXTENSIONS.md` 的清单实现，并同步更新支持矩阵与 `MARKDOWN-EDITOR-SPEC.md` 的语法矩阵。
-3. 每次大阶段结束更新 `PROJECT-REVIEW-2026-12.md`（或新建对应日期评审），避免结论漂移。
+3. 每次大阶段结束更新 `PROJECT-REVIEW-2026-12.md`（或新建对应日期评审），避免结论漂移；每接入一个语法后重跑基准并更新 `BENCH-BASELINE.md`。
 4. 历史报告归档到 `archive/`，不在活跃文档中累计过期状态；归档文件顶部标注“历史归档”提示。

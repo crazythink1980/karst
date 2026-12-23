@@ -65,7 +65,7 @@ fn markdown_with_blocks(blocks: usize, seed: usize) -> String {
         let n = seed * 1_000_003 + i;
         match i % 11 {
             0 => out.push_str(&format!("## Section {n}")),
-            1 | 2 | 3 => out.push_str(&format!(
+            1..=3 => out.push_str(&format!(
                 "Paragraph {n} with **bold {n}** and `code_{n}` plus lorem ipsum dolor sit amet."
             )),
             4 => out.push_str(&format!("- item {n} alpha beta gamma delta")),

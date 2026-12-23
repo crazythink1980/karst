@@ -247,11 +247,12 @@ fn create_wgpu(
     egui_ctx: &egui::Context,
     window: &Arc<Window>,
 ) -> Result<egui_wgpu::winit::Painter, String> {
-    let mut configuration = egui_wgpu::WgpuConfiguration::default();
     // 把 winit 的持久化显示句柄传给 wgpu，避免部分驱动/后端（GL/EGL/Wayland）在
     // 创建 surface 时因缺少显示句柄而失败。
-    configuration.wgpu_setup =
-        egui_wgpu::WgpuSetup::from_display_handle(event_loop.owned_display_handle());
+    let configuration = egui_wgpu::WgpuConfiguration {
+        wgpu_setup: egui_wgpu::WgpuSetup::from_display_handle(event_loop.owned_display_handle()),
+        ..Default::default()
+    };
     let mut painter = pollster::block_on(egui_wgpu::winit::Painter::new(
         egui_ctx.clone(),
         configuration,

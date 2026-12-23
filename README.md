@@ -6,8 +6,8 @@ Karst 是一个本地优先的 Rust 桌面 Markdown 笔记应用：文件系统�
 
 - 9 个 crate 已实现：`karst-core`、`karst-markdown`、`karst-editor`、`karst-editor-egui`、`karst-vault`、`karst-index`、`karst-ui`、`karst-shell`、`karst-app`。
 - `karst-clipper`、`karst-ai`、`karst-sync` 为后续里程碑的预留空壳。
-- 全工作区 **573 个测试**通过；`cargo fmt --check` 与 `cargo clippy --workspace --all-targets -- -D warnings` 通过。
-- 已完成 M0–M2.5 功能与工程收敛（IO 异步化、渲染性能优化、模块拆分、测试分离、Markdown 扩展结构闭环）。后续计划见 [docs/ROADMAP.md](docs/ROADMAP.md)。
+- 全工作区 **575 个测试**通过；`scripts/ci.sh`（fmt/clippy/test）与 GitHub Actions 门禁已建立；性能基线见 [docs/BENCH-BASELINE.md](docs/BENCH-BASELINE.md)。
+- 已完成 M0–M2.5 功能、工程收敛（IO 异步化、渲染性能优化、模块拆分、测试分离、Markdown 扩展结构闭环）与 M3 前置整改（Git/CI、`karst-app` 拆分、UOS/Deepin 默认 glow、基准骨架）。后续计划见 [docs/ROADMAP.md](docs/ROADMAP.md)（M3a/M3b 拆分）。
 
 ## 快速开始
 
@@ -15,10 +15,11 @@ Karst 是一个本地优先的 Rust 桌面 Markdown 笔记应用：文件系统�
 # 运行应用（需提供或自动创建 vault 目录）
 cargo run -p karst-app -- --vault /tmp/karst-vault
 
-# 全工作区验证
-cargo fmt --all -- --check
-cargo clippy --offline --workspace --all-targets -- -D warnings
-cargo test --offline --workspace
+# 全工作区验证（fmt/clippy/test）
+./scripts/ci.sh
+
+# 性能基准（4 个基线场景）
+cargo bench --offline -p karst-bench --bench baseline
 ```
 
 > 依赖已锁定在根 `Cargo.toml` 与 `Cargo.lock`；`eframe` 不在允许的依赖范围内。
@@ -37,6 +38,7 @@ cargo test --offline --workspace
 | `karst-shell` | winit 窗口/事件循环、字体与渲染后端 |
 | `karst-app` | 二进制入口、启动流程、Backend 实现、单写线程 |
 | `karst-clipper` / `karst-ai` / `karst-sync` | 剪藏桥 / AI 确认层 / Git 同步（后续里程碑） |
+| `karst-bench` | 性能基准工具（非产品 crate；4 个基线场景） |
 
 ## 文档
 
@@ -48,5 +50,6 @@ cargo test --offline --workspace
 - [UI 设计规范](docs/DESIGN-UI.md)
 - [Markdown 编辑器规范](docs/MARKDOWN-EDITOR-SPEC.md)
 - [Markdown 扩展清单](docs/MARKDOWN-EXTENSIONS.md)
+- [性能基线](docs/BENCH-BASELINE.md)
 
 历史 M2/M2.5 评审与验收报告保存在 [docs/archive/](docs/archive/)。

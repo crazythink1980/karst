@@ -2,7 +2,7 @@
 
 本文档记录在 Karst 中接入一种新 Markdown 语法时需要修改的位置，作为扩展结构的验收清单。**当前只建立扩展结构，具体新语法尚未接入。**
 
-具体扩展的接入顺序见 [ROADMAP.md](ROADMAP.md) 的 M3–M5；每次接入后请更新本文支持矩阵。
+具体扩展的接入顺序见 [ROADMAP.md](ROADMAP.md) 的 M3a/M3b–M5；每次接入后请更新本文支持矩阵。**M3a 完成后必须将 `task_lists` 从 `PARTIAL` 移入 `FULLY_SUPPORTED`**（同步更新 `options.rs` 的 `FULLY_SUPPORTED`/`PARTIAL` 常量与 `options_tests.rs`）。
 
 ## 当前支持矩阵（`ParseOptions`）
 
