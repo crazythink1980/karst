@@ -1,9 +1,14 @@
 //! 渲染后端选择：wgpu 优先，失败时回退 glutin + glow（UOS/X11 兼容路径）。
 //!
-//! 默认 `auto`：先尝试 `egui-wgpu`，初始化失败后自动尝试 `egui_glow`。
-//! 可通过环境变量 `KARST_RENDERER=auto|wgpu|glow` 强制选择。
-//! glow 路径使用 `glutin_winit::DisplayBuilder` 创建显示/配置，再基于已经创建的
-//! winit 窗口创建 GL 上下文、窗口表面与 `egui_glow::Painter`。
+//! 选择规则：
+//! - `KARST_RENDERER=auto|wgpu|glow` 显式指定（大小写不敏感；未知值按 `auto` 处理，空值视为未设置）。
+//! - 未设置时按平台默认：读取 `/etc/os-release`（`ID`/`ID_LIKE`），UOS/Deepin 默认 `glow`（Glenfly 等
+//!   驱动上 wgpu GL 管线不工作），其它系统默认 `auto`。
+//! - `auto`：先尝试 `egui-wgpu`；初始化失败后自动尝试 `egui_glow`。
+//! - wgpu 路径创建实例时注入 winit 的 `OwnedDisplayHandle`（`WgpuSetup::from_display_handle`），
+//!   提升 GL/EGL/Wayland 等环境下 surface 创建成功率。
+//! - glow 路径使用 `glutin_winit::DisplayBuilder` 创建显示/配置，再基于已经创建的
+//!   winit 窗口创建 GL 上下文、窗口表面与 `egui_glow::Painter`。
 
 use std::ffi::CStr;
 use std::num::NonZeroU32;
@@ -31,28 +36,84 @@ pub enum RendererChoice {
     Glow,
 }
 
-impl RendererChoice {
-    /// 解析环境变量值；大小写不敏感，未知值按 `auto`。
-    fn from_value(value: Option<&str>) -> Self {
-        match value.map(str::trim) {
-            Some(value) if value.eq_ignore_ascii_case("wgpu") => Self::Wgpu,
-            Some(value) if value.eq_ignore_ascii_case("glow") => Self::Glow,
-            Some(value) if value.eq_ignore_ascii_case("auto") => Self::Auto,
-            _ => Self::Auto,
+fn is_known_env_value(value: &str) -> bool {
+    value.eq_ignore_ascii_case("auto")
+        || value.eq_ignore_ascii_case("wgpu")
+        || value.eq_ignore_ascii_case("glow")
+}
+
+/// 解析 `/etc/os-release` 内容：UOS / Deepin 默认使用 glow（Glenfly 等驱动上 wgpu GL
+/// 管线存在渲染缺失问题）。
+fn os_release_prefers_glow(content: &str) -> bool {
+    let unquote = |value: &str| {
+        value
+            .trim()
+            .trim_matches('"')
+            .trim_matches('\'')
+            .to_ascii_lowercase()
+    };
+    let matches_os = |value: &str| {
+        value
+            .split_whitespace()
+            .any(|token| matches!(token, "uos" | "deepin" | "linuxdeepin" | "uniontech"))
+    };
+    let mut id = String::new();
+    let mut id_like = String::new();
+    for line in content.lines() {
+        let line = line.trim();
+        if let Some(value) = line.strip_prefix("ID=") {
+            id = unquote(value);
+        } else if let Some(value) = line.strip_prefix("ID_LIKE=") {
+            id_like = unquote(value);
+        }
+    }
+    matches_os(&id) || matches_os(&id_like)
+}
+
+/// 读取系统 os-release 内容（Linux 上 `/etc/os-release`，回退 `/usr/lib/os-release`）。
+fn read_os_release() -> Option<String> {
+    for path in ["/etc/os-release", "/usr/lib/os-release"] {
+        if let Ok(content) = std::fs::read_to_string(path) {
+            return Some(content);
+        }
+    }
+    None
+}
+
+/// 解析渲染后端选择：显式环境变量优先；未设置时按平台（UOS/Deepin 默认 glow）。
+fn resolve_renderer_choice(env_value: Option<&str>, os_release: Option<&str>) -> RendererChoice {
+    let env_value = env_value.map(str::trim).filter(|value| !value.is_empty());
+    match env_value {
+        Some(value) if value.eq_ignore_ascii_case("wgpu") => RendererChoice::Wgpu,
+        Some(value) if value.eq_ignore_ascii_case("glow") => RendererChoice::Glow,
+        Some(value) if value.eq_ignore_ascii_case("auto") => RendererChoice::Auto,
+        Some(_) => RendererChoice::Auto,
+        None => {
+            if os_release.is_some_and(os_release_prefers_glow) {
+                RendererChoice::Glow
+            } else {
+                RendererChoice::Auto
+            }
         }
     }
 }
 
-/// 读取 `KARST_RENDERER`（缺省/未知值均为 `auto`）。
+/// 读取 `KARST_RENDERER` 与系统 os-release 决定渲染后端。
 pub fn renderer_choice_from_env() -> RendererChoice {
     let value = std::env::var("KARST_RENDERER").ok();
-    let choice = RendererChoice::from_value(value.as_deref());
-    if let Some(raw) = value.as_deref()
-        && !raw.trim().eq_ignore_ascii_case("auto")
-        && !raw.trim().eq_ignore_ascii_case("wgpu")
-        && !raw.trim().eq_ignore_ascii_case("glow")
+    let os_release = read_os_release();
+    let choice = resolve_renderer_choice(value.as_deref(), os_release.as_deref());
+    if let Some(raw) = value.as_deref() {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() && !is_known_env_value(trimmed) {
+            eprintln!("karst-shell: 未知 KARST_RENDERER={raw:?}，按 auto 处理");
+        }
+    } else if choice == RendererChoice::Glow
+        && os_release.as_deref().is_some_and(os_release_prefers_glow)
     {
-        eprintln!("karst-shell: 未知 KARST_RENDERER={raw:?}，按 auto 处理");
+        eprintln!(
+            "karst-shell: 检测到 UOS/Deepin 桌面，默认使用 glow 渲染后端（可用 KARST_RENDERER=wgpu 覆盖）"
+        );
     }
     choice
 }
@@ -158,7 +219,7 @@ pub fn create_renderer(
     window: &Arc<Window>,
 ) -> Result<Renderer, ShellError> {
     match renderer_choice_from_env() {
-        RendererChoice::Wgpu => create_wgpu(egui_ctx, window)
+        RendererChoice::Wgpu => create_wgpu(event_loop, egui_ctx, window)
             .map(|painter| Renderer::Wgpu(Box::new(painter)))
             .map_err(ShellError::WgpuInit),
         RendererChoice::Glow => create_glow(event_loop, window)
@@ -167,7 +228,7 @@ pub fn create_renderer(
                 wgpu: "未尝试（KARST_RENDERER=glow）".to_owned(),
                 glow,
             }),
-        RendererChoice::Auto => match create_wgpu(egui_ctx, window) {
+        RendererChoice::Auto => match create_wgpu(event_loop, egui_ctx, window) {
             Ok(painter) => Ok(Renderer::Wgpu(Box::new(painter))),
             Err(wgpu) => {
                 eprintln!(
@@ -182,12 +243,18 @@ pub fn create_renderer(
 }
 
 fn create_wgpu(
+    event_loop: &ActiveEventLoop,
     egui_ctx: &egui::Context,
     window: &Arc<Window>,
 ) -> Result<egui_wgpu::winit::Painter, String> {
+    let mut configuration = egui_wgpu::WgpuConfiguration::default();
+    // 把 winit 的持久化显示句柄传给 wgpu，避免部分驱动/后端（GL/EGL/Wayland）在
+    // 创建 surface 时因缺少显示句柄而失败。
+    configuration.wgpu_setup =
+        egui_wgpu::WgpuSetup::from_display_handle(event_loop.owned_display_handle());
     let mut painter = pollster::block_on(egui_wgpu::winit::Painter::new(
         egui_ctx.clone(),
-        egui_wgpu::WgpuConfiguration::default(),
+        configuration,
         false,
         egui_wgpu::RendererOptions::default(),
     ));
