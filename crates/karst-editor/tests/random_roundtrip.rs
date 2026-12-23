@@ -92,6 +92,7 @@ fn initial_mixed() -> Document {
                 ordered: false,
                 indent: 0,
                 number: 0,
+                checked: None,
             },
             "item",
         ),
@@ -102,7 +103,7 @@ fn initial_mixed() -> Document {
             },
             "fn main() {}\n",
         ),
-        block(5, BlockKind::Quote, "q1\nq2"),
+        block(5, BlockKind::Quote { callout: None }, "q1\nq2"),
         block(6, BlockKind::Divider, ""),
         para(7, "after divider"),
     ])
@@ -210,7 +211,7 @@ fn gen_set_block_kind(doc: &Document, rng: &mut Rng) -> Command {
         0 => BlockKind::Heading(0),
         1 => BlockKind::Heading(7),
         2 => BlockKind::Paragraph,
-        3 => BlockKind::Quote,
+        3 => BlockKind::Quote { callout: None },
         4 => BlockKind::CodeBlock { lang: None },
         5 => BlockKind::CodeBlock {
             lang: Some("rs".to_owned()),
@@ -219,11 +220,13 @@ fn gen_set_block_kind(doc: &Document, rng: &mut Rng) -> Command {
             ordered: true,
             indent: 0,
             number: 1,
+            checked: None,
         },
         7 => BlockKind::ListItem {
             ordered: false,
             indent: 1,
             number: 0,
+            checked: None,
         },
         8 => BlockKind::Divider,
         9 => BlockKind::Heading(1),
@@ -246,7 +249,7 @@ fn gen_insert_block(doc: &Document, rng: &mut Rng, next_insert_id: &mut u64) -> 
         0 => BlockKind::Heading(0),
         1 => BlockKind::Heading(7),
         2 => BlockKind::Heading(rng.range(1, 7) as u8),
-        3 => BlockKind::Quote,
+        3 => BlockKind::Quote { callout: None },
         4 => BlockKind::CodeBlock { lang: None },
         5 => BlockKind::CodeBlock {
             lang: Some("rs".to_owned()),
@@ -257,6 +260,7 @@ fn gen_insert_block(doc: &Document, rng: &mut Rng, next_insert_id: &mut u64) -> 
                 ordered,
                 indent: rng.range(0, 3) as u8,
                 number: u64::from(ordered),
+                checked: None,
             }
         }
         7 => BlockKind::Heading(2),
@@ -279,7 +283,7 @@ fn gen_insert_block(doc: &Document, rng: &mut Rng, next_insert_id: &mut u64) -> 
                 text = insert_newline_at_random(&text, rng);
             }
         }
-        BlockKind::CodeBlock { .. } | BlockKind::Quote | BlockKind::Table => {
+        BlockKind::CodeBlock { .. } | BlockKind::Quote { .. } | BlockKind::Table => {
             if rng.chance(50) {
                 text = insert_newline_at_random(&text, rng);
             }

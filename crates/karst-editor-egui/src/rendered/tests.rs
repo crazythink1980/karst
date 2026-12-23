@@ -21,6 +21,14 @@ impl RenderPalette {
             table_outer_border: visuals.widgets.noninteractive.bg_stroke.color,
             table_row_hover: visuals.faint_bg_color,
             highlight_bg: visuals.selection.bg_fill,
+            accent: visuals.hyperlink_color,
+            accent_weak: visuals.selection.bg_fill,
+            border: visuals.widgets.noninteractive.bg_stroke.color,
+            bg_content: visuals.panel_fill,
+            warning: visuals.warn_fg_color,
+            warning_bg: visuals.warn_fg_color.gamma_multiply(0.2),
+            error: visuals.error_fg_color,
+            error_weak: visuals.error_fg_color.gamma_multiply(0.2),
         }
     }
 }
@@ -251,7 +259,7 @@ fn multiline_quote_keeps_line_breaks_in_rendered_galley() {
     let palette = RenderPalette::from_visuals(&ctx.global_style().visuals);
     let block = Block {
         id: BlockId(1),
-        kind: BlockKind::Quote,
+        kind: BlockKind::Quote { callout: None },
         text: "first\n**second**".to_owned(),
     };
     let style = Style::default();
@@ -304,7 +312,7 @@ fn consecutive_code_lines_have_gap_between_rounded_chips() {
     let palette = RenderPalette::from_visuals(&ctx.global_style().visuals);
     let block = Block {
         id: BlockId(1),
-        kind: BlockKind::Quote,
+        kind: BlockKind::Quote { callout: None },
         text: "`a`\n`b`".to_owned(),
     };
     let style = Style::default();
@@ -382,10 +390,14 @@ fn render_route_maps_block_kind_capabilities() {
             ordered: true,
             indent: 0,
             number: 1,
+            checked: None,
         }),
         RenderRoute::Inline
     );
-    assert_eq!(route_for(&BlockKind::Quote), RenderRoute::Inline);
+    assert_eq!(
+        route_for(&BlockKind::Quote { callout: None }),
+        RenderRoute::Inline
+    );
     assert_eq!(route_for(&BlockKind::Table), RenderRoute::Table);
     assert_eq!(
         route_for(&BlockKind::CodeBlock { lang: None }),

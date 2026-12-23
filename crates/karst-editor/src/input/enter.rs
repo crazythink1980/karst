@@ -1,6 +1,6 @@
 //! 回车与退格的块级行为（拆块、代码块、分隔线、手工表格、合并前块）。
 
-use karst_core::{Block, BlockKind, Command, Cursor};
+use karst_core::{Block, BlockKind, CalloutKind, Command, Cursor};
 
 use super::table::{forms_table_with_previous, table_delimiter_row, table_header_columns};
 use super::{InputContext, cursor_at};
@@ -115,6 +115,42 @@ pub(super) fn translate_enter(ctx: &InputContext<'_>, text_len: usize) -> Option
                 },
             ])
         }
+        // 引用块内输入 `[!NOTE]` 等 + 回车 → 转为对应 Callout。
+        BlockKind::Quote { callout: None }
+            if cursor.offset == text_len
+                && let Some(kind) = parse_callout_tag(&block.text) =>
+        {
+            Some(vec![
+                Command::DeleteRange {
+                    start: cursor_at(block.id, 0),
+                    end: cursor,
+                },
+                Command::SetBlockKind {
+                    block: block.id,
+                    kind: BlockKind::Quote {
+                        callout: Some(kind),
+                    },
+                },
+            ])
+        }
+        // 段落内直接输入 `> [!NOTE]` + 回车 → 转为对应 Callout。
+        BlockKind::Paragraph
+            if cursor.offset == text_len
+                && let Some(kind) = parse_callout_from_paragraph(&block.text) =>
+        {
+            Some(vec![
+                Command::DeleteRange {
+                    start: cursor_at(block.id, 0),
+                    end: cursor,
+                },
+                Command::SetBlockKind {
+                    block: block.id,
+                    kind: BlockKind::Quote {
+                        callout: Some(kind),
+                    },
+                },
+            ])
+        }
         // 其余块（Paragraph / Heading / ListItem / Quote）：拆块
         _ => Some(vec![Command::SplitBlock { at: cursor }]),
     }
@@ -158,4 +194,16 @@ pub(super) fn translate_backspace(ctx: &InputContext<'_>) -> Option<Vec<Command>
     }
     // 前一块是 Divider、当前是文本块：删掉分隔线
     Some(vec![Command::DeleteBlock { block: prev.id }])
+}
+
+/// 解析 `[!NOTE]` 形式的 Callout 标签（大小写不敏感）。
+fn parse_callout_tag(text: &str) -> Option<CalloutKind> {
+    let inner = text.trim().strip_prefix("[!")?.strip_suffix(']')?;
+    CalloutKind::from_label(inner)
+}
+
+/// 段落里的 `> [!NOTE]`（可带前导空白）→ Callout 类型。
+fn parse_callout_from_paragraph(text: &str) -> Option<CalloutKind> {
+    let rest = text.trim_start().strip_prefix('>')?;
+    parse_callout_tag(rest)
 }

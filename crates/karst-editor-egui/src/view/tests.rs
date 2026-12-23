@@ -57,7 +57,7 @@ impl EditorView {
     }
 }
 use egui::{pos2, vec2};
-use karst_core::{Block, BlockId, BlockKind, Document, Frontmatter};
+use karst_core::{Block, BlockId, BlockKind, CalloutKind, Document, Frontmatter};
 use karst_editor::{FixedWidthMeasurer, MeasuredText, Style, TextMeasurer, TextStyle};
 use std::cell::Cell;
 use std::sync::Mutex;
@@ -77,6 +77,7 @@ fn list_item(id: u64, ordered: bool, indent: u8, number: u64, text: &str) -> Blo
             ordered,
             indent,
             number,
+            checked: None,
         },
         text: text.to_owned(),
     }
@@ -948,12 +949,14 @@ fn markdown_paste_parses_blocks_in_one_journal_batch() {
             BlockKind::ListItem {
                 ordered: false,
                 indent: 0,
-                number: 0
+                number: 0,
+                checked: None,
             },
             BlockKind::ListItem {
                 ordered: false,
                 indent: 0,
-                number: 0
+                number: 0,
+                checked: None,
             },
             BlockKind::CodeBlock {
                 lang: Some("rust".to_owned())
@@ -1022,6 +1025,7 @@ fn list_items_paint_bullets_and_derived_ordered_numbers() {
                 ordered: false,
                 indent: 0,
                 number: 0,
+                checked: None,
             },
             text: "bullet".to_owned(),
         },
@@ -1031,6 +1035,7 @@ fn list_items_paint_bullets_and_derived_ordered_numbers() {
                 ordered: true,
                 indent: 0,
                 number: 1,
+                checked: None,
             },
             text: "first".to_owned(),
         },
@@ -1040,6 +1045,7 @@ fn list_items_paint_bullets_and_derived_ordered_numbers() {
                 ordered: true,
                 indent: 0,
                 number: 1,
+                checked: None,
             },
             text: "second".to_owned(),
         },
@@ -1792,26 +1798,31 @@ fn tab_indents_list_subtree_and_shift_tab_outdents() {
                 ordered: true,
                 indent: 0,
                 number: 1,
+                checked: None,
             },
             BlockKind::ListItem {
                 ordered: true,
                 indent: 1,
                 number: 1,
+                checked: None,
             },
             BlockKind::ListItem {
                 ordered: true,
                 indent: 2,
                 number: 1,
+                checked: None,
             },
             BlockKind::ListItem {
                 ordered: true,
                 indent: 2,
                 number: 2,
+                checked: None,
             },
             BlockKind::ListItem {
                 ordered: true,
                 indent: 0,
                 number: 3,
+                checked: None,
             },
         ]
     );
@@ -1864,6 +1875,7 @@ fn tab_and_shift_tab_key_events_change_list_indent() {
             ordered: true,
             indent: 1,
             number: 1,
+            checked: None,
         }
     );
     run_editor_frame(
@@ -1884,6 +1896,7 @@ fn tab_and_shift_tab_key_events_change_list_indent() {
             ordered: true,
             indent: 0,
             number: 1,
+            checked: None,
         }
     );
 }
@@ -1964,6 +1977,7 @@ fn keyboard_creates_ordered_list_with_nested_unordered_list() {
                     ordered: true,
                     indent: 0,
                     number: 1,
+                    checked: None,
                 },
                 "outer",
             ),
@@ -1972,9 +1986,217 @@ fn keyboard_creates_ordered_list_with_nested_unordered_list() {
                     ordered: false,
                     indent: 1,
                     number: 0,
+                    checked: None,
                 },
                 "inner",
             ),
         ]
+    );
+}
+
+fn task_item(id: u64, checked: bool, text: &str) -> Block {
+    Block {
+        id: BlockId(id),
+        kind: BlockKind::ListItem {
+            ordered: false,
+            indent: 0,
+            number: 0,
+            checked: Some(checked),
+        },
+        text: text.to_owned(),
+    }
+}
+
+fn collect_shape_fills(shape: &egui::Shape, out: &mut Vec<egui::Color32>) {
+    match shape {
+        egui::Shape::Rect(rect) => out.push(rect.fill),
+        egui::Shape::Vec(shapes) => {
+            for shape in shapes {
+                collect_shape_fills(shape, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn frame_fills(
+    ctx: &egui::Context,
+    v: &mut EditorView,
+    screen_rect: egui::Rect,
+) -> Vec<egui::Color32> {
+    let out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen_rect),
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| {
+            ctx.root_ui(|ui| {
+                let _ = v.show(ui);
+            });
+        },
+    );
+    let mut fills = Vec::new();
+    for clipped in &out.shapes {
+        collect_shape_fills(&clipped.shape, &mut fills);
+    }
+    out.drop_without_applying_deltas();
+    fills
+}
+
+fn checkbox_center(v: &EditorView, id: BlockId, screen_rect: egui::Rect) -> egui::Pos2 {
+    let layout_width = render::layout_width_for(screen_rect.width());
+    let text_left = render::column_left(screen_rect.left(), screen_rect.width(), layout_width);
+    let top = v.layout_cache.block_top(id).expect("block top");
+    let block = v.block_by_id(id).expect("block");
+    let BlockKind::ListItem { indent, .. } = block.kind else {
+        panic!("not list item");
+    };
+    let block_pos = pos2(text_left, top);
+    render::task_checkbox_rect(block_pos, indent, v.style.line_height).center()
+}
+
+#[test]
+fn task_items_render_checkbox_instead_of_bullet_and_use_accent_when_checked() {
+    let mut v = view(vec![
+        para(1, "intro"),
+        task_item(2, false, "open task"),
+        task_item(3, true, "done task"),
+    ]);
+    let ctx = egui::Context::default();
+    let screen_rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+    let _ = frame_texts(&ctx, &mut v, screen_rect);
+    let texts = frame_texts(&ctx, &mut v, screen_rect);
+    assert!(texts.iter().any(|t| t == "open task"), "texts={texts:?}");
+    assert!(texts.iter().any(|t| t == "done task"), "texts={texts:?}");
+    assert!(
+        !texts.iter().any(|t| t == "•"),
+        "任务项不应画圆点: {texts:?}"
+    );
+    let fills = frame_fills(&ctx, &mut v, screen_rect);
+    let accent = RenderPalette::from_render_style(v.render_style()).accent;
+    assert!(
+        fills.contains(&accent),
+        "已勾选任务项应使用 accent 填充 checkbox: {fills:?}"
+    );
+}
+
+#[test]
+fn clicking_task_checkbox_toggles_checked_state_and_undo_restores() {
+    let mut v = view(vec![para(1, "intro"), task_item(2, false, "task")]);
+    let ctx = egui::Context::default();
+    let screen_rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+    let _ = frame_texts(&ctx, &mut v, screen_rect);
+    let pos = checkbox_center(&v, BlockId(2), screen_rect);
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        screen_rect,
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        screen_rect,
+        vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert_eq!(
+        v.document().blocks[1].kind,
+        BlockKind::ListItem {
+            ordered: false,
+            indent: 0,
+            number: 0,
+            checked: Some(true),
+        },
+        "点击 checkbox 应切换为已勾选"
+    );
+    v.undo().unwrap();
+    assert_eq!(
+        v.document().blocks[1].kind,
+        BlockKind::ListItem {
+            ordered: false,
+            indent: 0,
+            number: 0,
+            checked: Some(false),
+        },
+        "撤销应恢复未勾选"
+    );
+}
+
+#[test]
+fn ctrl_shift_enter_toggles_current_task_item() {
+    let mut v = view(vec![task_item(1, false, "task")]);
+    let ctx = egui::Context::default();
+    let screen_rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+    let _ = frame_texts(&ctx, &mut v, screen_rect);
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        screen_rect,
+        vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers {
+                shift: true,
+                ..egui::Modifiers::COMMAND
+            },
+        }],
+    );
+    assert_eq!(
+        v.document().blocks[0].kind,
+        BlockKind::ListItem {
+            ordered: false,
+            indent: 0,
+            number: 0,
+            checked: Some(true),
+        },
+        "Ctrl/Cmd+Shift+Enter 应切换当前任务项"
+    );
+}
+
+#[test]
+fn callout_renders_typed_background_and_border() {
+    let mut v = view(vec![
+        para(1, "intro"),
+        Block {
+            id: BlockId(2),
+            kind: BlockKind::Quote {
+                callout: Some(CalloutKind::Warning),
+            },
+            text: "careful".to_owned(),
+        },
+    ]);
+    let ctx = egui::Context::default();
+    let screen_rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+    let fills = frame_fills(&ctx, &mut v, screen_rect);
+    let palette = RenderPalette::from_render_style(v.render_style());
+    assert!(
+        fills.contains(&palette.warning_bg),
+        "Warning callout 应绘制 warning 背景: {fills:?}"
+    );
+    assert!(
+        fills.contains(&palette.warning),
+        "Warning callout 应绘制 warning 左边框: {fills:?}"
+    );
+    let texts = frame_texts(&ctx, &mut v, screen_rect);
+    assert!(texts.iter().any(|t| t == "careful"), "texts={texts:?}");
+    assert!(
+        !texts.iter().any(|t| t.contains("[!WARNING]")),
+        "渲染态不应显示 callout 源码标记: {texts:?}"
     );
 }

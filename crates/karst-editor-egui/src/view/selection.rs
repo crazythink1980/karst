@@ -96,12 +96,16 @@ impl EditorView {
             return false;
         };
         let BlockKind::ListItem {
-            ordered, indent, ..
+            ordered,
+            indent,
+            checked,
+            ..
         } = &blocks[index].kind
         else {
             return false;
         };
         let ordered = *ordered;
+        let checked = *checked;
         let current_indent = *indent;
         if delta > 0 {
             if current_indent == u8::MAX {
@@ -132,6 +136,7 @@ impl EditorView {
                 ordered,
                 indent: new_indent,
                 number: if ordered { 1 } else { 0 },
+                checked: if ordered { None } else { checked },
             },
         }];
         // 当前项的后代（后续且 indent > 当前层）随它一起迁移一级。
@@ -141,6 +146,8 @@ impl EditorView {
                     ordered,
                     indent,
                     number,
+                    checked,
+                    ..
                 } if *indent > current_indent => {
                     let target_indent = if delta > 0 {
                         indent.saturating_add(1)
@@ -153,6 +160,7 @@ impl EditorView {
                             ordered: *ordered,
                             indent: target_indent,
                             number: *number,
+                            checked: *checked,
                         },
                     });
                 }
@@ -190,7 +198,7 @@ impl EditorView {
         };
         if matches!(
             current_kind,
-            BlockKind::CodeBlock { .. } | BlockKind::Quote | BlockKind::Table
+            BlockKind::CodeBlock { .. } | BlockKind::Quote { .. } | BlockKind::Table
         ) {
             changed |= self.apply_text_at_cursor(text);
             return changed;

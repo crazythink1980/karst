@@ -78,3 +78,20 @@ cargo bench --offline -p karst-bench --bench baseline -- --quick
 ## 与历史数据的关系
 
 早期在开发机上做过临时探针（未保留在仓库），10k 块文档切换从约 10ms–4.2s 降到约 3–17ms；该结果只能作为方向性证据。上表是仓库内可重复运行的正式基线。
+
+## M3a 后对比（2026-12-24，任务列表 + Callout）
+
+在 M3a 实现后于同一机器、同一 bench profile 重新运行 `cargo bench --offline -p karst-bench --bench baseline`：
+
+| 测量 | 基线（M3 前置） | M3a 后 | 变化 |
+| --- | ---: | ---: | ---: |
+| `parse_fragment`（10k 块） | 5.25 ms | 5.22 ms | 基本持平 |
+| 打开 + 首帧（10k 块） | 8.06 ms | 7.74 ms | 基本持平 |
+| 切换 LRU 命中 | 1.5 µs | 1.5 µs | 持平 |
+| 切换后渲染帧 | 78.1 µs | 77.8 µs | 基本持平 |
+| 粘贴 + 布局（约 1,000 块） | 2.39 ms | 2.40 ms | 基本持平 |
+| 索引重建（200 篇） | 124.54 ms | 125.08 ms | 基本持平 |
+| 搜索 ≥3 字符 | 2.34 ms | 2.38 ms | 基本持平 |
+| 搜索 <3 字符 | 2.96 ms | 2.98 ms | 基本持平 |
+
+结论：任务列表（`checked` 字段、checkbox 渲染/点击、`SetListItemChecked`）与 Callout（`Quote.callout` 解析/序列化/渲染）未对 4 个基线场景造成可观测回退。后续 M3b 图片/附件接入后继续按同样方式对比。

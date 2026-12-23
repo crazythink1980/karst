@@ -2,7 +2,7 @@
 
 本文档记录在 Karst 中接入一种新 Markdown 语法时需要修改的位置，作为扩展结构的验收清单。**当前只建立扩展结构，具体新语法尚未接入。**
 
-具体扩展的接入顺序见 [ROADMAP.md](ROADMAP.md) 的 M3a/M3b–M5；每次接入后请更新本文支持矩阵。**M3a 完成后必须将 `task_lists` 从 `PARTIAL` 移入 `FULLY_SUPPORTED`**（同步更新 `options.rs` 的 `FULLY_SUPPORTED`/`PARTIAL` 常量与 `options_tests.rs`）。
+具体扩展的接入顺序见 [ROADMAP.md](ROADMAP.md) 的 M3a/M3b–M5；每次接入后请更新本文支持矩阵。M3a 已完成：`task_lists` 与 `callouts` 已移入 `FULLY_SUPPORTED`（同步更新 `options.rs` 与 `options_tests.rs`）。
 
 ## 当前支持矩阵（`ParseOptions`）
 
@@ -10,11 +10,11 @@
 |---|---|---|
 | `tables` | 完整支持 | 块级解析为 `BlockKind::Table`（保留原始源码），序列化原样保留 |
 | `strikethrough` | 完整支持 | 行内解析为 `InlineStyle::STRIKE`，渲染为删除线 |
-| `task_lists` | 部分支持 | 行内解析器可产生 `TaskListMarker`，块级列表/交互语义未接入 |
+| `task_lists` | 完整支持 | `ListItem.checked` + 解析/序列化 + checkbox 渲染/点击 + `SetListItemChecked`（M3a 已实现） |
 | `footnotes` | 预留 | 只透传 pulldown-cmark 开关 |
 | `math` | 预留 | 只透传 pulldown-cmark 开关；`InlineStyle`/`InlineRunKind` 已有基础落点 |
 | `wikilinks` | 预留 | 只透传 pulldown-cmark 开关 |
-| `callouts` | 预留 | 只透传 pulldown-cmark GFM 开关；块样式未接入 |
+| `callouts` | 完整支持 | `Quote { callout }` 5 种核心类型 + 解析/序列化 + 类型色背景/边框/图标（M3a 已实现） |
 
 ## 新增块类型检查清单
 

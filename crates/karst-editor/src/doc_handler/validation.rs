@@ -53,9 +53,17 @@ pub(crate) fn validate_block_shape(block: &Block) -> Result<(), KarstError> {
         }
         BlockKind::Paragraph
         | BlockKind::CodeBlock { .. }
-        | BlockKind::Quote
+        | BlockKind::Quote { .. }
         | BlockKind::Table => {}
-        BlockKind::ListItem { .. } => {
+        BlockKind::ListItem {
+            ordered, checked, ..
+        } => {
+            if checked.is_some() && *ordered {
+                return Err(KarstError::InvalidCommand {
+                    reason: "任务列表项必须是无序列表项（checked 仅用于 ordered = false）"
+                        .to_owned(),
+                });
+            }
             if block.text.contains('\n') {
                 return Err(KarstError::InvalidCommand {
                     reason: "该块类型的文本不能含换行（仅 Paragraph/CodeBlock/Quote/Table 允许）"

@@ -184,6 +184,9 @@ impl EditorView {
         for (i, (block, number)) in blocks.iter().zip(numbers).enumerate() {
             index.insert(block.id, i);
             match &block.kind {
+                BlockKind::ListItem {
+                    checked: Some(_), ..
+                } => {}
                 BlockKind::ListItem { ordered: true, .. } => {
                     markers.insert(block.id, format!("{}.", number.unwrap_or(1)));
                 }

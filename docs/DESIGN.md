@@ -2,8 +2,8 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 文档版本 | v0.23（2026-12：M3 前置整改：Git/CI、app 拆分、UOS/Deepin glow 默认、基准基线） |
-| 适用阶段 | M0–M2.5、M2.6 工程收敛与 M3 前置整改已完成；M3a 待开始，后续里程碑以 [ROADMAP.md](ROADMAP.md) 为准 |
+| 文档版本 | v0.24（2026-12：M3a 任务列表 + Callout 实现） |
+| 适用阶段 | M0–M2.5、M2.6 工程收敛、M3 前置整改与 M3a 已完成；M3b 待开始，后续里程碑以 [ROADMAP.md](ROADMAP.md) 为准 |
 | 基线工具链 | `cargo 1.100.1 (3acc79c0c 2026-11-05)`、`rustc 1.100.1 (20ddd0171 2026-11-25)`（本机实测） |
 | 需求基线 | 本会话用户提供的项目规格（定位、技术栈、架构原则、硬约束） |
 
@@ -13,9 +13,9 @@
 - `未实现`：只有设计，无代码。
 - `待验证`：设计依赖某个外部事实（crate 是否存在/版本/API/平台能力），实现前必须先确认。
 
-> **当前状态（2026-12-23）**：M0–M2.5、M2.6 工程收敛与 M3 前置整改已完成；9 个产品 crate 已实现（`karst-core`/`karst-markdown`/`karst-editor`/`karst-editor-egui`/`karst-vault`/`karst-index`/`karst-ui`/`karst-shell`/`karst-app`），`karst-clipper`/`karst-ai`/`karst-sync` 仍为空壳；另有基准工具 crate `karst-bench`。全工作区 **575 个测试**通过，`cargo fmt --all -- --check` 与 `cargo clippy --offline --workspace --all-targets -- -D warnings` 通过。
+> **当前状态（2026-12-24）**：M0–M2.5、M2.6 工程收敛、M3 前置整改与 **M3a（任务列表 + Callout）** 已完成；9 个产品 crate 已实现（`karst-core`/`karst-markdown`/`karst-editor`/`karst-editor-egui`/`karst-vault`/`karst-index`/`karst-ui`/`karst-shell`/`karst-app`），`karst-clipper`/`karst-ai`/`karst-sync` 仍为空壳；另有基准工具 crate `karst-bench`。全工作区 **595 个测试**通过，`cargo fmt --all -- --check` 与 `cargo clippy --offline --workspace --all-targets -- -D warnings` 通过。
 >
-> 工程收敛包含：Markdown 解析/序列化抽离为 `karst-markdown`；单写线程、缓冲 journal、异步打开/保存、最近文档 LRU、`StartupGate`；视口懒布局与 O(n) 布局缓存更新；测试与生产代码分离；超大模块目录化；Markdown 扩展结构闭环（块/行内能力、解析与序列化规则、渲染分发、扩展清单）。M3 前置整改已完成：Git 基线 + CI 门禁、`karst-app` 模块拆分、UOS/Deepin 默认 glow + wgpu display_handle 注入、性能基准骨架与 [BENCH-BASELINE.md](BENCH-BASELINE.md)。文档索引见 [README.md](README.md)；最新评审见 [PROJECT-REVIEW-2026-12.md](PROJECT-REVIEW-2026-12.md)，后续里程碑见 [ROADMAP.md](ROADMAP.md)；历史 M2/M2.5 报告已归档到 `docs/archive/`。
+> 工程收敛包含：Markdown 解析/序列化抽离为 `karst-markdown`；单写线程、缓冲 journal、异步打开/保存、最近文档 LRU、`StartupGate`；视口懒布局与 O(n) 布局缓存更新；测试与生产代码分离；超大模块目录化；Markdown 扩展结构闭环（块/行内能力、解析与序列化规则、渲染分发、扩展清单）。M3 前置整改已完成：Git 基线 + CI 门禁、`karst-app` 模块拆分、UOS/Deepin 默认 glow + wgpu display_handle 注入、性能基准骨架与 [BENCH-BASELINE.md](BENCH-BASELINE.md)。M3a 已实现任务列表（`ListItem.checked`、checkbox 渲染/点击、`SetListItemChecked`）与 Callout（`Quote.callout` 5 种类型）。文档索引见 [README.md](README.md)；最新评审见 [PROJECT-REVIEW-2026-12.md](PROJECT-REVIEW-2026-12.md)，后续里程碑见 [ROADMAP.md](ROADMAP.md)；历史 M2/M2.5 报告已归档到 `docs/archive/`。
 
 ---
 
@@ -24,10 +24,10 @@
 | 项目 | 状态 | 说明 |
 | --- | --- | --- |
 | Cargo workspace | 已实现 | 根 `Cargo.toml`（workspace，resolver 3）+ 9 个产品实现 crate + 3 个空壳 crate + 工具 crate `karst-bench` + `Cargo.lock`；已纳入 Git（`master` 基线提交 + 阶段性提交） |
-| `karst-core` | 已实现（M0/M1） | 类型、trait、哈希、`match_block_ids`、`Frontmatter`/`yaml_bridge`、`NoteId`、`KarstError`、`SessionState`/`WindowSession`、`Table` 块类型、`BlockKind` 结构能力方法；44 单测 |
-| `karst-markdown` | 已实现（抽取 + 扩展结构闭环） | 块级/行内/表格解析、frontmatter 拆分、序列化、`ParseOptions`、`block/rules`/`serialize/rules`、`InlineStyle`/`InlineRunKind`/`MarkerInfo`；18 单测 + 38 集成测试 |
-| `karst-editor` | 已实现（M0/M2） | `DocumentSession`、`DocHandler`、撤销/重做、`BlockIdAllocator`、`LayoutCache`/`MemoryLayoutCache`、`TextMeasurer`、`ImeState`、`translate_input`、输入拦截、布局测量；Markdown 解析/序列化由 `karst-markdown` 提供，本 crate 仅保留兼容 re-export；155 单测 + 5 集成测试 |
-| `karst-editor-egui` | 已实现（M1/M2） | `EditorView`、`EguiTextMeasurer`、渲染、输入翻译、IME、方向键/Tab 焦点锁、基于 galley 的精确命中/光标、行编辑模式、选区/剪贴板、Markdown 粘贴、逐块布局缓存、`RenderStyle`/`RevealState`、格式快捷键；`rendered/` 按职责拆分并通过 `RenderRoute` 分发；100 单测 |
+| `karst-core` | 已实现（M0/M1 + M3a） | 类型、trait、哈希、`match_block_ids`、`Frontmatter`/`yaml_bridge`、`NoteId`、`KarstError`、`SessionState`/`WindowSession`、`Table` 块类型、`BlockKind` 结构能力方法、`CalloutKind`、任务 `checked`、`SetListItemChecked` 命令、旧 `"Quote"` JSON 兼容；46 单测 |
+| `karst-markdown` | 已实现（抽取 + 扩展结构闭环 + M3a） | 块级/行内/表格解析、frontmatter 拆分、序列化、`ParseOptions`、`block/rules`/`serialize/rules`、`InlineStyle`/`InlineRunKind`/`MarkerInfo`；任务列表标记与 Callout 解析/序列化；25 单测 + 39 集成测试 |
+| `karst-editor` | 已实现（M0/M2） | `DocumentSession`、`DocHandler`、撤销/重做、`BlockIdAllocator`、`LayoutCache`/`MemoryLayoutCache`、`TextMeasurer`、`ImeState`、`translate_input`、输入拦截、布局测量；Markdown 解析/序列化由 `karst-markdown` 提供，本 crate 仅保留兼容 re-export；160 单测 + 5 集成测试 |
+| `karst-editor-egui` | 已实现（M1/M2 + M3a） | `EditorView`、`EguiTextMeasurer`、渲染、输入翻译、IME、方向键/Tab 焦点锁、基于 galley 的精确命中/光标、行编辑模式、选区/剪贴板、Markdown 粘贴、逐块布局缓存、`RenderStyle`/`RevealState`、格式快捷键；`rendered/` 按职责拆分并通过 `RenderRoute` 分发；任务 checkbox 绘制/点击、Callout 类型色背景边框图标；104 单测 |
 | `karst-vault` | 已实现（M1/M2） | 原子写入、Vault 读写、缓冲 journal（单调 seq、`next_block_id` hint）、`.state`、session、notify watcher（多 hash 登记 + 二次判定）；61 单测 |
 | `karst-index` | 已实现（M2） | schema/能力探测、FTS5/trigram + LIKE 搜索、重建与启动对账、`block_ids` 高水位与 block 同步、`note_id_by_path`/`all_note_paths`；26 单测 |
 | `karst-ui` | 已实现（M1/M2.5） | `Backend`、`UiState`、`design`、`widgets`、`icons`、主题切换与持久化、侧边栏/搜索/标签、冲突条 A/B、自动保存与失败重试、`flush`、最近文档缓存；68 单测 |
@@ -791,7 +791,7 @@ impl ImeState {
 **解析（`.md` → `Document`，M0 实现）**
 
 - frontmatter：文件必须以 `---\n` 或 `---\r\n` 开头，找下一行恰为 `---` 的结束分隔线；其间文本交 `yaml_bridge::from_str`。缺失/未闭合/非法 → `KarstError::Frontmatter`。
-- 正文：`pulldown_cmark::Parser::new_ext(body, options.block_cmark_options()).into_offset_iter()`；`Start(Table)` 的 offset range 捕获整张表源文为 `BlockKind::Table`，跳过内部事件。扩展由 `ParseOptions` 控制：当前默认启用 tables/strikethrough/task_lists（task_lists 为部分链路）；footnotes/math/wikilinks/callouts 为预留字段、仅透传解析器开关，支持矩阵见 `MARKDOWN-EXTENSIONS.md`。
+- 正文：`pulldown_cmark::Parser::new_ext(body, options.block_cmark_options()).into_offset_iter()`；`Start(Table)` 的 offset range 捕获整张表源文为 `BlockKind::Table`，跳过内部事件。扩展由 `ParseOptions` 控制：当前默认启用 tables/strikethrough/task_lists/callouts（均端到端支持）；footnotes/math/wikilinks 为预留字段、仅透传解析器开关，支持矩阵见 `MARKDOWN-EXTENSIONS.md`。
 - 硬换行（M2.5/MD-7）：`Paragraph` 的 `TextAcc` 设置 `preserve_breaks=true`，`SoftBreak` 写入 `\n`、`HardBreak` 写入 `"  \n"`；`Heading`/`ListItem` 仍折叠为空格。渲染层用 `parse_inline` 重新解析：`SoftBreak` 显示为空格、`HardBreak` 显示为换行；序列化保留原文可 roundtrip。
 - 行内文本由“**事件范围源切片**”拼接（保留行内标记源码）：`Strong/Emphasis/Strikethrough/Superscript/Subscript/Link/Image` 容器取整段源码切片并跳过内部事件；`Text`/`Code`（含反引号）/`InlineMath`/`DisplayMath`/`InlineHtml` 取各自源切片；`SoftBreak`/`HardBreak` → 单个空格；结果首尾 trim。从而 `Paragraph`/`Heading`/`ListItem` 的 `text` 不含 `\n`。
 - `BlockQuote`：在 `Start(BlockQuote)` 时用整段源切片生成 `Quote.text`——逐行 `trim_start` 后去一个 `>` 及紧随的一个空格（若有），行尾 trim，去首尾空行，`\n` 连接（`text` 可含 `\n`，不变量 3）；之后跳过其内部事件。
@@ -1391,9 +1391,9 @@ pub struct DiffHunk {
 
 | 分类 | 内容 |
 | --- | --- |
-| 已实现 | **M0 + M1 + M2 + M2.5 + M2.6 工程收敛 + M3 前置整改完成**：9 个产品 crate 已实现（`karst-clipper`/`karst-ai`/`karst-sync` 为空壳），另有 `karst-bench` 工具 crate。`karst-core`（类型/命令/frontmatter/哈希/BlockId 匹配/session/BlockKind 能力）；`karst-markdown`（块/行内/表格解析、序列化、`ParseOptions`、`block/rules`/`serialize/rules`、InlineStyle/InlineRunKind/MarkerInfo）；`karst-editor`（`DocumentSession`、`DocHandler`、撤销、布局缓存、输入拦截、IME）；`karst-editor-egui`（视图/渲染/命中/输入/行编辑模式/渲染分发）；`karst-vault`（原子写、缓冲 journal/.state、notify 去重）；`karst-index`（FTS5/trigram/LIKE、重建与对账、BlockId 高水位）；`karst-ui`（Backend、状态机、设计系统/组件/图标、主题、侧边栏、冲突条、自动保存重试、LRU）；`karst-shell`（winit 单窗口、字体、渲染后端、自动保存驱动）；`karst-app`（启动/对账/回放、单写线程、异步打开/保存、notify 消费）。测试 **575 个全绿**（core 44；markdown 18+38；editor 155+5；editor-egui 100；vault 61；index 26；ui 68；shell 15；app 45）；fmt/clippy/test 通过；Git 基线 + `scripts/ci.sh`/GitHub Actions 已建立；基准基线见 `BENCH-BASELINE.md` |
-| 未实现 / 后续 | `karst-clipper`、`karst-ai`、`karst-sync` 为空壳（计划 M6/M7/M9）。具体 Markdown 扩展尚未接入：任务列表仅部分链路；Callout、图片/附件、脚注、高亮/上下标、数学、Wikilink、引用式链接/自动链接、HTML 粘贴等在 ROADMAP M3a/M3b–M5。编辑器边界：跨块选区、Shift+方向键、Home/End、Ctrl+A、表格单元格编辑、块拖拽等未实现；渲染回退（UOS/Deepin 默认 glow + display_handle 注入）已在 M3 前置完成；平台收口（托盘/Wayland token/Windows）在 M8；同步在 M9 |
-| 待验证 | 真实窗口/真实 inotify/IME 回归/Wayland/Windows 手工验收（含 UOS/Deepin 上 glow 默认与 Fedora 上 wgpu 路径的真机验证）；结构化日志待补；`Backend` 方法分组待整理；`ParseOptions` 与 M3a/M3b 具体扩展（任务列表、Callout、图片/附件）尚未接入；`store_attachment` 摘要算法（建议 SHA-256，需确认 `sha2` 依赖）待决策 |
+| 已实现 | **M0 + M1 + M2 + M2.5 + M2.6 工程收敛 + M3 前置整改 + M3a（任务列表 + Callout）完成**：9 个产品 crate 已实现（`karst-clipper`/`karst-ai`/`karst-sync` 为空壳），另有 `karst-bench` 工具 crate。`karst-core`（类型/命令/frontmatter/哈希/BlockId 匹配/session/BlockKind 能力）；`karst-markdown`（块/行内/表格解析、序列化、`ParseOptions`、`block/rules`/`serialize/rules`、InlineStyle/InlineRunKind/MarkerInfo）；`karst-editor`（`DocumentSession`、`DocHandler`、撤销、布局缓存、输入拦截、IME）；`karst-editor-egui`（视图/渲染/命中/输入/行编辑模式/渲染分发）；`karst-vault`（原子写、缓冲 journal/.state、notify 去重）；`karst-index`（FTS5/trigram/LIKE、重建与对账、BlockId 高水位）；`karst-ui`（Backend、状态机、设计系统/组件/图标、主题、侧边栏、冲突条、自动保存重试、LRU）；`karst-shell`（winit 单窗口、字体、渲染后端、自动保存驱动）；`karst-app`（启动/对账/回放、单写线程、异步打开/保存、notify 消费）。测试 **595 个全绿**（core 46；markdown 25+39；editor 160+5；editor-egui 104；vault 61；index 26；ui 68；shell 15；app 45）；fmt/clippy/test 通过；Git 基线 + `scripts/ci.sh`/GitHub Actions 已建立；基准基线见 `BENCH-BASELINE.md` |
+| 未实现 / 后续 | `karst-clipper`、`karst-ai`、`karst-sync` 为空壳（计划 M6/M7/M9）。任务列表与 Callout 已在 M3a 实现；图片/附件、脚注、高亮/上下标、数学、Wikilink、引用式链接/自动链接、HTML 粘贴等在 ROADMAP M3b–M5。编辑器边界：跨块选区、Shift+方向键、Home/End、Ctrl+A、表格单元格编辑、块拖拽等未实现；渲染回退（UOS/Deepin 默认 glow + display_handle 注入）已在 M3 前置完成；平台收口（托盘/Wayland token/Windows）在 M8；同步在 M9 |
+| 待验证 | 真实窗口/真实 inotify/IME 回归/Wayland/Windows 手工验收（含 UOS/Deepin 上 glow 默认与 Fedora 上 wgpu 路径的真机验证）；结构化日志待补；`Backend` 方法分组待整理；`ParseOptions` 与 M3b 具体扩展（图片/附件）尚未接入；`store_attachment` 摘要算法（建议 SHA-256，需确认 `sha2` 依赖）待决策 |
 ---
 
 ## 20. M2 手工验收清单（历史记录）

@@ -76,6 +76,7 @@ fn complex_commands_roundtrip_through_json() {
                 ordered: true,
                 indent: 2,
                 number: 1,
+                checked: None,
             },
         },
         Command::MoveBlock {

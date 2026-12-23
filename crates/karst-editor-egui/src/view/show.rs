@@ -158,6 +158,22 @@ impl EditorView {
                     }
                     self.ensure_table_edit_for_event(event);
                 }
+                // M3a：Ctrl/Cmd+Shift+Enter 切换当前任务项勾选。
+                if let egui::Event::Key {
+                    key: egui::Key::Enter,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } = event
+                    && modifiers.command
+                    && modifiers.shift
+                    && !modifiers.alt
+                {
+                    if self.toggle_current_task_checked() {
+                        self.mark_doc_changed(&mut output);
+                    }
+                    continue;
+                }
                 // M2.5 行内格式快捷键：走 ToggleInlineFormat 命令批次（撤销栈 + journal）。
                 if let Some(kind) = inline_format_shortcut(event) {
                     if self.toggle_inline_format(kind) {

@@ -197,7 +197,7 @@ impl EditorView {
             BlockKind::CodeBlock { .. } => (style.code_font_size, style.line_height, 0.0, 0.62),
             BlockKind::Paragraph
             | BlockKind::ListItem { .. }
-            | BlockKind::Quote
+            | BlockKind::Quote { .. }
             | BlockKind::Table => (style.font_size, style.line_height, 0.0, 0.62),
             BlockKind::Divider => return style.paragraph_gap,
         };

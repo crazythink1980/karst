@@ -19,6 +19,7 @@ fn serialize_rules_cover_all_block_kinds() {
                 ordered: true,
                 indent: 1,
                 number: 3,
+                checked: None,
             },
             "item",
         ),
@@ -28,7 +29,7 @@ fn serialize_rules_cover_all_block_kinds() {
             },
             "fn main() {}",
         ),
-        block(BlockKind::Quote, "quoted"),
+        block(BlockKind::Quote { callout: None }, "quoted"),
         block(BlockKind::Divider, ""),
         block(BlockKind::Table, "| a |\n|---|\n| 1 |"),
     ];
@@ -40,4 +41,38 @@ fn serialize_rules_cover_all_block_kinds() {
     assert!(out.contains("> quoted"));
     assert!(out.contains("---"));
     assert!(out.contains("| a |"));
+}
+
+#[test]
+fn serializes_task_list_and_callout_markers() {
+    let blocks = vec![
+        block(
+            BlockKind::ListItem {
+                ordered: false,
+                indent: 0,
+                number: 0,
+                checked: Some(false),
+            },
+            "todo",
+        ),
+        block(
+            BlockKind::ListItem {
+                ordered: false,
+                indent: 0,
+                number: 0,
+                checked: Some(true),
+            },
+            "done",
+        ),
+        block(
+            BlockKind::Quote {
+                callout: Some(karst_core::CalloutKind::Warning),
+            },
+            "line1\nline2",
+        ),
+    ];
+    let out = serialize_body(&blocks);
+    assert!(out.contains("- [ ] todo"));
+    assert!(out.contains("- [x] done"));
+    assert!(out.contains("> [!WARNING]\n> line1\n> line2"), "out={out}");
 }

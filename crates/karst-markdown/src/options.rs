@@ -13,7 +13,7 @@ pub struct ParseOptions {
     pub tables: bool,
     /// 删除线（行内解析 + 渲染）：已完整支持。
     pub strikethrough: bool,
-    /// 任务列表（行内可解析出 `TaskListMarker`，块级列表/交互语义尚未实现）：部分支持。
+    /// 任务列表（`- [ ]` / `- [x]`；块级 ListItem.checked + 渲染/勾选交互）：已完整支持。
     pub task_lists: bool,
     /// 脚注：仅透传到 pulldown-cmark，模型/序列化/渲染尚未接入，预留。
     pub footnotes: bool,
@@ -21,7 +21,7 @@ pub struct ParseOptions {
     pub math: bool,
     /// Wikilink：仅透传到 pulldown-cmark，模型/渲染尚未接入，预留。
     pub wikilinks: bool,
-    /// Callout：仅透传到 pulldown-cmark（GFM），块语义/样式尚未接入，预留。
+    /// Callout（`> [!NOTE]` 等 5 种 GFM alert；解析为 Quote.callout 并渲染）：已完整支持。
     pub callouts: bool,
 }
 
@@ -34,7 +34,7 @@ impl Default for ParseOptions {
             footnotes: false,
             math: false,
             wikilinks: false,
-            callouts: false,
+            callouts: true,
         }
     }
 }
@@ -51,6 +51,9 @@ impl ParseOptions {
         let mut options = Options::empty();
         if self.tables {
             options.insert(Options::ENABLE_TABLES);
+        }
+        if self.task_lists {
+            options.insert(Options::ENABLE_TASKLISTS);
         }
         if self.footnotes {
             options.insert(Options::ENABLE_FOOTNOTES);

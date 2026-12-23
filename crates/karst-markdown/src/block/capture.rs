@@ -88,11 +88,9 @@ pub(crate) fn collapse_lines(s: &str) -> String {
         .join(" ")
 }
 
-/// 引用块源文本 → `Quote.text`：每行去一个 `>` 前缀（及紧随的一个空格），
-/// 去掉首尾空行，行间用 `\n` 连接。
-pub(crate) fn quote_text(raw: &str) -> String {
-    let mut lines: Vec<String> = raw
-        .lines()
+/// 把引用源文本按行去掉一个 `>` 前缀（及紧随的一个空格），保留原始行序。
+fn quote_lines(raw: &str) -> Vec<String> {
+    raw.lines()
         .map(|line| {
             let line = line.trim_start();
             let stripped = match line.strip_prefix('>') {
@@ -101,12 +99,30 @@ pub(crate) fn quote_text(raw: &str) -> String {
             };
             stripped.trim_end().to_owned()
         })
-        .collect();
+        .collect()
+}
+
+fn trim_empty_lines(mut lines: Vec<String>) -> Vec<String> {
     while lines.last().is_some_and(|l| l.is_empty()) {
         lines.pop();
     }
     while lines.first().is_some_and(|l| l.is_empty()) {
         lines.remove(0);
     }
-    lines.join("\n")
+    lines
+}
+
+/// 引用块源文本 → `Quote.text`：每行去一个 `>` 前缀（及紧随的一个空格），
+/// 去掉首尾空行，行间用 `\n` 连接。
+pub(crate) fn quote_text(raw: &str) -> String {
+    trim_empty_lines(quote_lines(raw)).join("\n")
+}
+
+/// Callout 源文本 → `Quote.text`：去掉 `[!TYPE]` 首行后的引用正文。
+pub(crate) fn callout_text(raw: &str) -> String {
+    let mut lines = quote_lines(raw);
+    if !lines.is_empty() {
+        lines.remove(0);
+    }
+    trim_empty_lines(lines).join("\n")
 }

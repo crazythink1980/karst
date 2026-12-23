@@ -72,6 +72,28 @@ impl EditorView {
         changed
     }
 
+    /// 切换当前任务列表项的勾选状态（Ctrl/Cmd+Shift+Enter）。
+    pub(crate) fn toggle_current_task_checked(&mut self) -> bool {
+        let Some(cursor) = self.current_cursor() else {
+            return false;
+        };
+        let Some(block) = self.block_by_id(cursor.block) else {
+            return false;
+        };
+        let BlockKind::ListItem {
+            checked: Some(checked),
+            ..
+        } = &block.kind
+        else {
+            return false;
+        };
+        let new_checked = !*checked;
+        self.apply_and_report(vec![Command::SetListItemChecked {
+            block: cursor.block,
+            checked: new_checked,
+        }])
+    }
+
     /// 应用一个批次并报告是否有内容变化（失败时返回 `false`；M1 不向上层暴露 show 内错误）。
     pub(crate) fn apply_and_report(&mut self, cmds: Vec<Command>) -> bool {
         match self.session.apply_batch(cmds) {

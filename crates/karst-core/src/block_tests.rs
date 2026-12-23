@@ -16,12 +16,13 @@ fn kind_tags_are_fixed() {
         kind_tag(&BlockKind::ListItem {
             ordered: true,
             indent: 1,
-            number: 1
+            number: 1,
+            checked: None,
         }),
         2
     );
     assert_eq!(kind_tag(&BlockKind::CodeBlock { lang: None }), 3);
-    assert_eq!(kind_tag(&BlockKind::Quote), 4);
+    assert_eq!(kind_tag(&BlockKind::Quote { callout: None }), 4);
     assert_eq!(kind_tag(&BlockKind::Divider), 5);
     assert_eq!(kind_tag(&BlockKind::Table), 6);
 }
@@ -42,7 +43,7 @@ fn kind_distinguishes_hash() {
     // Paragraph vs Quote（同文本）
     assert_ne!(
         content_hash(&block(BlockKind::Paragraph, "x")),
-        content_hash(&block(BlockKind::Quote, "x"))
+        content_hash(&block(BlockKind::Quote { callout: None }, "x"))
     );
     // Divider（空文本）与空 Paragraph 不同
     assert_ne!(
@@ -68,6 +69,7 @@ fn list_item_fields_enter_hash() {
             ordered: false,
             indent: 0,
             number: 0,
+            checked: None,
         },
         "item",
     );
@@ -76,6 +78,7 @@ fn list_item_fields_enter_hash() {
             ordered: true,
             indent: 0,
             number: 1,
+            checked: None,
         },
         "item",
     );
@@ -84,6 +87,7 @@ fn list_item_fields_enter_hash() {
             ordered: true,
             indent: 0,
             number: 5,
+            checked: None,
         },
         "item",
     );
@@ -92,6 +96,7 @@ fn list_item_fields_enter_hash() {
             ordered: false,
             indent: 1,
             number: 0,
+            checked: None,
         },
         "item",
     );
@@ -109,7 +114,8 @@ fn old_list_item_without_number_deserializes_as_start_one() {
         BlockKind::ListItem {
             ordered: true,
             indent: 0,
-            number: 1
+            number: 1,
+            checked: None,
         }
     );
 }
@@ -162,7 +168,7 @@ fn block_kind_capabilities_match_structural_rules() {
     let newline_ok = [
         BlockKind::Paragraph,
         BlockKind::CodeBlock { lang: None },
-        BlockKind::Quote,
+        BlockKind::Quote { callout: None },
         BlockKind::Table,
     ];
     let newline_denied = [
@@ -171,6 +177,7 @@ fn block_kind_capabilities_match_structural_rules() {
             ordered: false,
             indent: 0,
             number: 0,
+            checked: None,
         },
         BlockKind::Divider,
     ];
@@ -188,4 +195,68 @@ fn block_kind_capabilities_match_structural_rules() {
     assert!(BlockKind::CodeBlock { lang: None }.is_source_render());
     assert!(BlockKind::Divider.is_source_render());
     assert!(!BlockKind::Paragraph.is_source_render());
+}
+
+#[test]
+fn legacy_quote_json_deserializes_as_plain_quote() {
+    let old: BlockKind = serde_json::from_str(r#""Quote""#).unwrap();
+    assert_eq!(old, BlockKind::Quote { callout: None });
+    let wrapped: BlockKind = serde_json::from_str(r#"{"Quote":{"callout":null}}"#).unwrap();
+    assert_eq!(wrapped, BlockKind::Quote { callout: None });
+    let callout: BlockKind = serde_json::from_str(r#"{"Quote":{"callout":"Warning"}}"#).unwrap();
+    assert_eq!(
+        callout,
+        BlockKind::Quote {
+            callout: Some(crate::CalloutKind::Warning)
+        }
+    );
+}
+
+#[test]
+fn task_checked_and_callout_kind_enter_hash() {
+    let unchecked = block(
+        BlockKind::ListItem {
+            ordered: false,
+            indent: 0,
+            number: 0,
+            checked: None,
+        },
+        "item",
+    );
+    let task_open = block(
+        BlockKind::ListItem {
+            ordered: false,
+            indent: 0,
+            number: 0,
+            checked: Some(false),
+        },
+        "item",
+    );
+    let task_done = block(
+        BlockKind::ListItem {
+            ordered: false,
+            indent: 0,
+            number: 0,
+            checked: Some(true),
+        },
+        "item",
+    );
+    assert_ne!(content_hash(&unchecked), content_hash(&task_open));
+    assert_ne!(content_hash(&task_open), content_hash(&task_done));
+
+    let plain = block(BlockKind::Quote { callout: None }, "q");
+    let note = block(
+        BlockKind::Quote {
+            callout: Some(crate::CalloutKind::Note),
+        },
+        "q",
+    );
+    let warning = block(
+        BlockKind::Quote {
+            callout: Some(crate::CalloutKind::Warning),
+        },
+        "q",
+    );
+    assert_ne!(content_hash(&plain), content_hash(&note));
+    assert_ne!(content_hash(&note), content_hash(&warning));
 }

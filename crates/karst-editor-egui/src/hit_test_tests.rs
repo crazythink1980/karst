@@ -236,6 +236,7 @@ fn list_item_indent_shifts_text_column() {
             ordered: false,
             indent: 2,
             number: 0,
+            checked: None,
         },
         text: "abcd".to_owned(),
     }];

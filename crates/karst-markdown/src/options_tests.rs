@@ -9,7 +9,7 @@ fn default_options_preserve_existing_behavior() {
     assert!(!options.footnotes);
     assert!(!options.math);
     assert!(!options.wikilinks);
-    assert!(!options.callouts);
+    assert!(options.callouts);
 }
 
 #[test]

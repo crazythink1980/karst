@@ -29,11 +29,11 @@
 | Setext Heading | 块 | `===` / `---` 下划线 | ✅ 解析支持 | — |
 | 无序列表 | 块 | `- ` / `* ` / `+ ` | ✅ 已实现 | — |
 | 有序列表 | 块 | `1. ` … | ✅ 已实现（起始编号/嵌套） | — |
-| 任务列表 | 块 | `- [ ] ` / `- [x] ` | ⚠ 部分实现（行内模型）；块/交互未实现 | **M3a** |
+| 任务列表 | 块 | `- [ ] ` / `- [x] ` | ✅ 已实现（M3a：解析/序列化/checkbox/点击/快捷键） | — |
 | 代码块（fenced） | 块 | ```` ```lang ```` | ✅ 已实现（无高亮） | 高亮 M5 |
 | 缩进代码块 | 块 | 4 空格缩进 | ✅ 解析支持（重写为 fenced） | — |
 | 引用 | 块 | `> ` | ✅ 已实现（多行） | — |
-| Callout | 块 | `> [!NOTE]` | ❌ 未实现 | **M3a** |
+| Callout | 块 | `> [!NOTE]` | ✅ 已实现（M3a：5 种类型） | — |
 | 分隔线 | 块 | `---` / `***` | ✅ 已实现 | — |
 | 表格（GFM） | 块 | `\| a \| b \|` | ✅ 已实现（网格 + 源码编辑） | 单元格编辑 M5 |
 | 数学块 | 块 | `$$ ... $$` | ❌ 未实现 | **M5**（降级显示） |
@@ -85,14 +85,14 @@
 - **渲染**：marker 列宽 26px；`•` 或派生编号（`list_item_numbers` 按同层连续项计算）；缩进 `indent × 24px`；marker 颜色 `text.tertiary`。
 - **编辑**：Tab/Shift+Tab 缩进子树；块首输入另一 marker 切换类型；块首 Backspace 先退出列表；空项 Enter 两次退出。
 
-### 3.4 任务列表（M3）
+### 3.4 任务列表（M3a 已实现）
 
-- **输入**：`- [ ] ` / `- [x] ` + 空格。
-- **数据模型**：`ListItem` 加 `checked: Option<bool>`。`None` = 普通列表项；`Some(bool)` = 任务项。不变量：`checked.is_some()` 时 `ordered == false`。
-- **解析**：`Options::ENABLE_TASKLISTS`；解析为带 `checked` 的 ListItem。
+- **输入**：`- [ ] ` / `- [x] ` + 空格（列表项内输入 `[ ]` / `[x]` + 空格也可切换为任务项）。
+- **数据模型**：`ListItem` 加 `checked: Option<bool>`。`None` = 普通列表项；`Some(bool)` = 任务项。不变量：`checked.is_some()` 时 `ordered == false`；解析时遇到有序项的任务标记会归一化为无序任务项。
+- **解析**：`Options::ENABLE_TASKLISTS`；解析为带 `checked` 的 ListItem（`Block.text` 不含 `[ ] ` 标记）。
 - **渲染**：手绘 checkbox（14×14px，`radius-sm`；未勾选 `border` 描边 + `bg.content`；勾选 `accent` 填充 + 白勾）+ 文本。点击区域 20×20px。
-- **编辑**：点击 checkbox → `Command::SetListItemChecked`（新命令，走撤销栈 + journal）；`Ctrl/Cmd+Shift+Enter` 切换当前项。
-- **序列化**：`- [ ] ` / `- [x] `；有序任务列表不支持。
+- **编辑**：点击 checkbox → `Command::SetListItemChecked`（走撤销栈 + journal）；`Ctrl/Cmd+Shift+Enter` 切换当前项；任务项回车产生新的未勾选任务项。
+- **序列化**：`- [ ] ` / `- [x] `；有序任务列表不支持（校验拒绝 `ordered && checked.is_some()`）。
 
 ### 3.5 代码块（Fenced）
 
@@ -106,13 +106,13 @@
 - **渲染**：左 3px `accent` 竖线 + 左缩进 `space-3`；文本 `text.secondary`。
 - **编辑**：光标进入显示 `> ` 源码（灰色）；Enter 插入 `\n`；空引用 Backspace 退出。
 
-### 3.7 Callout（M3）
+### 3.7 Callout（M3a 已实现）
 
-- **输入**：`> [!NOTE]` / `> [!TIP]` / `> [!WARNING]` / `> [!IMPORTANT]` / `> [!CAUTION]`，后续为内容。
-- **数据模型**：`Quote { callout: Some(CalloutKind) }`；`CalloutKind { Note, Tip, Warning, Important, Caution }`（M3 先 5 种，扩展留后）。
-- **解析**：Quote 首行匹配 `[!TYPE]` → 设 `callout`；不支持的 `[!FOO]` → `callout: None`（降级为普通 Quote）。
-- **渲染**：类型对应颜色（Note/Tip → `accent`；Warning/Important → `warning`；Caution → `error`）作左 3px 边框 + 浅背景（`accent.weak` / `warning.bg` / `error_weak`）+ 图标 + 标题行；内容按 Quote 文本渲染。
-- **编辑**：光标进入显示 `> [!TYPE]` 源码（灰色）；类型在源码中改。
+- **输入**：`> [!NOTE]` / `> [!TIP]` / `> [!WARNING]` / `> [!IMPORTANT]` / `> [!CAUTION]`，后续为内容。在引用块内输入 `[!TYPE]` + 回车，或在段落输入 `> [!TYPE]` + 回车，会转换为对应 Callout。
+- **数据模型**：`Quote { callout: Some(CalloutKind) }`；`CalloutKind { Note, Tip, Warning, Important, Caution }`（M3a 先 5 种，扩展留后）。
+- **解析**：Quote 首行匹配 `[!TYPE]` → 设 `callout`（`Block.text` 不含标记行）；不支持的 `[!FOO]` → `callout: None`（降级为普通 Quote，文本保留 `[!FOO]`）。
+- **渲染**：类型对应颜色（Note/Tip → `accent`；Warning/Important → `warning`；Caution → `error`）作左 3px 边框 + 浅背景（`accent.weak` / `warning.bg` / `error_weak`）+ 类型图标；内容按 Quote 多行文本渲染。
+- **编辑**：当前块显示内容源码（与 Quote 一致）；类型通过上述输入转换或 Markdown 源码修改。
 
 ### 3.8 分隔线（Divider）
 
@@ -256,7 +256,7 @@ pub struct InlineRun {
 
 ### 5.1 `BlockKind` 扩展
 
-> 说明：本节是后续扩展目标（M3+）；当前实现基线为 7 类块（Paragraph/Heading/ListItem/CodeBlock/Quote/Divider/Table），`ListItem` 尚无 `checked`，`Quote` 尚无 `callout`。实现时按 `MARKDOWN-EXTENSIONS.md` 的清单同步更新能力方法、哈希编码、解析/序列化规则与渲染分发。
+> 说明：M3a 已实现 `ListItem.checked` 与 `Quote { callout }`；其余新块类型（Image/MathBlock/FootnoteDef）仍按本清单在 M3b/M4/M5 接入。新增字段/变体时按 `MARKDOWN-EXTENSIONS.md` 同步更新能力方法、哈希编码、解析/序列化规则与渲染分发。
 
 ```rust
 pub enum BlockKind {

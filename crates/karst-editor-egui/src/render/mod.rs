@@ -12,17 +12,21 @@ use karst_core::BlockKind;
 use karst_editor::Style;
 
 mod block;
+mod callout;
 mod preedit;
 mod reveal;
 mod selection;
+mod task;
 
 #[cfg(test)]
 mod tests;
 
 pub(crate) use block::paint_block;
+pub(crate) use callout::{CalloutPalette, callout_colors, paint_callout_chrome};
 pub(crate) use preedit::paint_preedit;
 pub use reveal::RevealState;
 pub(crate) use selection::paint_selection;
+pub(crate) use task::{paint_task_checkbox, task_checkbox_hit_rect, task_checkbox_rect};
 
 /// 当前主题下绘制块所需的颜色。
 #[derive(Clone, Copy)]
@@ -32,6 +36,14 @@ pub(crate) struct RenderColors {
     pub quote: Color32,
     pub divider: Color32,
     pub code_radius: f32,
+    pub accent: Color32,
+    pub accent_weak: Color32,
+    pub warning: Color32,
+    pub warning_bg: Color32,
+    pub error: Color32,
+    pub error_weak: Color32,
+    pub border: Color32,
+    pub bg_content: Color32,
 }
 
 /// 由 `karst-ui::design::DesignTokens` 注入的渲染颜色（M2.5）。
@@ -41,6 +53,7 @@ pub(crate) struct RenderColors {
 pub struct RenderStyle {
     pub text_primary: Color32,
     pub text_secondary: Color32,
+    pub bg_content: Color32,
     pub text_marker: Color32,
     pub accent: Color32,
     pub accent_weak: Color32,
@@ -62,6 +75,7 @@ impl Default for RenderStyle {
         Self {
             text_primary: Color32::from_rgb(0x37, 0x35, 0x2F),
             text_secondary: Color32::from_rgb(0x78, 0x77, 0x74),
+            bg_content: Color32::from_rgb(0xFF, 0xFF, 0xFF),
             text_marker: Color32::from_rgb(0xB5, 0xB5, 0xB5),
             accent: Color32::from_rgb(0x23, 0x83, 0xE2),
             accent_weak: Color32::from_rgba_unmultiplied(0x23, 0x83, 0xE2, 38),
@@ -104,7 +118,8 @@ pub(crate) const LIST_MARKER_WIDTH: f32 = 24.0;
 pub(crate) fn text_offset_x(block: &Block) -> f32 {
     match &block.kind {
         BlockKind::ListItem { indent, .. } => f32::from(*indent) * 16.0 + LIST_MARKER_WIDTH,
-        BlockKind::Quote => 10.0,
+        BlockKind::Quote { callout: Some(_) } => 16.0,
+        BlockKind::Quote { callout: None } => 10.0,
         BlockKind::CodeBlock { .. } => 8.0,
         // 表格与阅读列左对齐（不再额外右移）。
         BlockKind::Table => 0.0,

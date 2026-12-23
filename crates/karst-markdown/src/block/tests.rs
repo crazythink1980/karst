@@ -25,3 +25,113 @@ fn parse_fragment_with_options_can_disable_tables() {
             .all(|block| !matches!(block.kind, BlockKind::Table))
     );
 }
+
+#[test]
+fn parses_task_list_items_with_checked_state() {
+    let blocks = parse_fragment("- [ ] todo\n- [x] done\n- normal\n");
+    assert_eq!(blocks.len(), 3, "blocks={blocks:?}");
+    assert_eq!(
+        blocks[0].kind,
+        BlockKind::ListItem {
+            ordered: false,
+            indent: 0,
+            number: 0,
+            checked: Some(false),
+        }
+    );
+    assert_eq!(blocks[0].text, "todo");
+    assert_eq!(
+        blocks[1].kind,
+        BlockKind::ListItem {
+            ordered: false,
+            indent: 0,
+            number: 0,
+            checked: Some(true),
+        }
+    );
+    assert_eq!(blocks[1].text, "done");
+    assert_eq!(
+        blocks[2].kind,
+        BlockKind::ListItem {
+            ordered: false,
+            indent: 0,
+            number: 0,
+            checked: None,
+        }
+    );
+    assert_eq!(blocks[2].text, "normal");
+}
+
+#[test]
+fn task_list_can_be_disabled_by_options() {
+    let options = ParseOptions {
+        task_lists: false,
+        ..ParseOptions::default()
+    };
+    let blocks = parse_fragment_with("- [ ] todo\n", &options);
+    assert_eq!(
+        blocks[0].kind,
+        BlockKind::ListItem {
+            ordered: false,
+            indent: 0,
+            number: 0,
+            checked: None,
+        }
+    );
+    assert_eq!(blocks[0].text, "[ ] todo");
+}
+
+#[test]
+fn ordered_task_marker_is_normalized_to_unordered_task_item() {
+    let blocks = parse_fragment("1. [x] done\n");
+    assert_eq!(
+        blocks[0].kind,
+        BlockKind::ListItem {
+            ordered: false,
+            indent: 0,
+            number: 0,
+            checked: Some(true),
+        }
+    );
+    assert_eq!(blocks[0].text, "done");
+}
+
+#[test]
+fn parses_callout_quotes_with_types_and_content() {
+    let blocks = parse_fragment("> [!NOTE]\n> first line\n> second line\n");
+    assert_eq!(blocks.len(), 1);
+    assert_eq!(
+        blocks[0].kind,
+        BlockKind::Quote {
+            callout: Some(karst_core::CalloutKind::Note)
+        }
+    );
+    assert_eq!(blocks[0].text, "first line\nsecond line");
+
+    let blocks = parse_fragment("> [!CAUTION]\n> careful\n");
+    assert_eq!(
+        blocks[0].kind,
+        BlockKind::Quote {
+            callout: Some(karst_core::CalloutKind::Caution)
+        }
+    );
+    assert_eq!(blocks[0].text, "careful");
+}
+
+#[test]
+fn unknown_callout_tag_falls_back_to_plain_quote() {
+    let blocks = parse_fragment("> [!FOO]\n> text\n");
+    assert_eq!(blocks[0].kind, BlockKind::Quote { callout: None });
+    assert_eq!(blocks[0].text, "[!FOO]\ntext");
+}
+
+#[test]
+fn callouts_can_be_disabled_by_options() {
+    let options = ParseOptions {
+        callouts: false,
+        ..ParseOptions::default()
+    };
+    let blocks = parse_fragment_with("> [!NOTE]\n> text\n", &options);
+    assert_eq!(blocks[0].kind, BlockKind::Quote { callout: None });
+    assert_eq!(blocks[0].text, "[!NOTE]\ntext");
+}

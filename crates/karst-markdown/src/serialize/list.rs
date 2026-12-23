@@ -25,6 +25,7 @@ pub fn list_item_numbers(blocks: &[Block]) -> Vec<Option<u64>> {
             ordered,
             indent,
             number,
+            ..
         } = &block.kind
         else {
             in_list = false;

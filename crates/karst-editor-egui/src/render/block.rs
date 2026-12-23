@@ -6,7 +6,10 @@ use karst_editor::{BlockLayout, Style};
 
 use crate::measurer::layout_galley;
 
-use super::{RenderColors, font_and_line_height, text_offset_x};
+use super::{
+    CalloutPalette, RenderColors, callout_colors, font_and_line_height, paint_callout_chrome,
+    paint_task_checkbox, task_checkbox_rect, text_offset_x,
+};
 
 /// 绘制一个块（`pos` 为块左上的屏幕坐标；`layout_width` 为文本列总宽）。
 pub(crate) fn paint_block(
@@ -54,14 +57,38 @@ pub(crate) fn paint_block(
                 painter.galley(text_pos, galley, colors.text);
             }
         }
-        BlockKind::Quote => {
-            // 左侧强调色竖线 + 文本（文本列右移见 text_offset_x）
-            let bar_h = layout.height.max(style.line_height);
-            painter.rect_filled(
-                Rect::from_min_size(pos, egui::vec2(3.0, bar_h)),
-                1.0,
-                colors.quote,
-            );
+        BlockKind::Quote { callout } => {
+            if let Some(kind) = callout {
+                let chrome = callout_colors(
+                    *kind,
+                    CalloutPalette {
+                        accent: colors.accent,
+                        accent_weak: colors.accent_weak,
+                        warning: colors.warning,
+                        warning_bg: colors.warning_bg,
+                        error: colors.error,
+                        error_weak: colors.error_weak,
+                    },
+                );
+                let content_height = (layout.height - style.paragraph_gap).max(style.line_height);
+                paint_callout_chrome(
+                    painter,
+                    pos,
+                    total_w,
+                    content_height,
+                    *kind,
+                    chrome,
+                    style.line_height,
+                );
+            } else {
+                // 左侧强调色竖线 + 文本（文本列右移见 text_offset_x）
+                let bar_h = layout.height.max(style.line_height);
+                painter.rect_filled(
+                    Rect::from_min_size(pos, egui::vec2(3.0, bar_h)),
+                    1.0,
+                    colors.quote,
+                );
+            }
             if !block.text.is_empty() {
                 let (font_id, line_height) = font_and_line_height(block, style);
                 let galley =
@@ -70,10 +97,23 @@ pub(crate) fn paint_block(
             }
         }
         kind if kind.is_list_item() => {
-            let BlockKind::ListItem { indent, .. } = &block.kind else {
+            let BlockKind::ListItem {
+                indent, checked, ..
+            } = &block.kind
+            else {
                 unreachable!("is_list_item 保证为 ListItem");
             };
-            if let Some(marker) = list_marker {
+            if let Some(checked) = checked {
+                let rect = task_checkbox_rect(pos, *indent, style.line_height);
+                paint_task_checkbox(
+                    painter,
+                    rect,
+                    *checked,
+                    colors.accent,
+                    colors.border,
+                    colors.bg_content,
+                );
+            } else if let Some(marker) = list_marker {
                 let font_id = FontId::proportional(style.font_size);
                 let marker_galley = layout_galley(
                     ctx,

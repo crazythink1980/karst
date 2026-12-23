@@ -19,6 +19,16 @@ impl DocHandler {
                 reason: format!("Heading 级别必须在 1..=6，得到 {level}"),
             });
         }
+        if let BlockKind::ListItem {
+            ordered: true,
+            checked: Some(_),
+            ..
+        } = kind
+        {
+            return Err(KarstError::InvalidCommand {
+                reason: "任务列表项必须是无序列表项（checked 仅用于 ordered = false）".to_owned(),
+            });
+        }
         let old_kind = self.document.blocks[idx].kind.clone();
         if old_kind == *kind {
             // 类型没变：无操作
@@ -62,6 +72,38 @@ impl DocHandler {
                 text: old_text,
             });
         }
+        Ok((effect, inverse))
+    }
+
+    pub(crate) fn cmd_set_list_item_checked(
+        &mut self,
+        block: &BlockId,
+        checked: bool,
+    ) -> Result<(CommandEffect, Vec<Command>), KarstError> {
+        let idx = self.find_block(*block)?;
+        let BlockKind::ListItem {
+            ordered: false,
+            checked: Some(current),
+            ..
+        } = &mut self.document.blocks[idx].kind
+        else {
+            return Err(KarstError::InvalidCommand {
+                reason: "SetListItemChecked 只能用于任务列表项".to_owned(),
+            });
+        };
+        let old = *current;
+        if old == checked {
+            return Ok((CommandEffect::default(), Vec::new()));
+        }
+        *current = checked;
+        let effect = CommandEffect {
+            content_changed: true,
+            ..CommandEffect::default()
+        };
+        let inverse = vec![Command::SetListItemChecked {
+            block: *block,
+            checked: old,
+        }];
         Ok((effect, inverse))
     }
 

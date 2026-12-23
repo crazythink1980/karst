@@ -28,7 +28,7 @@ pub mod search;
 pub mod session;
 pub mod yaml_bridge;
 
-pub use block::{Block, BlockKind, content_hash, kind_tag};
+pub use block::{Block, BlockKind, CalloutKind, content_hash, kind_tag};
 pub use command::{Command, CommandEffect, InlineKind};
 pub use cursor::{Cursor, EditorSelectionSnapshot, Selection};
 pub use document::Document;

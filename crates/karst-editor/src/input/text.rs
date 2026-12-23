@@ -17,17 +17,36 @@ pub(super) fn translate_char(ctx: &InputContext<'_>, c: char) -> Option<Vec<Comm
             let target_kind = match &block.kind {
                 BlockKind::Paragraph => Some(marker_kind),
                 BlockKind::ListItem {
-                    ordered, indent, ..
+                    ordered,
+                    indent,
+                    checked,
+                    ..
                 } => match marker_kind {
                     BlockKind::ListItem {
                         ordered: target_ordered,
                         number,
+                        checked: target_checked,
                         ..
-                    } if target_ordered != *ordered => Some(BlockKind::ListItem {
-                        ordered: target_ordered,
-                        indent: *indent,
-                        number,
-                    }),
+                    } => {
+                        if target_checked.is_some() {
+                            // `[ ]` / `[x]`：设为任务项（保留缩进，任务项必须无序）。
+                            Some(BlockKind::ListItem {
+                                ordered: false,
+                                indent: *indent,
+                                number: 0,
+                                checked: target_checked,
+                            })
+                        } else if target_ordered != *ordered {
+                            Some(BlockKind::ListItem {
+                                ordered: target_ordered,
+                                indent: *indent,
+                                number,
+                                checked: if target_ordered { None } else { *checked },
+                            })
+                        } else {
+                            None
+                        }
+                    }
                     _ => None,
                 },
                 _ => None,
@@ -67,17 +86,38 @@ fn marker_kind_for_space(text: &str) -> Option<BlockKind> {
             None
         };
     }
+    // 任务列表标记：`[ ]` / `[]` / `[x]` / `[X]`
+    match text {
+        "[ ]" | "[]" => {
+            return Some(BlockKind::ListItem {
+                ordered: false,
+                indent: 0,
+                number: 0,
+                checked: Some(false),
+            });
+        }
+        "[x]" | "[X]" => {
+            return Some(BlockKind::ListItem {
+                ordered: false,
+                indent: 0,
+                number: 0,
+                checked: Some(true),
+            });
+        }
+        _ => {}
+    }
     // 无序列表
     if text == "-" || text == "*" {
         return Some(BlockKind::ListItem {
             ordered: false,
             indent: 0,
             number: 0,
+            checked: None,
         });
     }
     // 引用
     if text == ">" {
-        return Some(BlockKind::Quote);
+        return Some(BlockKind::Quote { callout: None });
     }
     // 有序列表：一位或多位 ASCII 数字后跟 '.'（如 "1."、"12."）
     if let Some(digits) = text.strip_suffix('.')
@@ -88,6 +128,7 @@ fn marker_kind_for_space(text: &str) -> Option<BlockKind> {
             ordered: true,
             indent: 0,
             number: digits.parse().unwrap_or(1),
+            checked: None,
         });
     }
     None

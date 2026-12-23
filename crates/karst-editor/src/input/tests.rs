@@ -1,5 +1,5 @@
 use super::*;
-use karst_core::{BlockId, BlockKind, Cursor};
+use karst_core::{BlockId, BlockKind, CalloutKind, Cursor};
 
 fn block(id: u64, kind: BlockKind, text: &str) -> Block {
     Block {
@@ -138,11 +138,13 @@ fn backspace_at_list_item_start_demotes_to_paragraph() {
             ordered: false,
             indent: 0,
             number: 0,
+            checked: None,
         },
         BlockKind::ListItem {
             ordered: true,
             indent: 2,
             number: 3,
+            checked: None,
         },
     ] {
         let b = block(1, kind, "item");
@@ -181,7 +183,8 @@ fn dash_and_star_space_map_to_unordered_list_item() {
                     kind: BlockKind::ListItem {
                         ordered: false,
                         indent: 0,
-                        number: 0
+                        number: 0,
+                        checked: None,
                     }
                 },
                 Command::DeleteRange {
@@ -201,6 +204,7 @@ fn empty_ordered_list_item_switches_to_unordered_preserving_indent() {
             ordered: true,
             indent: 1,
             number: 2,
+            checked: None,
         },
         "-",
     );
@@ -214,6 +218,7 @@ fn empty_ordered_list_item_switches_to_unordered_preserving_indent() {
                     ordered: false,
                     indent: 1,
                     number: 0,
+                    checked: None,
                 }
             },
             Command::DeleteRange {
@@ -232,6 +237,7 @@ fn empty_unordered_list_item_switches_to_ordered_with_start_number() {
             ordered: false,
             indent: 2,
             number: 0,
+            checked: None,
         },
         "3.",
     );
@@ -245,6 +251,7 @@ fn empty_unordered_list_item_switches_to_ordered_with_start_number() {
                     ordered: true,
                     indent: 2,
                     number: 3,
+                    checked: None,
                 }
             },
             Command::DeleteRange {
@@ -263,6 +270,7 @@ fn list_item_type_switch_preserves_existing_text() {
             ordered: true,
             indent: 1,
             number: 2,
+            checked: None,
         },
         "-hello",
     );
@@ -276,6 +284,7 @@ fn list_item_type_switch_preserves_existing_text() {
                     ordered: false,
                     indent: 1,
                     number: 0,
+                    checked: None,
                 }
             },
             Command::DeleteRange {
@@ -294,6 +303,7 @@ fn same_list_type_marker_is_not_converted() {
             ordered: false,
             indent: 0,
             number: 0,
+            checked: None,
         },
         "-",
     );
@@ -315,7 +325,7 @@ fn quote_marker_maps_to_quote() {
         vec![
             Command::SetBlockKind {
                 block: BlockId(1),
-                kind: BlockKind::Quote
+                kind: BlockKind::Quote { callout: None }
             },
             Command::DeleteRange {
                 start: cur(1, 0),
@@ -340,7 +350,8 @@ fn ordered_list_markers_map_to_ordered_list_item() {
                     kind: BlockKind::ListItem {
                         ordered: true,
                         indent: 0,
-                        number
+                        number,
+                        checked: None,
                     }
                 },
                 Command::DeleteRange {
@@ -375,11 +386,12 @@ fn markers_only_trigger_in_paragraph_at_block_end() {
     for kind in [
         BlockKind::Heading(1),
         BlockKind::CodeBlock { lang: None },
-        BlockKind::Quote,
+        BlockKind::Quote { callout: None },
         BlockKind::ListItem {
             ordered: false,
             indent: 0,
             number: 0,
+            checked: None,
         },
     ] {
         let b = block(1, kind, "#");
@@ -424,11 +436,12 @@ fn enter_in_text_blocks_splits() {
     for kind in [
         BlockKind::Paragraph,
         BlockKind::Heading(2),
-        BlockKind::Quote,
+        BlockKind::Quote { callout: None },
         BlockKind::ListItem {
             ordered: true,
             indent: 1,
             number: 1,
+            checked: None,
         },
     ] {
         let b = block(1, kind, "hello");
@@ -841,5 +854,101 @@ fn enter_on_separator_without_header_does_not_merge() {
     assert_eq!(
         translate_input(&context, EditorInput::Enter),
         Some(vec![Command::SplitBlock { at: c }])
+    );
+}
+
+#[test]
+fn space_after_task_marker_sets_task_checked_state() {
+    let b = block(
+        1,
+        BlockKind::ListItem {
+            ordered: false,
+            indent: 2,
+            number: 0,
+            checked: None,
+        },
+        "[ ]",
+    );
+    assert_eq!(
+        translate(&b, 3, EditorInput::Char(' ')),
+        Some(vec![
+            Command::SetBlockKind {
+                block: BlockId(1),
+                kind: BlockKind::ListItem {
+                    ordered: false,
+                    indent: 2,
+                    number: 0,
+                    checked: Some(false),
+                },
+            },
+            Command::DeleteRange {
+                start: cur(1, 0),
+                end: cur(1, 3),
+            },
+        ])
+    );
+    let b = block(
+        1,
+        BlockKind::ListItem {
+            ordered: false,
+            indent: 0,
+            number: 0,
+            checked: None,
+        },
+        "[x]",
+    );
+    assert_eq!(
+        translate(&b, 3, EditorInput::Char(' ')),
+        Some(vec![
+            Command::SetBlockKind {
+                block: BlockId(1),
+                kind: BlockKind::ListItem {
+                    ordered: false,
+                    indent: 0,
+                    number: 0,
+                    checked: Some(true),
+                },
+            },
+            Command::DeleteRange {
+                start: cur(1, 0),
+                end: cur(1, 3),
+            },
+        ])
+    );
+}
+
+#[test]
+fn enter_after_callout_tag_converts_quote_or_paragraph_to_callout() {
+    let quote = block(1, BlockKind::Quote { callout: None }, "[!NOTE]");
+    assert_eq!(
+        translate(&quote, 7, EditorInput::Enter),
+        Some(vec![
+            Command::DeleteRange {
+                start: cur(1, 0),
+                end: cur(1, 7),
+            },
+            Command::SetBlockKind {
+                block: BlockId(1),
+                kind: BlockKind::Quote {
+                    callout: Some(CalloutKind::Note),
+                },
+            },
+        ])
+    );
+    let para_block = block(1, BlockKind::Paragraph, "> [!WARNING]");
+    assert_eq!(
+        translate(&para_block, 12, EditorInput::Enter),
+        Some(vec![
+            Command::DeleteRange {
+                start: cur(1, 0),
+                end: cur(1, 12),
+            },
+            Command::SetBlockKind {
+                block: BlockId(1),
+                kind: BlockKind::Quote {
+                    callout: Some(CalloutKind::Warning),
+                },
+            },
+        ])
     );
 }

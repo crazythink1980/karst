@@ -7,11 +7,13 @@ pub(crate) fn markdown(
     ordered: bool,
     indent: u8,
     list_number: Option<u64>,
+    checked: Option<bool>,
 ) -> String {
-    let marker = if ordered {
-        format!("{}. ", list_number.unwrap_or(1))
-    } else {
-        "- ".to_owned()
+    let marker = match checked {
+        Some(true) => "- [x] ".to_owned(),
+        Some(false) => "- [ ] ".to_owned(),
+        None if ordered => format!("{}. ", list_number.unwrap_or(1)),
+        None => "- ".to_owned(),
     };
     format!(
         "{}{}{}",

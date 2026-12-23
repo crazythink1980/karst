@@ -38,6 +38,14 @@ pub(crate) struct RenderPalette {
     pub table_outer_border: Color32,
     pub table_row_hover: Color32,
     pub highlight_bg: Color32,
+    pub accent: Color32,
+    pub accent_weak: Color32,
+    pub border: Color32,
+    pub bg_content: Color32,
+    pub warning: Color32,
+    pub warning_bg: Color32,
+    pub error: Color32,
+    pub error_weak: Color32,
 }
 
 impl RenderPalette {
@@ -54,6 +62,14 @@ impl RenderPalette {
             table_outer_border: style.border,
             table_row_hover: style.hover_bg,
             highlight_bg: style.highlight_bg,
+            accent: style.accent,
+            accent_weak: style.accent_weak,
+            border: style.border,
+            bg_content: style.bg_content,
+            warning: style.warning,
+            warning_bg: style.warning_bg,
+            error: style.error,
+            error_weak: style.error_weak,
         }
     }
 }
@@ -100,6 +116,10 @@ pub(crate) enum RenderedPaint {
         text_len: usize,
         /// 标题等块顶部的额外留白（渲染文本从 `pos.y + top_pad` 开始）。
         top_pad: f32,
+        /// 块总宽（含文本列偏移；Callout 背景用）。
+        block_width: f32,
+        /// 块内容高度（不含尾部块间距；Callout 背景用）。
+        content_height: f32,
     },
     Table(TablePaint),
 }

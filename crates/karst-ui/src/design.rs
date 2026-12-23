@@ -386,6 +386,7 @@ pub fn render_style(tokens: &DesignTokens) -> karst_editor_egui::RenderStyle {
     karst_editor_egui::RenderStyle {
         text_primary: tokens.colors.text_primary,
         text_secondary: tokens.colors.text_secondary,
+        bg_content: tokens.colors.bg_content,
         text_marker: tokens.colors.text_marker,
         accent: tokens.colors.accent,
         accent_weak: tokens.colors.accent_weak,

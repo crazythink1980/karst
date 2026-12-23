@@ -159,6 +159,7 @@ fn insert_text_newline_only_in_code_block_and_quote() {
             ordered: false,
             indent: 0,
             number: 0,
+            checked: None,
         },
     ] {
         let mut h = handler(vec![block(1, kind.clone(), "ab")]);
@@ -179,7 +180,7 @@ fn insert_text_newline_only_in_code_block_and_quote() {
     for kind in [
         BlockKind::Paragraph,
         BlockKind::CodeBlock { lang: None },
-        BlockKind::Quote,
+        BlockKind::Quote { callout: None },
     ] {
         let mut h = handler(vec![block(1, kind, "ab")]);
         let effect = h
@@ -439,7 +440,7 @@ fn split_block_keeps_kind_for_code_quote_and_list_item() {
         BlockKind::CodeBlock {
             lang: Some("rs".to_owned()),
         },
-        BlockKind::Quote,
+        BlockKind::Quote { callout: None },
     ] {
         let mut h = handler(vec![block(1, kind.clone(), "ab\ncd")]);
         h.apply(&Command::SplitBlock { at: cur(1, 3) }).unwrap();
@@ -452,6 +453,7 @@ fn split_block_keeps_kind_for_code_quote_and_list_item() {
         ordered: true,
         indent: 1,
         number: 1,
+        checked: None,
     };
     let mut h = handler(vec![block(1, kind.clone(), "abcd")]);
     h.apply(&Command::SplitBlock { at: cur(1, 2) }).unwrap();
@@ -463,6 +465,7 @@ fn split_block_keeps_kind_for_code_quote_and_list_item() {
                 ordered: true,
                 indent: 1,
                 number: 2,
+                checked: None,
             }
         ]
     );
@@ -561,7 +564,7 @@ fn merge_block_rejections() {
 
     // 前块是 Quote（允许换行）：合并成功
     let mut h = handler(vec![
-        block(1, BlockKind::Quote, "q"),
+        block(1, BlockKind::Quote { callout: None }, "q"),
         block(2, BlockKind::CodeBlock { lang: None }, "x\ny"),
     ]);
     h.apply(&Command::MergeBlock { block: BlockId(1) }).unwrap();
@@ -625,7 +628,7 @@ fn set_block_kind_to_divider_clears_text_and_undo_restores_text() {
     assert_eq!(texts(&h), vec!["abc"]);
 
     // 原 kind 为 Quote 且文本含换行，也能被撤销恢复
-    let mut h = handler(vec![block(1, BlockKind::Quote, "a\nb")]);
+    let mut h = handler(vec![block(1, BlockKind::Quote { callout: None }, "a\nb")]);
     h.apply(&Command::SetBlockKind {
         block: BlockId(1),
         kind: BlockKind::Divider,
@@ -633,7 +636,7 @@ fn set_block_kind_to_divider_clears_text_and_undo_restores_text() {
     .unwrap();
     assert_inv(&h);
     h.undo().unwrap();
-    assert_eq!(kinds(&h), vec![BlockKind::Quote]);
+    assert_eq!(kinds(&h), vec![BlockKind::Quote { callout: None }]);
     assert_eq!(texts(&h), vec!["a\nb"]);
 }
 
@@ -681,10 +684,10 @@ fn set_block_kind_validations() {
     assert_eq!(kinds(&h), vec![BlockKind::Paragraph]);
     h.apply(&Command::SetBlockKind {
         block: BlockId(1),
-        kind: BlockKind::Quote,
+        kind: BlockKind::Quote { callout: None },
     })
     .unwrap();
-    assert_eq!(kinds(&h), vec![BlockKind::Quote]);
+    assert_eq!(kinds(&h), vec![BlockKind::Quote { callout: None }]);
     assert_eq!(texts(&h), vec!["a\nb"]);
     assert_inv(&h);
 
@@ -692,7 +695,7 @@ fn set_block_kind_validations() {
     let err = h
         .apply(&Command::SetBlockKind {
             block: BlockId(9),
-            kind: BlockKind::Quote,
+            kind: BlockKind::Quote { callout: None },
         })
         .unwrap_err();
     assert_eq!(err, KarstError::BlockNotFound { block: BlockId(9) });
@@ -761,6 +764,7 @@ fn insert_block_rejections() {
                 ordered: false,
                 indent: 0,
                 number: 0,
+                checked: None,
             },
             "a\nb",
         ),
@@ -1819,7 +1823,7 @@ fn check_invariants_reports_violations() {
         block(1, BlockKind::Heading(6), "x"),
         para(2, "y"),
         block(3, BlockKind::CodeBlock { lang: None }, "a\nb"),
-        block(4, BlockKind::Quote, "a\nb"),
+        block(4, BlockKind::Quote { callout: None }, "a\nb"),
         block(5, BlockKind::Divider, ""),
     ]);
     assert!(check_invariants(&ok).is_ok());
@@ -2049,4 +2053,152 @@ mod allocator_sync_tests {
         .unwrap();
         assert_eq!(h.document().blocks[0].text, "~~`abc`~~");
     }
+}
+
+// ---------- 任务列表（M3a） ----------
+
+#[test]
+fn set_list_item_checked_toggles_and_undo_redo() {
+    let open = BlockKind::ListItem {
+        ordered: false,
+        indent: 0,
+        number: 0,
+        checked: Some(false),
+    };
+    let done = BlockKind::ListItem {
+        ordered: false,
+        indent: 0,
+        number: 0,
+        checked: Some(true),
+    };
+    let mut h = handler(vec![block(1, open.clone(), "task")]);
+    let cmd = Command::SetListItemChecked {
+        block: BlockId(1),
+        checked: true,
+    };
+    let effect = h.apply(&cmd).unwrap();
+    assert!(effect.content_changed);
+    assert_eq!(kinds(&h), vec![done.clone()]);
+    assert_eq!(
+        h.invert(&cmd),
+        Some(Command::SetListItemChecked {
+            block: BlockId(1),
+            checked: false,
+        })
+    );
+    h.undo().unwrap();
+    assert_eq!(kinds(&h), vec![open]);
+    h.redo().unwrap();
+    assert_eq!(kinds(&h), vec![done]);
+    assert_inv(&h);
+}
+
+#[test]
+fn set_list_item_checked_rejects_non_task_and_ordered_task() {
+    let mut h = handler(vec![
+        block(
+            1,
+            BlockKind::ListItem {
+                ordered: false,
+                indent: 0,
+                number: 0,
+                checked: None,
+            },
+            "plain",
+        ),
+        block(
+            2,
+            BlockKind::ListItem {
+                ordered: true,
+                indent: 0,
+                number: 1,
+                checked: None,
+            },
+            "ordered",
+        ),
+    ]);
+    assert!(
+        h.apply(&Command::SetListItemChecked {
+            block: BlockId(1),
+            checked: true,
+        })
+        .is_err()
+    );
+    assert!(
+        h.apply(&Command::SetListItemChecked {
+            block: BlockId(2),
+            checked: true,
+        })
+        .is_err()
+    );
+    // 不变量：任务项必须无序
+    let bad = block(
+        3,
+        BlockKind::ListItem {
+            ordered: true,
+            indent: 0,
+            number: 1,
+            checked: Some(false),
+        },
+        "bad",
+    );
+    assert!(
+        h.apply(&Command::InsertBlock {
+            after: None,
+            block: bad,
+        })
+        .is_err()
+    );
+    assert_inv(&h);
+}
+
+#[test]
+fn split_task_list_item_creates_unchecked_task_item() {
+    let task = BlockKind::ListItem {
+        ordered: false,
+        indent: 1,
+        number: 0,
+        checked: Some(true),
+    };
+    let mut h = handler(vec![block(1, task.clone(), "ab")]);
+    h.apply(&Command::SplitBlock { at: cur(1, 1) }).unwrap();
+    assert_eq!(
+        kinds(&h),
+        vec![
+            task,
+            BlockKind::ListItem {
+                ordered: false,
+                indent: 1,
+                number: 0,
+                checked: Some(false),
+            }
+        ]
+    );
+    assert_eq!(texts(&h), vec!["a", "b"]);
+    assert_inv(&h);
+}
+
+#[test]
+fn set_block_kind_rejects_ordered_task_item() {
+    let mut h = handler(vec![block(
+        1,
+        BlockKind::ListItem {
+            ordered: false,
+            indent: 0,
+            number: 0,
+            checked: Some(false),
+        },
+        "task",
+    )]);
+    let err = h.apply(&Command::SetBlockKind {
+        block: BlockId(1),
+        kind: BlockKind::ListItem {
+            ordered: true,
+            indent: 0,
+            number: 1,
+            checked: Some(true),
+        },
+    });
+    assert!(err.is_err());
+    assert_inv(&h);
 }

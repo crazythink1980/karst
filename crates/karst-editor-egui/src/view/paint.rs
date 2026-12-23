@@ -45,86 +45,110 @@ impl EditorView {
             egui::Sense::hover(),
         );
 
+        let text_left =
+            render::column_left(content_rect.left(), content_rect.width(), layout_width);
+
         // 交互/焦点：整个内容矩形是一个可点击的编辑器区域
         let editor_id = egui::Id::unique("karst_editor");
         let response = ui.interact(content_rect, editor_id, egui::Sense::click_and_drag());
         let primary_down = ui.input(|i| i.pointer.primary_down());
         if response.clicked() || response.is_pointer_button_down_on() {
             ui.memory_mut(|m| m.request_focus(editor_id));
-            if !self.pointer_gesture_consumed
-                && let Some(pointer) = response.interact_pointer_pos()
-            {
-                let text_rect = Self::visible_text_rect(content_rect, viewport, layout_width);
-                let content_y = (pointer.y - text_rect.top()) + scroll_y;
-                let clicked_below_content = content_y > total_height;
-                let clicked_is_table = self
-                    .layout_cache
-                    .block_at_y(content_y)
-                    .is_some_and(|(id, _)| self.is_table_block(id));
-                if clicked_below_content && self.table_edit_source.is_some() {
-                    // 点击表格源码下方空白：退出表格源码编辑，恢复网格渲染。
-                    self.table_edit_source = None;
+            if let Some(pointer) = response.interact_pointer_pos() {
+                if let Some(block_id) =
+                    self.task_checkbox_at(pointer, content_rect, text_left, scroll_y)
+                {
+                    // 点击 checkbox：切换任务项勾选状态（走命令/撤销/journal），不激活块。
+                    if response.clicked()
+                        && let Some(block) = self.block_by_id(block_id)
+                        && let BlockKind::ListItem {
+                            checked: Some(checked),
+                            ..
+                        } = &block.kind
+                    {
+                        let new_checked = !*checked;
+                        if self.apply_and_report(vec![karst_core::Command::SetListItemChecked {
+                            block: block_id,
+                            checked: new_checked,
+                        }]) {
+                            self.mark_doc_changed(output);
+                        }
+                    }
                     self.pointer_anchor = None;
                     self.pointer_gesture_consumed = true;
-                } else if let Some((c, clicked_is_active)) = self.hit_test_pointer(
-                    pointer,
-                    text_rect,
-                    content_rect,
-                    scroll_y,
-                    active_before,
-                    ui.ctx(),
-                ) {
-                    if !clicked_is_active {
-                        // 点击非当前块：激活该块（下一次布局后显示源码），不做拖选。
+                } else if !self.pointer_gesture_consumed {
+                    let text_rect = Self::visible_text_rect(content_rect, viewport, layout_width);
+                    let content_y = (pointer.y - text_rect.top()) + scroll_y;
+                    let clicked_below_content = content_y > total_height;
+                    let clicked_is_table = self
+                        .layout_cache
+                        .block_at_y(content_y)
+                        .is_some_and(|(id, _)| self.is_table_block(id));
+                    if clicked_below_content && self.table_edit_source.is_some() {
+                        // 点击表格源码下方空白：退出表格源码编辑，恢复网格渲染。
+                        self.table_edit_source = None;
                         self.pointer_anchor = None;
                         self.pointer_gesture_consumed = true;
-                        self.table_edit_source = clicked_is_table.then_some(c.block);
-                        let snapshot = EditorSelectionSnapshot {
-                            cursor: Some(c),
-                            selection: None,
-                        };
-                        if self.session.cursor() != &snapshot {
-                            self.session.set_cursor(snapshot);
-                            output.cursor_moved = true;
-                        }
-                    } else if self.pointer_anchor.is_none() || response.clicked() {
-                        if !self.is_table_block(c.block) {
-                            self.table_edit_source = None;
-                        }
-                        self.pointer_anchor = Some(c);
-                        let snapshot = EditorSelectionSnapshot {
-                            cursor: Some(c),
-                            selection: None,
-                        };
-                        if self.session.cursor() != &snapshot {
-                            self.session.set_cursor(snapshot);
-                            output.cursor_moved = true;
-                        }
-                    } else if response.dragged()
-                        && let Some(anchor) = self.pointer_anchor
-                        && anchor.block == c.block
-                    {
-                        let selection = if anchor == c {
-                            None
-                        } else {
-                            Some(Selection { anchor, focus: c })
-                        };
-                        let snapshot = EditorSelectionSnapshot {
-                            cursor: Some(c),
-                            selection,
-                        };
-                        if self.session.cursor() != &snapshot {
-                            self.session.set_cursor(snapshot);
-                            output.cursor_moved = true;
-                        }
-                    } else if self.session.cursor().selection.is_none() {
-                        let snapshot = EditorSelectionSnapshot {
-                            cursor: Some(c),
-                            selection: None,
-                        };
-                        if self.session.cursor() != &snapshot {
-                            self.session.set_cursor(snapshot);
-                            output.cursor_moved = true;
+                    } else if let Some((c, clicked_is_active)) = self.hit_test_pointer(
+                        pointer,
+                        text_rect,
+                        content_rect,
+                        scroll_y,
+                        active_before,
+                        ui.ctx(),
+                    ) {
+                        if !clicked_is_active {
+                            // 点击非当前块：激活该块（下一次布局后显示源码），不做拖选。
+                            self.pointer_anchor = None;
+                            self.pointer_gesture_consumed = true;
+                            self.table_edit_source = clicked_is_table.then_some(c.block);
+                            let snapshot = EditorSelectionSnapshot {
+                                cursor: Some(c),
+                                selection: None,
+                            };
+                            if self.session.cursor() != &snapshot {
+                                self.session.set_cursor(snapshot);
+                                output.cursor_moved = true;
+                            }
+                        } else if self.pointer_anchor.is_none() || response.clicked() {
+                            if !self.is_table_block(c.block) {
+                                self.table_edit_source = None;
+                            }
+                            self.pointer_anchor = Some(c);
+                            let snapshot = EditorSelectionSnapshot {
+                                cursor: Some(c),
+                                selection: None,
+                            };
+                            if self.session.cursor() != &snapshot {
+                                self.session.set_cursor(snapshot);
+                                output.cursor_moved = true;
+                            }
+                        } else if response.dragged()
+                            && let Some(anchor) = self.pointer_anchor
+                            && anchor.block == c.block
+                        {
+                            let selection = if anchor == c {
+                                None
+                            } else {
+                                Some(Selection { anchor, focus: c })
+                            };
+                            let snapshot = EditorSelectionSnapshot {
+                                cursor: Some(c),
+                                selection,
+                            };
+                            if self.session.cursor() != &snapshot {
+                                self.session.set_cursor(snapshot);
+                                output.cursor_moved = true;
+                            }
+                        } else if self.session.cursor().selection.is_none() {
+                            let snapshot = EditorSelectionSnapshot {
+                                cursor: Some(c),
+                                selection: None,
+                            };
+                            if self.session.cursor() != &snapshot {
+                                self.session.set_cursor(snapshot);
+                                output.cursor_moved = true;
+                            }
                         }
                     }
                 }
@@ -143,7 +167,7 @@ impl EditorView {
         // 焦点或光标块变化后只需重排受影响的块（仅点击/聚焦变化时发生）。
         let active = self.source_block_id();
         let reveal = self.reveal_state();
-        if active != active_before || reveal != reveal_before {
+        if active != active_before || reveal != reveal_before || output.doc_changed {
             self.refresh_layout(ui.ctx(), layout_viewport, active, palette, reveal);
         }
         self.refresh_document_caches();
@@ -158,8 +182,6 @@ impl EditorView {
             })
             .to_vec();
 
-        let text_left =
-            render::column_left(content_rect.left(), content_rect.width(), layout_width);
         let cursor_block = self.current_cursor().map(|c| c.block);
         let blocks = &self.session.document().blocks;
 
@@ -191,6 +213,14 @@ impl EditorView {
                         quote: self.render_style.accent,
                         divider: self.render_style.border_subtle,
                         code_radius: self.render_style.radius_md,
+                        accent: self.render_style.accent,
+                        accent_weak: self.render_style.accent_weak,
+                        warning: self.render_style.warning,
+                        warning_bg: self.render_style.warning_bg,
+                        error: self.render_style.error,
+                        error_weak: self.render_style.error_weak,
+                        border: self.render_style.border,
+                        bg_content: self.render_style.bg_content,
                     },
                     marker,
                 );
@@ -220,6 +250,14 @@ impl EditorView {
                         quote: self.render_style.accent,
                         divider: self.render_style.border_subtle,
                         code_radius: self.render_style.radius_md,
+                        accent: self.render_style.accent,
+                        accent_weak: self.render_style.accent_weak,
+                        warning: self.render_style.warning,
+                        warning_bg: self.render_style.warning_bg,
+                        error: self.render_style.error,
+                        error_weak: self.render_style.error_weak,
+                        border: self.render_style.border,
+                        bg_content: self.render_style.bg_content,
                     },
                     marker,
                 );
@@ -271,6 +309,30 @@ impl EditorView {
             }
         }
     }
+    /// 若 `pointer` 落在任务项 checkbox 的点击热区内，返回该块 ID。
+    fn task_checkbox_at(
+        &self,
+        pointer: egui::Pos2,
+        content_rect: egui::Rect,
+        text_left: f32,
+        scroll_y: f32,
+    ) -> Option<BlockId> {
+        let content_y = (pointer.y - content_rect.top()) + scroll_y;
+        let (id, top) = self.layout_cache.block_at_y(content_y)?;
+        let block = self.block_by_id(id)?;
+        let BlockKind::ListItem {
+            indent,
+            checked: Some(_),
+            ..
+        } = &block.kind
+        else {
+            return None;
+        };
+        let block_pos = egui::pos2(text_left, content_rect.top() + top);
+        let hit = render::task_checkbox_hit_rect(block_pos, *indent, self.style.line_height);
+        hit.contains(pointer).then_some(id)
+    }
+
     /// 光标矩形（屏幕坐标；宽度 1px、高度为当前行高）。
     /// 光标所在块已不存在、或布局缺失时返回 `None`。
     pub(crate) fn caret_rect(

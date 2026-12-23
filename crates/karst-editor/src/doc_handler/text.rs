@@ -195,10 +195,24 @@ impl DocHandler {
                 ordered: true,
                 indent,
                 number,
+                ..
             } => BlockKind::ListItem {
                 ordered: true,
                 indent: *indent,
                 number: number.saturating_add(1),
+                checked: None,
+            },
+            // 任务列表项回车产生新的未勾选任务项；普通无序项保持普通列表项。
+            BlockKind::ListItem {
+                ordered: false,
+                indent,
+                checked,
+                ..
+            } => BlockKind::ListItem {
+                ordered: false,
+                indent: *indent,
+                number: 0,
+                checked: checked.map(|_| false),
             },
             other => other.clone(),
         };

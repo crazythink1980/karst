@@ -22,7 +22,9 @@
   - 渲染器：UOS/Deepin 通过 `/etc/os-release` 默认 `glow`，保留 `KARST_RENDERER=auto|wgpu|glow` 覆盖；wgpu 创建实例时注入 winit `OwnedDisplayHandle`；
   - 性能基准骨架 `karst-bench`（`cargo bench -p karst-bench --bench baseline`）及 [BENCH-BASELINE.md](BENCH-BASELINE.md)。
 
-当前门禁：**575 个测试全绿**；`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --all-targets -- -D warnings`、基准可运行。系统基线：见 `docs/BENCH-BASELINE.md`。
+**M3a（任务列表 + Callout）已完成（2026-12-24）**：解析/模型/序列化/渲染/勾选交互/快捷键与测试均已落地，`task_lists`/`callouts` 已移入 `ParseOptions::FULLY_SUPPORTED`；基准对比无回退（见 `BENCH-BASELINE.md`）。
+
+当前门禁：**595 个测试全绿**；`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --all-targets -- -D warnings`、基准可运行。系统基线：见 `docs/BENCH-BASELINE.md`。
 
 **优先级调整说明**：原设计把剪藏桥放在 M3、AI 放在 M4；考虑到 Markdown 扩展结构刚刚闭环且编辑器是当前核心使用路径，新计划先完成 Markdown/编辑体验（M3a/M3b–M5），再进入剪藏桥、AI、平台与同步（M6–M9）。如产品优先级改变，可将 M6 剪藏桥整体前移。
 
@@ -32,7 +34,7 @@
 
 | 里程碑 | 主题 | 主要范围 | 依赖 |
 | --- | --- | --- | --- |
-| **M3a** | Markdown 扩展 I-a | 任务列表 E2E、Callout（5 种核心类型） | M2.6 扩展结构、M3 前置整改 |
+| **M3a** ✅ 已完成 | Markdown 扩展 I-a | 任务列表 E2E、Callout（5 种核心类型） | M2.6 扩展结构、M3 前置整改 |
 | **M3b** | Markdown 扩展 I-b | 图片与附件（行内/块级、粘贴/拖放、内容寻址附件） | M3a 验证过的规则/渲染链路 |
 | **M4** | Markdown 扩展 II | 脚注、高亮/上下标、链接增强、HTML 粘贴、远程图片开关 | M3a/M3b |
 | **M5** | 编辑体验与性能 | 数学降级、语法高亮、表格单元格编辑、跨块选区、Wikilink、命令面板、孤儿附件清理 | M3/M4 语法模型 |
@@ -43,7 +45,7 @@
 
 ---
 
-## M3a — Markdown 扩展 I-a（任务列表 + Callout）
+## M3a — Markdown 扩展 I-a（任务列表 + Callout）✅ 已完成
 
 **目标**：用已闭环的扩展结构完成两种相对纯粹的语法，端到端验证解析→模型→序列化→渲染→交互链路。
 
@@ -67,11 +69,15 @@
 - 运行 `cargo bench -p karst-bench --bench baseline`，与 [BENCH-BASELINE.md](BENCH-BASELINE.md) 对比无异常回退。
 - 独立验收并打 tag `m3a`，再进入 M3b。
 
+**完成记录（2026-12-24）**：已实现 `ListItem.checked`、`Command::SetListItemChecked`、checkbox 手绘/点击/`Ctrl/Cmd+Shift+Enter`、任务项回车续项；`Quote { callout }` 5 种类型解析/序列化/类型色背景边框图标、`[!TYPE]` 输入转换；`ParseOptions` 矩阵更新；595 测试通过，基准无回退。tag：`m3a`。
+
 **风险**：任务列表勾选交互必须走 `Command` 通道（不能绕过 journal/撤销）；`content_hash` 编码变更需考虑已存索引/`.state` 的兼容与重建。
 
 ---
 
 ## M3b — Markdown 扩展 I-b（图片 + 附件）
+
+> 状态：待开工；需先确认 `store_attachment` 摘要算法（见下）。
 
 **目标**：补齐图片与本地附件，首次建立“内容寻址附件”路径。
 

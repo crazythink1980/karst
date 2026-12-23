@@ -11,6 +11,8 @@ use karst_markdown::{
     parse_inline_multiline,
 };
 
+use crate::render::text_offset_x;
+
 use super::{RenderPalette, RenderedPaint};
 
 pub(crate) fn format_for(
@@ -134,7 +136,7 @@ pub(crate) fn inline_layout_and_paint(
     reveal: Option<(usize, usize)>,
 ) -> (BlockLayout, RenderedPaint) {
     let text_len = block.text.chars().count();
-    let runs = if matches!(block.kind, BlockKind::Quote) && block.text.contains('\n') {
+    let runs = if matches!(block.kind, BlockKind::Quote { .. }) && block.text.contains('\n') {
         parse_inline_multiline(&block.text)
     } else {
         parse_inline(&block.text)
@@ -212,11 +214,13 @@ pub(crate) fn inline_layout_and_paint(
     } else {
         style.paragraph_gap
     };
+    let content_height = top_pad + text_height;
     let layout = BlockLayout {
-        height: top_pad + text_height + gap,
+        height: content_height + gap,
         lines,
         width,
     };
+    let block_width = width + text_offset_x(block);
     (
         layout,
         RenderedPaint::Inline {
@@ -225,6 +229,8 @@ pub(crate) fn inline_layout_and_paint(
             source_map,
             text_len,
             top_pad,
+            block_width,
+            content_height,
         },
     )
 }

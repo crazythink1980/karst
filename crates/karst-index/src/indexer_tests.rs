@@ -128,6 +128,7 @@ fn old_blocks_roundtrip_with_kind_and_real_ids() {
                     ordered: false,
                     indent: 1,
                     number: 0,
+                    checked: None,
                 },
                 "列表",
             ),
@@ -145,7 +146,8 @@ fn old_blocks_roundtrip_with_kind_and_real_ids() {
         BlockKind::ListItem {
             ordered: false,
             indent: 1,
-            number: 0
+            number: 0,
+            checked: None,
         }
     );
     assert_eq!(old[2].kind, BlockKind::Divider);

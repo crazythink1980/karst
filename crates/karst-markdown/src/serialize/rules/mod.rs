@@ -16,10 +16,13 @@ pub(crate) fn block_markdown(block: &Block, list_number: Option<u64>) -> String 
         BlockKind::Paragraph => paragraph::markdown(block),
         BlockKind::Heading(level) => heading::markdown(block, *level),
         BlockKind::ListItem {
-            ordered, indent, ..
-        } => list::markdown(block, *ordered, *indent, list_number),
+            ordered,
+            indent,
+            checked,
+            ..
+        } => list::markdown(block, *ordered, *indent, list_number, *checked),
         BlockKind::CodeBlock { lang } => code_block::markdown(block, lang.as_deref()),
-        BlockKind::Quote => quote::markdown(block),
+        BlockKind::Quote { callout } => quote::markdown(block, *callout),
         BlockKind::Divider => divider::markdown(),
         BlockKind::Table => table::markdown(block),
     }

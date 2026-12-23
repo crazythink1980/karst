@@ -123,11 +123,18 @@ pub(crate) fn parse_body(body: &str, options: &ParseOptions) -> Vec<Block> {
                     });
                 }
             }
-            Event::Start(Tag::BlockQuote(_)) => {
-                let text = rules::quote::quote_from_source(body, range.clone());
+            Event::Start(Tag::BlockQuote(kind)) => {
+                let callout = rules::quote::callout_kind(kind);
+                let text = if callout.is_some() {
+                    rules::quote::callout_from_source(body, range.clone())
+                } else {
+                    rules::quote::quote_from_source(body, range.clone())
+                };
                 if let Some(item) = open_items.last_mut() {
                     if item.acc.inline_skip == 0 {
-                        let text = collapse_lines(&text);
+                        // 列表项内的引用/Callout 折叠为单行文本（保留原标记文本）。
+                        let raw = rules::quote::quote_from_source(body, range.clone());
+                        let text = collapse_lines(&raw);
                         if !item.acc.text.is_empty() && !text.is_empty() {
                             item.acc.text.push(' ');
                         }
@@ -136,7 +143,7 @@ pub(crate) fn parse_body(body: &str, options: &ParseOptions) -> Vec<Block> {
                 } else {
                     blocks.push(Block {
                         id: BlockId(0),
-                        kind: BlockKind::Quote,
+                        kind: BlockKind::Quote { callout },
                         text,
                     });
                 }
@@ -169,6 +176,7 @@ pub(crate) fn parse_body(body: &str, options: &ParseOptions) -> Vec<Block> {
                         ordered,
                         indent,
                         number,
+                        checked: None,
                     },
                     text: String::new(),
                 });
@@ -212,6 +220,25 @@ pub(crate) fn parse_body(body: &str, options: &ParseOptions) -> Vec<Block> {
                             });
                         }
                     }
+                }
+            }
+            Event::TaskListMarker(checked) => {
+                if let Some(item) = open_items.last_mut()
+                    && let Some(block) = blocks.get_mut(item.block_index)
+                    && let BlockKind::ListItem {
+                        ordered,
+                        number,
+                        checked: slot,
+                        ..
+                    } = &mut block.kind
+                    && slot.is_none()
+                {
+                    // GFM 任务项为无序列表；有序项遇到任务标记时归一化为无序任务项。
+                    if *ordered {
+                        *ordered = false;
+                        *number = 0;
+                    }
+                    *slot = Some(checked);
                 }
             }
             // 其余事件（行内事件、强调/链接容器边界、HTML 等）按行内内容送入当前捕获目标

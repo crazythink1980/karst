@@ -67,6 +67,11 @@ pub enum Command {
     ToggleInlineFormat {
         kind: InlineKind,
     },
+    /// 设置任务列表项的勾选状态（M3a）；仅作用于 `checked = Some(_)` 的 ListItem。
+    SetListItemChecked {
+        block: BlockId,
+        checked: bool,
+    },
 }
 
 /// 命令执行效果（供编辑器更新光标、撤销栈与脏标记使用）。

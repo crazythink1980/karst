@@ -392,9 +392,10 @@ fn compute_block_layout(
             (style.font_size * scale, style.line_height * scale, false)
         }
         BlockKind::CodeBlock { .. } => (style.code_font_size, style.line_height, true),
-        BlockKind::Paragraph | BlockKind::ListItem { .. } | BlockKind::Quote | BlockKind::Table => {
-            (style.font_size, style.line_height, false)
-        }
+        BlockKind::Paragraph
+        | BlockKind::ListItem { .. }
+        | BlockKind::Quote { .. }
+        | BlockKind::Table => (style.font_size, style.line_height, false),
         // 分隔线没有文本行，只占一个块间距
         BlockKind::Divider => {
             return BlockLayout {

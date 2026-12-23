@@ -88,7 +88,7 @@ fn write_then_read_note_roundtrips_frontmatter_and_blocks() {
         },
         Block {
             id: BlockId(0),
-            kind: BlockKind::Quote,
+            kind: BlockKind::Quote { callout: None },
             text: "引用一\n引用二".to_owned(),
         },
         Block {

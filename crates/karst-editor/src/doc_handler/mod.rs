@@ -311,6 +311,9 @@ impl DocHandler {
             Command::MoveBlock { block, to } => self.cmd_move_block(block, to),
             Command::SetMeta { key, value } => self.cmd_set_meta(key, value),
             Command::ToggleInlineFormat { kind } => self.cmd_toggle_inline_format(*kind),
+            Command::SetListItemChecked { block, checked } => {
+                self.cmd_set_list_item_checked(block, *checked)
+            }
         }
     }
 

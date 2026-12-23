@@ -1,6 +1,9 @@
 //! 块模型：`BlockKind`、`Block` 与内容哈希（DESIGN.md §7.3、§7.5）。
 
-use serde::{Deserialize, Serialize};
+use std::fmt;
+
+use serde::de::{self, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::hash::fnv1a64;
 use crate::ids::BlockId;
@@ -9,8 +12,52 @@ fn default_list_number() -> u64 {
     1
 }
 
-/// 块类型（M2 起 7 类块；新增 `Table` 以保留 Markdown 表格源码）。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// 引用块类型（GFM alert / Callout；M3a）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CalloutKind {
+    Note,
+    Tip,
+    Important,
+    Warning,
+    Caution,
+}
+
+impl CalloutKind {
+    /// 按序列化/展示顺序列出全部核心类型。
+    pub const ALL: [Self; 5] = [
+        Self::Note,
+        Self::Tip,
+        Self::Important,
+        Self::Warning,
+        Self::Caution,
+    ];
+
+    /// Markdown 标记中的大写标签（`[!NOTE]` 等）。
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Note => "NOTE",
+            Self::Tip => "TIP",
+            Self::Important => "IMPORTANT",
+            Self::Warning => "WARNING",
+            Self::Caution => "CAUTION",
+        }
+    }
+
+    /// 从 `[!TYPE]` 的 TYPE 文本解析（大小写不敏感）；不支持的标签返回 `None`。
+    pub fn from_label(label: &str) -> Option<Self> {
+        match label.trim().to_ascii_uppercase().as_str() {
+            "NOTE" => Some(Self::Note),
+            "TIP" => Some(Self::Tip),
+            "IMPORTANT" => Some(Self::Important),
+            "WARNING" => Some(Self::Warning),
+            "CAUTION" => Some(Self::Caution),
+            _ => None,
+        }
+    }
+}
+
+/// 块类型（M2 起 7 类块；新增 `Table` 以保留 Markdown 表格源码；M3a 扩展任务列表与 Callout）。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum BlockKind {
     /// 段落
     Paragraph,
@@ -21,20 +68,126 @@ pub enum BlockKind {
     /// `number` 是该项在原始有序列表中的序号（无序列表为 0）；旧版数据缺少
     /// 该字段时按 1 处理。渲染/序列化按同层连续列表项派生编号，因此编辑后
     /// 序号会重新连续，而首项仍能保留原始起始值（如 0 起或 5 起）。
+    ///
+    /// `checked` 为任务列表状态：`None` = 普通列表项，`Some(bool)` = 任务项
+    /// （仅无序列表；旧版数据缺省为 `None`）。
     ListItem {
         ordered: bool,
         indent: u8,
         #[serde(default = "default_list_number")]
         number: u64,
+        #[serde(default)]
+        checked: Option<bool>,
     },
     /// 代码块；`lang` 为可选语言标记
     CodeBlock { lang: Option<String> },
-    /// 引用
-    Quote,
+    /// 引用；`callout` 为 `Some` 时渲染为对应类型的 Callout（GFM alert）
+    Quote { callout: Option<CalloutKind> },
     /// 分隔线（`text` 必须为空）
     Divider,
     /// 表格：`text` 保留原始 Markdown 表格源码（含换行，可直接序列化）
     Table,
+}
+
+#[derive(Deserialize)]
+struct ListItemPayload {
+    ordered: bool,
+    indent: u8,
+    #[serde(default = "default_list_number")]
+    number: u64,
+    #[serde(default)]
+    checked: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct CodeBlockPayload {
+    #[serde(default)]
+    lang: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct QuotePayload {
+    #[serde(default)]
+    callout: Option<CalloutKind>,
+}
+
+impl<'de> Deserialize<'de> for BlockKind {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct BlockKindVisitor;
+
+        impl<'de> Visitor<'de> for BlockKindVisitor {
+            type Value = BlockKind;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("枚举变体字符串或 {variant: payload} 对象")
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<BlockKind, E>
+            where
+                E: de::Error,
+            {
+                match value {
+                    "Paragraph" => Ok(BlockKind::Paragraph),
+                    // 兼容 M2 索引中的旧形式 `"Quote"`（无 callout 字段）。
+                    "Quote" => Ok(BlockKind::Quote { callout: None }),
+                    "Divider" => Ok(BlockKind::Divider),
+                    "Table" => Ok(BlockKind::Table),
+                    other => Err(E::custom(format!("未知 BlockKind 变体：{other}"))),
+                }
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<BlockKind, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                let Some(key) = map.next_key::<String>()? else {
+                    return Err(de::Error::custom("BlockKind 对象为空"));
+                };
+                let value: serde_json::Value = map.next_value()?;
+                match key.as_str() {
+                    "Heading" => {
+                        let level: u8 = serde_json::from_value(value).map_err(de::Error::custom)?;
+                        Ok(BlockKind::Heading(level))
+                    }
+                    "ListItem" => {
+                        let payload: ListItemPayload =
+                            serde_json::from_value(value).map_err(de::Error::custom)?;
+                        Ok(BlockKind::ListItem {
+                            ordered: payload.ordered,
+                            indent: payload.indent,
+                            number: payload.number,
+                            checked: payload.checked,
+                        })
+                    }
+                    "CodeBlock" => {
+                        let payload: CodeBlockPayload =
+                            serde_json::from_value(value).map_err(de::Error::custom)?;
+                        Ok(BlockKind::CodeBlock { lang: payload.lang })
+                    }
+                    "Quote" => {
+                        if value.is_null() {
+                            Ok(BlockKind::Quote { callout: None })
+                        } else {
+                            let payload: QuotePayload =
+                                serde_json::from_value(value).map_err(de::Error::custom)?;
+                            Ok(BlockKind::Quote {
+                                callout: payload.callout,
+                            })
+                        }
+                    }
+                    "Paragraph" => Ok(BlockKind::Paragraph),
+                    "Divider" => Ok(BlockKind::Divider),
+                    "Table" => Ok(BlockKind::Table),
+                    other => Err(de::Error::custom(format!("未知 BlockKind 变体：{other}"))),
+                }
+            }
+        }
+
+        deserializer.deserialize_any(BlockKindVisitor)
+    }
 }
 
 impl BlockKind {
@@ -42,7 +195,7 @@ impl BlockKind {
     pub fn allows_newline(&self) -> bool {
         matches!(
             self,
-            Self::Paragraph | Self::CodeBlock { .. } | Self::Quote | Self::Table
+            Self::Paragraph | Self::CodeBlock { .. } | Self::Quote { .. } | Self::Table
         )
     }
 
@@ -50,13 +203,37 @@ impl BlockKind {
     pub fn is_text_container(&self) -> bool {
         matches!(
             self,
-            Self::Paragraph | Self::Heading(_) | Self::ListItem { .. } | Self::Quote
+            Self::Paragraph | Self::Heading(_) | Self::ListItem { .. } | Self::Quote { .. }
         )
     }
 
     /// 是否为列表项。
     pub fn is_list_item(&self) -> bool {
         matches!(self, Self::ListItem { .. })
+    }
+
+    /// 是否为任务列表项（`ListItem` 且 `checked = Some(_)`）。
+    pub fn is_task_list_item(&self) -> bool {
+        matches!(
+            self,
+            Self::ListItem {
+                checked: Some(_),
+                ..
+            }
+        )
+    }
+
+    /// 是否为引用/Callout 容器块。
+    pub fn is_quote(&self) -> bool {
+        matches!(self, Self::Quote { .. })
+    }
+
+    /// 若为 Callout，返回其类型。
+    pub fn callout_kind(&self) -> Option<CalloutKind> {
+        match self {
+            Self::Quote { callout } => *callout,
+            _ => None,
+        }
     }
 
     /// 是否为标题。
@@ -105,7 +282,7 @@ pub fn kind_tag(kind: &BlockKind) -> u8 {
         BlockKind::Heading(_) => 1,
         BlockKind::ListItem { .. } => 2,
         BlockKind::CodeBlock { .. } => 3,
-        BlockKind::Quote => 4,
+        BlockKind::Quote { .. } => 4,
         BlockKind::Divider => 5,
         BlockKind::Table => 6,
     }
@@ -119,10 +296,10 @@ pub fn kind_tag(kind: &BlockKind) -> u8 {
 /// | --- | --- |
 /// | `Paragraph` | `[0]` |
 /// | `Heading(level)` | `[1, level]` |
-/// | `ListItem { ordered, indent, number }` | `[2, ordered as u8 (0/1), indent, number 的 8 字节小端]`（无序列表不写 number） |
+/// | `ListItem { ordered, indent, number, checked }` | `[2, ordered as u8 (0/1), indent, number 的 8 字节小端（仅有序）, checked_tag]`（checked_tag：0=None,1=Some(false),2=Some(true)） |
 /// | `CodeBlock { lang: None }` | `[3, 0]` |
 /// | `CodeBlock { lang: Some(l) }` | `[3, 1, l 的 UTF-8 字节..., 0]`（末尾 0 是分隔符，避免 `lang` 与 `text` 拼接歧义） |
-/// | `Quote` | `[4]` |
+/// | `Quote { callout }` | `[4, callout_tag]`（0=None, 1..=5 对应 CalloutKind 顺序） |
 /// | `Divider` | `[5]` |
 /// | `Table` | `[6]` |
 ///
@@ -137,18 +314,35 @@ pub fn content_hash(block: &Block) -> u64 {
 fn encode_kind_prefix(kind: &BlockKind, out: &mut Vec<u8>) {
     out.push(kind_tag(kind));
     match kind {
-        BlockKind::Paragraph | BlockKind::Quote | BlockKind::Divider | BlockKind::Table => {}
+        BlockKind::Paragraph | BlockKind::Divider | BlockKind::Table => {}
         BlockKind::Heading(level) => out.push(*level),
         BlockKind::ListItem {
             ordered,
             indent,
             number,
+            checked,
         } => {
             out.push(u8::from(*ordered));
             out.push(*indent);
             if *ordered {
                 out.extend_from_slice(&number.to_le_bytes());
             }
+            out.push(match checked {
+                None => 0,
+                Some(false) => 1,
+                Some(true) => 2,
+            });
+        }
+        BlockKind::Quote { callout } => {
+            let tag = match callout {
+                None => 0,
+                Some(CalloutKind::Note) => 1,
+                Some(CalloutKind::Tip) => 2,
+                Some(CalloutKind::Important) => 3,
+                Some(CalloutKind::Warning) => 4,
+                Some(CalloutKind::Caution) => 5,
+            };
+            out.push(tag);
         }
         BlockKind::CodeBlock { lang } => match lang {
             None => out.push(0),

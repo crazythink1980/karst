@@ -2174,6 +2174,7 @@ fn theme_toggle_recolors_list_item_text_not_only_current_block() {
                         ordered: false,
                         indent: 0,
                         number: 0,
+                        checked: None,
                     },
                     text: "inao".to_owned(),
                 },

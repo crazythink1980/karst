@@ -81,6 +81,7 @@ fn roundtrip_all_block_kinds() {
                 ordered: false,
                 indent: 0,
                 number: 0,
+                checked: None,
             },
             "first",
         ),
@@ -89,6 +90,7 @@ fn roundtrip_all_block_kinds() {
                 ordered: false,
                 indent: 1,
                 number: 0,
+                checked: None,
             },
             "nested",
         ),
@@ -97,6 +99,7 @@ fn roundtrip_all_block_kinds() {
                 ordered: true,
                 indent: 0,
                 number: 1,
+                checked: None,
             },
             "one",
         ),
@@ -107,7 +110,10 @@ fn roundtrip_all_block_kinds() {
             "fn main() {\n    println!(\"hi\");\n}",
         ),
         b(BlockKind::CodeBlock { lang: None }, "plain\ncode"),
-        b(BlockKind::Quote, "引用第一行\n引用第二行\n\n引用第三段"),
+        b(
+            BlockKind::Quote { callout: None },
+            "引用第一行\n引用第二行\n\n引用第三段",
+        ),
         b(BlockKind::Table, "| a | b |\n|---|---|\n| 1 | 2 |"),
         b(BlockKind::Divider, ""),
         para("最后一段"),
@@ -189,6 +195,7 @@ fn list_unordered_ordered_and_nesting_to_indent() {
                 ordered: false,
                 indent: 0,
                 number: 0,
+                checked: None,
             },
             "a".to_owned(),
         ),
@@ -197,6 +204,7 @@ fn list_unordered_ordered_and_nesting_to_indent() {
                 ordered: false,
                 indent: 0,
                 number: 0,
+                checked: None,
             },
             "b".to_owned(),
         ),
@@ -205,6 +213,7 @@ fn list_unordered_ordered_and_nesting_to_indent() {
                 ordered: false,
                 indent: 1,
                 number: 0,
+                checked: None,
             },
             "c".to_owned(),
         ),
@@ -213,6 +222,7 @@ fn list_unordered_ordered_and_nesting_to_indent() {
                 ordered: true,
                 indent: 0,
                 number: 1,
+                checked: None,
             },
             "x".to_owned(),
         ),
@@ -221,6 +231,7 @@ fn list_unordered_ordered_and_nesting_to_indent() {
                 ordered: true,
                 indent: 0,
                 number: 2,
+                checked: None,
             },
             "y".to_owned(),
         ),
@@ -279,7 +290,8 @@ fn list_item_keeps_inline_markers_and_supports_loose_lists() {
                 BlockKind::ListItem {
                     ordered: true,
                     indent: 0,
-                    number: 1
+                    number: 1,
+                    checked: None,
                 },
                 "**b** and [l](http://x)".to_owned()
             ),
@@ -287,7 +299,8 @@ fn list_item_keeps_inline_markers_and_supports_loose_lists() {
                 BlockKind::ListItem {
                     ordered: true,
                     indent: 0,
-                    number: 2
+                    number: 2,
+                    checked: None,
                 },
                 "second".to_owned()
             ),
@@ -377,7 +390,7 @@ fn quote_multiline_strips_prefixes_and_keeps_blank_line() {
     assert_eq!(
         pairs(&blocks),
         vec![(
-            BlockKind::Quote,
+            BlockKind::Quote { callout: None },
             "line one\nline two\n\nafter blank".to_owned()
         )]
     );
@@ -390,14 +403,17 @@ fn quote_inline_markers_preserved() {
     let blocks = parse_body_with_head("> **bold** quote\n");
     assert_eq!(
         pairs(&blocks),
-        vec![(BlockKind::Quote, "**bold** quote".to_owned())]
+        vec![(
+            BlockKind::Quote { callout: None },
+            "**bold** quote".to_owned()
+        )]
     );
 }
 
 #[test]
 fn empty_quote_roundtrips() {
     let fm = sample_fm();
-    assert_roundtrip(&fm, &[b(BlockKind::Quote, "")]);
+    assert_roundtrip(&fm, &[b(BlockKind::Quote { callout: None }, "")]);
 }
 
 #[test]
@@ -441,6 +457,7 @@ fn heading_followed_by_ordered_and_unordered_lists_parses_all_blocks() {
                     ordered: false,
                     indent: 0,
                     number: 0,
+                    checked: None,
                 },
                 "a".to_owned(),
             ),
@@ -449,6 +466,7 @@ fn heading_followed_by_ordered_and_unordered_lists_parses_all_blocks() {
                     ordered: false,
                     indent: 0,
                     number: 0,
+                    checked: None,
                 },
                 "b".to_owned(),
             ),
@@ -458,6 +476,7 @@ fn heading_followed_by_ordered_and_unordered_lists_parses_all_blocks() {
                     ordered: true,
                     indent: 0,
                     number: 1,
+                    checked: None,
                 },
                 "x".to_owned(),
             ),
@@ -466,6 +485,7 @@ fn heading_followed_by_ordered_and_unordered_lists_parses_all_blocks() {
                     ordered: true,
                     indent: 0,
                     number: 2,
+                    checked: None,
                 },
                 "y".to_owned(),
             ),
@@ -581,7 +601,7 @@ fn chinese_and_emoji_content_preserved_across_roundtrip() {
     let blocks = vec![
         para("中文段落 🙂 with émoji"),
         b(BlockKind::Heading(2), "第二章：中文与🙂"),
-        b(BlockKind::Quote, "引用：你好\n世界"),
+        b(BlockKind::Quote { callout: None }, "引用：你好\n世界"),
     ];
     assert_roundtrip(&fm, &blocks);
 }
@@ -650,11 +670,44 @@ fn empty_paragraph_between_texts_survives_markdown_and_mixed_blocks() {
         b(BlockKind::Heading(1), "T"),
         para("first"),
         para(""),
-        b(BlockKind::Quote, "q"),
+        b(BlockKind::Quote { callout: None }, "q"),
         para(""),
         para("last"),
     ];
     let md = serialize(&fm, &blocks).unwrap();
     let parsed = parse(&md).unwrap();
     assert_eq!(pairs(&parsed.blocks), pairs(&blocks));
+}
+
+#[test]
+fn task_list_and_callout_roundtrip() {
+    let fm = sample_fm();
+    let blocks =
+        parse_body_with_head("- [ ] todo\n- [x] done\n\n> [!WARNING]\n> careful\n> second line\n");
+    assert_eq!(
+        blocks[0].kind,
+        BlockKind::ListItem {
+            ordered: false,
+            indent: 0,
+            number: 0,
+            checked: Some(false),
+        }
+    );
+    assert_eq!(
+        blocks[1].kind,
+        BlockKind::ListItem {
+            ordered: false,
+            indent: 0,
+            number: 0,
+            checked: Some(true),
+        }
+    );
+    assert_eq!(
+        blocks[2].kind,
+        BlockKind::Quote {
+            callout: Some(karst_core::CalloutKind::Warning)
+        }
+    );
+    assert_eq!(blocks[2].text, "careful\nsecond line");
+    assert_roundtrip(&fm, &blocks);
 }

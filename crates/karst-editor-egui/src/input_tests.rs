@@ -457,7 +457,11 @@ fn block_allows_newline_helper() {
         BlockKind::CodeBlock { lang: None },
         ""
     )));
-    assert!(block_allows_newline(&block(1, BlockKind::Quote, "")));
+    assert!(block_allows_newline(&block(
+        1,
+        BlockKind::Quote { callout: None },
+        ""
+    )));
     assert!(block_allows_newline(&block(1, BlockKind::Table, "")));
     assert!(block_allows_newline(&para(1, "")));
     assert!(!block_allows_newline(&block(1, BlockKind::Heading(1), "")));
@@ -466,7 +470,8 @@ fn block_allows_newline_helper() {
         BlockKind::ListItem {
             ordered: false,
             indent: 0,
-            number: 0
+            number: 0,
+            checked: None,
         },
         ""
     )));

@@ -1,8 +1,8 @@
 //! 块级 Markdown 解析（DESIGN.md §9.4）。
 //!
-//! 范围（七类块）：`Paragraph`、`Heading(1..=6)`、`ListItem`、`CodeBlock`、`Quote`、
-//! `Divider`、`Table`；HTML 块等其余构造降级为 `Paragraph`。解析配置由
-//! [`ParseOptions`](crate::options::ParseOptions) 统一控制。
+//! 范围（七类块）：`Paragraph`、`Heading(1..=6)`、`ListItem`（含任务列表 `checked`）、
+//! `CodeBlock`、`Quote`（含 Callout `callout`）、`Divider`、`Table`；HTML 块等其余构造
+//! 降级为 `Paragraph`。解析配置由 [`ParseOptions`](crate::options::ParseOptions) 统一控制。
 
 pub use karst_core::ParsedNote;
 use karst_core::{Block, KarstError};

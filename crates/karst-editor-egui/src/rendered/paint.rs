@@ -6,7 +6,10 @@ use karst_editor::Style;
 use karst_markdown::TableAlign;
 
 use crate::measurer::layout_galley;
-use crate::render::text_offset_x;
+use crate::render::{
+    CalloutPalette, callout_colors, paint_callout_chrome, paint_task_checkbox, task_checkbox_rect,
+    text_offset_x,
+};
 
 use super::code::paint_code_backgrounds;
 use super::table::{CELL_PAD_X, CELL_PAD_Y, TABLE_RADIUS};
@@ -38,24 +41,61 @@ pub(crate) fn paint_rendered_block(
             galley,
             code_ranges,
             top_pad,
+            block_width,
+            content_height,
             ..
         } => {
             let text_pos = egui::pos2(text_pos.x, text_pos.y + *top_pad);
             match &block.kind {
-                BlockKind::Quote => {
-                    let text_height = galley
-                        .as_ref()
-                        .map(|g| g.size().y)
-                        .unwrap_or(style.line_height);
-                    let bar_h = (text_height + style.paragraph_gap).max(style.line_height);
-                    painter.rect_filled(
-                        Rect::from_min_size(pos, egui::vec2(3.0, bar_h)),
-                        1.0,
-                        palette.link,
-                    );
+                BlockKind::Quote { callout } => {
+                    if let Some(kind) = callout {
+                        let chrome = callout_colors(
+                            *kind,
+                            CalloutPalette {
+                                accent: palette.accent,
+                                accent_weak: palette.accent_weak,
+                                warning: palette.warning,
+                                warning_bg: palette.warning_bg,
+                                error: palette.error,
+                                error_weak: palette.error_weak,
+                            },
+                        );
+                        paint_callout_chrome(
+                            painter,
+                            pos,
+                            *block_width,
+                            *content_height,
+                            *kind,
+                            chrome,
+                            style.line_height,
+                        );
+                    } else {
+                        let text_height = galley
+                            .as_ref()
+                            .map(|g| g.size().y)
+                            .unwrap_or(style.line_height);
+                        let bar_h = (text_height + style.paragraph_gap).max(style.line_height);
+                        painter.rect_filled(
+                            Rect::from_min_size(pos, egui::vec2(3.0, bar_h)),
+                            1.0,
+                            palette.link,
+                        );
+                    }
                 }
-                BlockKind::ListItem { indent, .. } => {
-                    if let Some(marker) = list_marker {
+                BlockKind::ListItem {
+                    indent, checked, ..
+                } => {
+                    if let Some(checked) = checked {
+                        let rect = task_checkbox_rect(pos, *indent, style.line_height);
+                        paint_task_checkbox(
+                            painter,
+                            rect,
+                            *checked,
+                            palette.accent,
+                            palette.border,
+                            palette.bg_content,
+                        );
+                    } else if let Some(marker) = list_marker {
                         let font_id = FontId::proportional(style.font_size);
                         let marker_galley = layout_galley(
                             painter.ctx(),
