@@ -1145,6 +1145,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "karst-bench"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "karst-core",
+ "karst-editor",
+ "karst-editor-egui",
+ "karst-index",
+ "karst-markdown",
+ "karst-ui",
+]
+
+[[package]]
 name = "karst-clipper"
 version = "0.1.0"
 

@@ -1,0 +1,478 @@
+//! Karst 性能基线基准（无外部依赖；`cargo bench -p karst-bench` 或 `-- --quick`）。
+//!
+//! 覆盖 4 个基线场景：10k 块文档打开 + 首次布局、文档切换（LRU 缓存命中 + 渲染帧）、
+//! 大段 Markdown 粘贴、SQLite 索引重建与搜索。输出中位数/最小值，便于跨版本对比。
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use egui::{Event, Pos2, RawInput, Rect, Vec2};
+use karst_core::{
+    Block, BlockId, Document, Frontmatter, NoteId, NoteSummary, ParsedNote, SessionState, fnv1a64,
+    parse_rfc3339_utc,
+};
+use karst_editor::{BlockIdAllocator, Style, parse_fragment};
+use karst_editor_egui::{EditorView, WindowHost};
+use karst_index::IndexDb;
+use karst_ui::backend::{Backend, BackendEvent, Intent, UiError, Waker};
+use karst_ui::{init, render};
+
+fn fmt_duration(d: Duration) -> String {
+    let us = d.as_secs_f64() * 1_000_000.0;
+    if us >= 1_000.0 {
+        format!("{:.2} ms", us / 1_000.0)
+    } else {
+        format!("{:.1} µs", us)
+    }
+}
+
+fn report(label: &str, times: &mut [Duration]) {
+    if times.is_empty() {
+        return;
+    }
+    times.sort();
+    let median = times[times.len() / 2];
+    let min = times[0];
+    let max = times[times.len() - 1];
+    println!(
+        "  {label:<40} median {:<10} min {:<10} max {:<10} (n={})",
+        fmt_duration(median),
+        fmt_duration(min),
+        fmt_duration(max),
+        times.len()
+    );
+}
+
+fn measure<F: FnMut()>(iterations: usize, mut f: F) -> Vec<Duration> {
+    let mut times = Vec::with_capacity(iterations);
+    for _ in 0..iterations {
+        let started = Instant::now();
+        f();
+        times.push(started.elapsed());
+    }
+    times
+}
+
+/// 生成确定性的 Markdown：大约 `blocks` 个块，混合标题、段落、列表项、引用与行内标记。
+fn markdown_with_blocks(blocks: usize, seed: usize) -> String {
+    let mut out = String::with_capacity(blocks * 96);
+    for i in 0..blocks {
+        if i > 0 {
+            out.push_str("\n\n");
+        }
+        let n = seed * 1_000_003 + i;
+        match i % 11 {
+            0 => out.push_str(&format!("## Section {n}")),
+            1 | 2 | 3 => out.push_str(&format!(
+                "Paragraph {n} with **bold {n}** and `code_{n}` plus lorem ipsum dolor sit amet."
+            )),
+            4 => out.push_str(&format!("- item {n} alpha beta gamma delta")),
+            5 => out.push_str(&format!(
+                "{}. ordered item {n} with a little more text so it wraps across lines",
+                i + 1
+            )),
+            10 => out.push_str(&format!("> quote {n} with some quoted text")),
+            _ => out.push_str(&format!(
+                "Another paragraph {n} discussing markdown rendering and layout performance."
+            )),
+        }
+    }
+    out.push('\n');
+    out
+}
+
+fn assign_block_ids(blocks: Vec<Block>, next: &mut u64) -> Document {
+    let blocks = blocks
+        .into_iter()
+        .map(|block| {
+            let id = BlockId(*next);
+            *next += 1;
+            Block { id, ..block }
+        })
+        .collect();
+    Document {
+        meta: Frontmatter::default(),
+        blocks,
+    }
+}
+
+fn screen() -> Rect {
+    Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 900.0))
+}
+
+fn make_view(markdown: &str) -> (EditorView, usize) {
+    let blocks = parse_fragment(markdown);
+    let count = blocks.len();
+    let mut next = 1u64;
+    let document = assign_block_ids(blocks, &mut next);
+    let view = EditorView::new(document, BlockIdAllocator::new(next), Style::default());
+    (view, count)
+}
+
+fn editor_frame(ctx: &egui::Context, view: &mut EditorView, events: Vec<Event>) {
+    let out = ctx.run_pass(
+        RawInput {
+            events,
+            screen_rect: Some(screen()),
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| {
+            ctx.root_ui(|ui| {
+                let _ = view.show(ui);
+            });
+        },
+    );
+    out.drop_without_applying_deltas();
+}
+
+fn bench_open_and_layout(quick: bool) {
+    println!("\n[1] 10k 块文档打开 + 首次布局");
+    let blocks = 10_000usize;
+    let markdown = markdown_with_blocks(blocks, 1);
+    let parsed_block_count = parse_fragment(&markdown).len();
+    println!(
+        "  markdown={} bytes, parsed blocks={parsed_block_count}",
+        markdown.len()
+    );
+
+    let ctx = egui::Context::default();
+    // 预热 egui 字体/上下文，避免把首次字体加载计入布局。
+    editor_frame(&ctx, &mut make_view("warmup\n").0, Vec::new());
+
+    let iterations = if quick { 2 } else { 5 };
+    let mut parse_times = measure(iterations, || {
+        let blocks = parse_fragment(&markdown);
+        std::hint::black_box(blocks);
+    });
+    report("parse_fragment (body parse)", &mut parse_times);
+
+    let mut open_times = measure(iterations, || {
+        let (mut view, _) = make_view(&markdown);
+        editor_frame(&ctx, &mut view, Vec::new());
+    });
+    report("open + first frame (parse+view+layout)", &mut open_times);
+}
+
+fn bench_document_switch(quick: bool) {
+    println!("\n[2] 文档切换（LRU 缓存命中 + 渲染帧，4 篇文档）");
+    let doc_blocks = if quick { 400 } else { 2_000 };
+    let doc_count = 4usize;
+    let mut docs: Vec<(PathBuf, Document, BlockIdAllocator)> = Vec::new();
+    let mut summaries = Vec::new();
+    for i in 0..doc_count {
+        let markdown = markdown_with_blocks(doc_blocks, 100 + i);
+        let blocks = parse_fragment(&markdown);
+        let mut next = 1u64;
+        let document = assign_block_ids(blocks, &mut next);
+        let path = PathBuf::from(format!("/bench/notes/doc-{i}.md"));
+        summaries.push(NoteSummary {
+            id: document.meta.id.clone(),
+            title: format!("Bench {i}"),
+            path: path.clone(),
+            updated: parse_rfc3339_utc("2026-12-19T15:00:00Z").expect("time"),
+            tags: Vec::new(),
+        });
+        docs.push((path, document, BlockIdAllocator::new(next)));
+    }
+    let paths: Vec<PathBuf> = docs.iter().map(|(p, _, _)| p.clone()).collect();
+    let session = SessionState {
+        active_note_path: Some(paths[0].clone()),
+        ..SessionState::default()
+    };
+    let backend: Arc<dyn Backend> = Arc::new(BenchBackend::new(docs, summaries, session));
+    let host: Arc<dyn WindowHost> = Arc::new(BenchHost);
+    let mut state = init(&backend, host);
+    let ctx = egui::Context::default();
+    let input = RawInput {
+        screen_rect: Some(screen()),
+        focused: true,
+        ..Default::default()
+    };
+
+    // 预热：先让 4 篇文档都进入 LRU 缓存（容量 4），再交替切换。
+    for path in &paths[1..] {
+        state.switch_note(&backend, path.clone()).expect("switch");
+    }
+    state
+        .switch_note(&backend, paths[0].clone())
+        .expect("switch back");
+    for _ in 0..2 {
+        let out = ctx.run_pass(input.clone(), |ctx| {
+            render(ctx, &backend, &mut state);
+        });
+        out.drop_without_applying_deltas();
+    }
+
+    let iterations = if quick { 20 } else { 100 };
+    let mut switch_times = Vec::new();
+    let mut frame_times = Vec::new();
+    for i in 0..iterations {
+        let target = paths[i % 2].clone();
+        let t0 = Instant::now();
+        state.switch_note(&backend, target).expect("switch");
+        switch_times.push(t0.elapsed());
+        let t1 = Instant::now();
+        let out = ctx.run_pass(
+            RawInput {
+                screen_rect: Some(screen()),
+                focused: true,
+                ..Default::default()
+            },
+            |ctx| {
+                render(ctx, &backend, &mut state);
+            },
+        );
+        out.drop_without_applying_deltas();
+        frame_times.push(t1.elapsed());
+    }
+    report("switch_note (LRU hit)", &mut switch_times);
+    report("render frame after switch", &mut frame_times);
+}
+
+#[derive(Default)]
+struct BenchBackend {
+    docs: Mutex<HashMap<PathBuf, (Document, BlockIdAllocator)>>,
+    summaries: Mutex<Vec<NoteSummary>>,
+    session: Mutex<Option<SessionState>>,
+    events: Mutex<Vec<BackendEvent>>,
+}
+
+impl BenchBackend {
+    fn new(
+        docs: Vec<(PathBuf, Document, BlockIdAllocator)>,
+        summaries: Vec<NoteSummary>,
+        session: SessionState,
+    ) -> Self {
+        Self {
+            docs: Mutex::new(docs.into_iter().map(|(p, d, a)| (p, (d, a))).collect()),
+            summaries: Mutex::new(summaries),
+            session: Mutex::new(Some(session)),
+            events: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl Backend for BenchBackend {
+    fn open_note(&self, path: &Path) -> Result<(Document, BlockIdAllocator), UiError> {
+        self.docs
+            .lock()
+            .expect("bench docs")
+            .get(path)
+            .cloned()
+            .ok_or_else(|| UiError::new(format!("缺少 bench 文档：{}", path.display())))
+    }
+    fn first_or_create_note_path(&self) -> Result<PathBuf, UiError> {
+        Ok(self
+            .summaries
+            .lock()
+            .expect("bench summaries")
+            .first()
+            .map(|s| s.path.clone())
+            .unwrap_or_default())
+    }
+    fn list_notes(&self) -> Result<Vec<NoteSummary>, UiError> {
+        Ok(self.summaries.lock().expect("bench summaries").clone())
+    }
+    fn load_session(&self, _window_id: &str) -> Result<Option<SessionState>, UiError> {
+        Ok(self.session.lock().expect("bench session").clone())
+    }
+    fn save_session(&self, _window_id: &str, _state: &SessionState) -> Result<(), UiError> {
+        Ok(())
+    }
+    fn record_applied(
+        &self,
+        _note_id: &NoteId,
+        _batch: &[karst_core::Command],
+        _next_block_id: Option<u64>,
+    ) -> Result<(), UiError> {
+        Ok(())
+    }
+    fn save_note_now(
+        &self,
+        _note_id: &NoteId,
+        _path: &Path,
+        _fm: &Frontmatter,
+        _blocks: &[Block],
+    ) -> Result<(), UiError> {
+        Ok(())
+    }
+    fn discard_unsaved(&self, _note_id: &NoteId) -> Result<(), UiError> {
+        Ok(())
+    }
+    fn submit(&self, intent: Intent) {
+        match intent {
+            Intent::OpenNote { path, request_id } => {
+                let result = self.open_note(&path);
+                self.events
+                    .lock()
+                    .expect("bench events")
+                    .push(BackendEvent::NoteLoaded {
+                        request_id,
+                        path,
+                        result,
+                    });
+            }
+            Intent::OpenInitialNote { request_id } => {
+                let path = self.first_or_create_note_path().unwrap_or_default();
+                let result = self.open_note(&path);
+                self.events
+                    .lock()
+                    .expect("bench events")
+                    .push(BackendEvent::NoteLoaded {
+                        request_id,
+                        path,
+                        result,
+                    });
+            }
+            Intent::RefreshNoteList => {
+                let notes = self.list_notes().unwrap_or_default();
+                self.events
+                    .lock()
+                    .expect("bench events")
+                    .push(BackendEvent::NoteList(notes));
+            }
+            Intent::Search { request_id, .. } => {
+                self.events
+                    .lock()
+                    .expect("bench events")
+                    .push(BackendEvent::SearchResults {
+                        request_id,
+                        result: Ok(Vec::new()),
+                    });
+            }
+        }
+    }
+    fn set_waker(&self, _waker: Waker) {}
+    fn poll_events(&self) -> Vec<BackendEvent> {
+        std::mem::take(&mut self.events.lock().expect("bench events"))
+    }
+}
+
+struct BenchHost;
+
+impl WindowHost for BenchHost {
+    fn set_ime_allowed(&self, _allowed: bool) {}
+    fn set_ime_cursor_area(&self, _pos: Pos2, _size: Vec2) {}
+    fn window_size(&self) -> (f32, f32) {
+        (1200.0, 900.0)
+    }
+}
+
+fn bench_large_paste(quick: bool) {
+    println!("\n[3] 大段 Markdown 粘贴（解析成块 + 单批次写入 + 重排）");
+    let paste_blocks = if quick { 200 } else { 1_000 };
+    let pasted = markdown_with_blocks(paste_blocks, 7);
+    let ctx = egui::Context::default();
+    // 预热上下文。
+    let mut warm = make_view("warmup\n").0;
+    editor_frame(&ctx, &mut warm, Vec::new());
+
+    let iterations = if quick { 3 } else { 10 };
+    let mut times = measure(iterations, || {
+        let (mut view, _) = make_view("");
+        // 第一帧获取焦点；第二帧递交 Paste 事件（与真实的 Ctrl/Cmd+V 路径一致）。
+        editor_frame(&ctx, &mut view, Vec::new());
+        editor_frame(&ctx, &mut view, vec![Event::Paste(pasted.clone())]);
+        assert!(
+            view.document().blocks.len() > 1,
+            "粘贴后应形成多个块（block count={}）",
+            view.document().blocks.len()
+        );
+    });
+    report("paste + layout (whole frame)", &mut times);
+    println!(
+        "  pasted markdown={} bytes, blocks≈{}",
+        pasted.len(),
+        paste_blocks
+    );
+}
+
+fn bench_index(quick: bool) {
+    println!("\n[4] 索引重建与搜索");
+    let note_count = if quick { 40 } else { 200 };
+    let blocks_per_note = 50usize;
+    let mut items: Vec<(NoteId, PathBuf, ParsedNote, u64)> = Vec::with_capacity(note_count);
+    let timestamp = parse_rfc3339_utc("2026-12-19T15:00:00Z").expect("time");
+    for i in 0..note_count {
+        let markdown = markdown_with_blocks(blocks_per_note, 300 + i);
+        let parsed_blocks = parse_fragment(&markdown);
+        let note_id = NoteId::parse(&format!("{:032x}", i + 1)).expect("note id");
+        let blocks = parsed_blocks
+            .into_iter()
+            .enumerate()
+            .map(|(j, block)| Block {
+                id: BlockId((i as u64) * 10_000 + (j as u64) + 1),
+                kind: block.kind,
+                text: block.text,
+            })
+            .collect();
+        let parsed = ParsedNote {
+            frontmatter: Frontmatter {
+                id: note_id.clone(),
+                title: format!("Bench note {i}"),
+                created: timestamp,
+                updated: timestamp,
+                tags: Vec::new(),
+                source_url: None,
+                extra: Default::default(),
+            },
+            blocks,
+        };
+        let path = PathBuf::from(format!("/bench/notes/{note_id}.md"));
+        items.push((note_id, path, parsed, fnv1a64(markdown.as_bytes())));
+    }
+
+    let dir = std::env::temp_dir().join(format!("karst-bench-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let db_path = dir.join("index.db");
+    let rebuild_iters = if quick { 1 } else { 3 };
+    let mut rebuild_times = Vec::new();
+    for _ in 0..rebuild_iters {
+        let _ = std::fs::remove_file(&db_path);
+        let mut index = IndexDb::open(&db_path).expect("open index");
+        let started = Instant::now();
+        let report = index
+            .rebuild_from_parsed(items.clone())
+            .expect("rebuild index");
+        rebuild_times.push(started.elapsed());
+        assert_eq!(report.indexed, note_count);
+    }
+    report("rebuild_from_parsed (notes)", &mut rebuild_times);
+
+    let index = IndexDb::open(&db_path).expect("open index");
+    let query_iters = if quick { 10 } else { 50 };
+    let mut long_times = measure(query_iters, || {
+        let hits = index.search("performance", 50).expect("search");
+        std::hint::black_box(hits);
+    });
+    report("search 3+ chars (FTS/trigram)", &mut long_times);
+    let mut short_times = measure(query_iters, || {
+        let hits = index.search("pa", 50).expect("search");
+        std::hint::black_box(hits);
+    });
+    report("search <3 chars (LIKE fallback)", &mut short_times);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn main() {
+    let quick = std::env::args().any(|arg| arg == "--quick");
+    println!(
+        "Karst baseline benchmark ({} profile{})",
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "bench"
+        },
+        if quick { ", quick mode" } else { "" }
+    );
+    bench_open_and_layout(quick);
+    bench_document_switch(quick);
+    bench_large_paste(quick);
+    bench_index(quick);
+    println!("\n完成。数值受机器/后台负载影响；对比时请在同一环境用同一模式运行。");
+}

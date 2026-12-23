@@ -1,0 +1,20 @@
+[package]
+name = "karst-bench"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# 仅用于性能基准（非产品 crate）：允许直接使用 UI/编辑器/索引等模块
+karst-core.workspace = true
+karst-markdown.workspace = true
+karst-editor.workspace = true
+karst-editor-egui.workspace = true
+karst-ui.workspace = true
+karst-index.workspace = true
+egui.workspace = true
+
+[[bench]]
+name = "baseline"
+harness = false
