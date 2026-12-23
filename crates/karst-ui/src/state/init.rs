@@ -1,0 +1,231 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use karst_core::{Block, BlockId, BlockKind, Document, EditorSelectionSnapshot, Frontmatter};
+use karst_editor::BlockIdAllocator;
+use karst_editor_egui::EditorView;
+use karst_editor_egui::WindowHost;
+
+use crate::backend::{Backend, Intent};
+use crate::design::{self, Theme};
+
+use super::{PendingOpen, UiState, WINDOW_ID};
+
+/// 启动流程（M2）：读 session → 打开 `active_note_path` → 加载笔记列表 → 恢复光标/侧边栏宽度。
+///
+/// 不会失败：全部环节出错时退化为"内存空文档 + `error_message`"。
+pub fn init(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) -> UiState {
+    let session = backend.load_session(WINDOW_ID).unwrap_or(None);
+    let mut error_message: Option<String> = None;
+
+    // 1) 优先打开 session 记录的上一篇笔记
+    let mut opened: Option<(PathBuf, Document, BlockIdAllocator)> = None;
+    if let Some(path) = session.as_ref().and_then(|s| s.active_note_path.clone()) {
+        match backend.open_note(&path) {
+            Ok((doc, alloc)) => opened = Some((path, doc, alloc)),
+            Err(e) => error_message = Some(format!("打开上次的笔记失败：{e}")),
+        }
+    }
+
+    // 2) 无有效目标：让应用层选最新一篇或新建
+    if opened.is_none() {
+        match backend.first_or_create_note_path() {
+            Ok(path) => match backend.open_note(&path) {
+                Ok((doc, alloc)) => {
+                    opened = Some((path, doc, alloc));
+                    error_message = None;
+                }
+                Err(e) => error_message = Some(format!("打开笔记失败：{e}")),
+            },
+            Err(e) => error_message = Some(format!("找不到可打开的笔记：{e}")),
+        }
+    }
+
+    // 3) 全部失败：内存空文档兜底
+    let (path, document, block_ids) = match opened {
+        Some(x) => x,
+        None => {
+            let document = Document {
+                meta: Frontmatter::default(),
+                blocks: vec![Block {
+                    id: BlockId(1),
+                    kind: BlockKind::Paragraph,
+                    text: String::new(),
+                }],
+            };
+            (PathBuf::new(), document, BlockIdAllocator::new(2))
+        }
+    };
+
+    let theme = session
+        .as_ref()
+        .map(|s| Theme::from_storage(&s.theme))
+        .unwrap_or_default();
+    let tokens = theme.tokens();
+
+    let mut editor = EditorView::new(document, block_ids, design::editor_style(&tokens));
+    editor.set_render_style(design::render_style(&tokens));
+    editor.set_window_host(window_host.clone());
+
+    if let Some(sess) = &session
+        && (sess.cursor.is_some() || sess.selection.is_some())
+    {
+        editor.set_cursor(EditorSelectionSnapshot {
+            cursor: sess.cursor,
+            selection: sess.selection.clone(),
+        });
+    }
+
+    let current_note_path = if path.as_os_str().is_empty() {
+        None
+    } else {
+        Some(path)
+    };
+    let current_note_id = current_note_path
+        .as_ref()
+        .map(|_| editor.document().id().clone());
+
+    let (sidebar_width, note_list) = {
+        let w = session.as_ref().map(|s| s.sidebar_width).unwrap_or(0.0);
+        let list = backend.list_notes().unwrap_or_else(|e| {
+            error_message = Some(format!("读取笔记列表失败：{e}"));
+            Vec::new()
+        });
+        (w, list)
+    };
+    UiState {
+        editor,
+        theme,
+        tokens,
+        applied_theme: None,
+        current_note_path,
+        current_note_id,
+        error_message,
+        toast: None,
+        conflict: None,
+        window_host,
+        dirty: false,
+        note_list,
+        sidebar_width: if sidebar_width >= 150.0 {
+            sidebar_width
+        } else {
+            260.0
+        },
+        search_query: String::new(),
+        search_results: None,
+        next_search_request_id: 0,
+        pending_search_request_id: None,
+        search_deadline: None,
+        search_focused: false,
+        search_ime_rect: None,
+        theme_button_rect: None,
+        tags_filter: Vec::new(),
+        last_doc_changed: None,
+        auto_save_retry_at: None,
+        submitted: Vec::new(),
+        derived_title_cache: None,
+        note_cache: Vec::new(),
+        pending_open: None,
+        next_open_request_id: 0,
+        pending_restore_cursor: None,
+    }
+}
+
+/// 异步初始化：窗口先显示，session 记录的笔记通过 `Intent::OpenNote` 后台加载。
+///
+/// 与同步 [`init`] 的区别：不阻塞等待笔记读盘/索引；加载结果经 `BackendEvent::NoteLoaded`
+/// 在后续帧安装。加载完成前显示空编辑器并保留当前路径用于侧栏高亮。
+pub fn init_async(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) -> UiState {
+    let session = backend.load_session(WINDOW_ID).unwrap_or(None);
+    let theme = session
+        .as_ref()
+        .map(|s| Theme::from_storage(&s.theme))
+        .unwrap_or_default();
+    let tokens = theme.tokens();
+    let mut error_message: Option<String> = None;
+
+    let target_path = session.as_ref().and_then(|s| s.active_note_path.clone());
+    let pending_restore_cursor = session.as_ref().and_then(|sess| {
+        (sess.cursor.is_some() || sess.selection.is_some()).then(|| EditorSelectionSnapshot {
+            cursor: sess.cursor,
+            selection: sess.selection.clone(),
+        })
+    });
+
+    let mut editor = EditorView::new(
+        Document {
+            meta: Frontmatter::default(),
+            blocks: vec![Block {
+                id: BlockId(1),
+                kind: BlockKind::Paragraph,
+                text: String::new(),
+            }],
+        },
+        BlockIdAllocator::new(2),
+        design::editor_style(&tokens),
+    );
+    editor.set_render_style(design::render_style(&tokens));
+    editor.set_window_host(window_host.clone());
+
+    let (sidebar_width, note_list) = {
+        let w = session.as_ref().map(|s| s.sidebar_width).unwrap_or(0.0);
+        let list = backend.list_notes().unwrap_or_else(|e| {
+            error_message = Some(format!("读取笔记列表失败：{e}"));
+            Vec::new()
+        });
+        (w, list)
+    };
+
+    let pending_open = Some(PendingOpen {
+        request_id: 0,
+        path: target_path.clone().unwrap_or_default(),
+    });
+    let current_note_path = target_path.clone();
+    let state = UiState {
+        editor,
+        theme,
+        tokens,
+        applied_theme: None,
+        current_note_path,
+        current_note_id: None,
+        error_message,
+        toast: None,
+        conflict: None,
+        window_host,
+        dirty: false,
+        note_list,
+        sidebar_width: if sidebar_width >= 150.0 {
+            sidebar_width
+        } else {
+            260.0
+        },
+        search_query: String::new(),
+        search_results: None,
+        next_search_request_id: 0,
+        pending_search_request_id: None,
+        search_deadline: None,
+        search_focused: false,
+        search_ime_rect: None,
+        theme_button_rect: None,
+        tags_filter: Vec::new(),
+        last_doc_changed: None,
+        auto_save_retry_at: None,
+        submitted: Vec::new(),
+        derived_title_cache: None,
+        note_cache: Vec::new(),
+        pending_open: pending_open.clone(),
+        next_open_request_id: u64::from(pending_open.is_some()),
+        pending_restore_cursor,
+    };
+    match pending_open {
+        Some(pending) if target_path.is_some() => backend.submit(Intent::OpenNote {
+            path: pending.path,
+            request_id: pending.request_id,
+        }),
+        Some(pending) => backend.submit(Intent::OpenInitialNote {
+            request_id: pending.request_id,
+        }),
+        None => {}
+    }
+    state
+}

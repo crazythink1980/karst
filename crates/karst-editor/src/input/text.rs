@@ -1,0 +1,106 @@
+//! 字符输入与删除的 Markdown 块级拦截（标题/列表/引用/普通字符）。
+
+use karst_core::{BlockKind, Command};
+
+use super::{InputContext, cursor_at};
+
+pub(super) fn translate_char(ctx: &InputContext<'_>, c: char) -> Option<Vec<Command>> {
+    let block = ctx.block;
+    let cursor = *ctx.cursor;
+
+    // 空格触发块级标记转换：Paragraph + 光标前文本恰为标记；
+    // 光标后的既有正文保留（支持“先输入正文，再在行首补 # 标记”）。
+    // ListItem 在块首输入另一种列表标记时，可切换有序/无序并保留缩进与正文。
+    if c == ' ' {
+        let prefix: String = block.text.chars().take(cursor.offset).collect();
+        if let Some(marker_kind) = marker_kind_for_space(&prefix) {
+            let target_kind = match &block.kind {
+                BlockKind::Paragraph => Some(marker_kind),
+                BlockKind::ListItem {
+                    ordered, indent, ..
+                } => match marker_kind {
+                    BlockKind::ListItem {
+                        ordered: target_ordered,
+                        number,
+                        ..
+                    } if target_ordered != *ordered => Some(BlockKind::ListItem {
+                        ordered: target_ordered,
+                        indent: *indent,
+                        number,
+                    }),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(kind) = target_kind {
+                return Some(vec![
+                    Command::SetBlockKind {
+                        block: block.id,
+                        kind,
+                    },
+                    Command::DeleteRange {
+                        start: cursor_at(block.id, 0),
+                        end: cursor,
+                    },
+                ]);
+            }
+        }
+    }
+
+    Some(vec![Command::InsertText {
+        at: cursor,
+        text: c.to_string(),
+    }])
+}
+
+/// 空格到达时（块文本即标记本身）判定要转换成的块类型。
+fn marker_kind_for_space(text: &str) -> Option<BlockKind> {
+    if text.is_empty() {
+        return None;
+    }
+    // "#".."######" → Heading(1..=6)；7 个及以上不触发
+    if text.chars().all(|c| c == '#') {
+        let n = text.chars().count();
+        return if (1..=6).contains(&n) {
+            Some(BlockKind::Heading(n as u8))
+        } else {
+            None
+        };
+    }
+    // 无序列表
+    if text == "-" || text == "*" {
+        return Some(BlockKind::ListItem {
+            ordered: false,
+            indent: 0,
+            number: 0,
+        });
+    }
+    // 引用
+    if text == ">" {
+        return Some(BlockKind::Quote);
+    }
+    // 有序列表：一位或多位 ASCII 数字后跟 '.'（如 "1."、"12."）
+    if let Some(digits) = text.strip_suffix('.')
+        && !digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Some(BlockKind::ListItem {
+            ordered: true,
+            indent: 0,
+            number: digits.parse().unwrap_or(1),
+        });
+    }
+    None
+}
+
+pub(super) fn translate_delete(ctx: &InputContext<'_>, text_len: usize) -> Option<Vec<Command>> {
+    let cursor = *ctx.cursor;
+    if cursor.offset >= text_len {
+        // 块尾的 Delete：跨块合并留给上层（M1）
+        return None;
+    }
+    Some(vec![Command::DeleteRange {
+        start: cursor,
+        end: cursor_at(ctx.block.id, cursor.offset + 1),
+    }])
+}

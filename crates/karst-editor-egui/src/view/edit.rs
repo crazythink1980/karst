@@ -1,0 +1,87 @@
+//! 文本批量输入与行内格式切换辅助。
+
+use karst_core::{BlockKind, Command, Cursor};
+
+use crate::input::block_allows_newline;
+
+use super::EditorView;
+
+impl EditorView {
+    /// 当前 Enter 是否会走 Divider 自动补空段落（仅 `Paragraph` 且文本为 `---`/`***`、光标在块尾）。
+    pub(crate) fn enter_needs_new_block_id(&self, cursor: &Cursor) -> bool {
+        self.session
+            .document()
+            .blocks
+            .iter()
+            .find(|b| b.id == cursor.block)
+            .is_some_and(|b| {
+                matches!(b.kind, BlockKind::Paragraph)
+                    && (b.text == "---" || b.text == "***")
+                    && cursor.offset == b.text.chars().count()
+            })
+    }
+
+    /// 多行文本插入（IME Commit 含 `\n` 且当前块不允许换行时走这里）：
+    /// 按 `\n` 拆段，逐段 `InsertText` / `SplitBlock`，每步从 `DocHandler` 读回最新光标。
+    /// 返回是否有文档变更。
+    pub(crate) fn apply_text_at_cursor(&mut self, text: &str) -> bool {
+        if text.is_empty() {
+            return false;
+        }
+        let Some(cursor) = self.current_cursor() else {
+            return false;
+        };
+        let allows_newline = self
+            .session
+            .document()
+            .blocks
+            .iter()
+            .find(|b| b.id == cursor.block)
+            .is_some_and(block_allows_newline);
+        if allows_newline || !text.contains('\n') {
+            return self.apply_and_report(vec![Command::InsertText {
+                at: cursor,
+                text: text.to_owned(),
+            }]);
+        }
+
+        let mut changed = false;
+        for (i, part) in text.split('\n').enumerate() {
+            if i > 0 {
+                let Some(c) = self.current_cursor() else {
+                    return changed;
+                };
+                if !self.apply_and_report(vec![Command::SplitBlock { at: c }]) {
+                    return changed;
+                }
+                changed = true;
+            }
+            if !part.is_empty() {
+                let Some(c) = self.current_cursor() else {
+                    return changed;
+                };
+                if !self.apply_and_report(vec![Command::InsertText {
+                    at: c,
+                    text: part.to_owned(),
+                }]) {
+                    return changed;
+                }
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// 应用一个批次并报告是否有内容变化（失败时返回 `false`；M1 不向上层暴露 show 内错误）。
+    pub(crate) fn apply_and_report(&mut self, cmds: Vec<Command>) -> bool {
+        match self.session.apply_batch(cmds) {
+            Ok(effects) => effects.iter().any(|e| e.content_changed),
+            Err(_) => false,
+        }
+    }
+
+    /// 应用行内格式切换快捷键；返回是否发生内容变化。
+    pub(crate) fn toggle_inline_format(&mut self, kind: karst_core::InlineKind) -> bool {
+        self.apply_and_report(vec![Command::ToggleInlineFormat { kind }])
+    }
+}

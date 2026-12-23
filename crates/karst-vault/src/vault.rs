@@ -1,0 +1,237 @@
+//! `Vault`：Vault 目录结构与笔记文件读写（DESIGN.md §7.1、§9.4、§10.1）。
+//!
+//! M1 简化：
+//! - 文件名直接使用 `NoteId`（`notes/<note-id>.md`），不生成 slug（slug 规则推到 M2）；
+//! - `read_note` / `write_note` 直接复用 `karst_markdown` 的 `parse_markdown` /
+//!   `serialize_markdown`（vault 只是文件层，不做命令流）。
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use karst_core::{Block, Frontmatter, NoteId};
+use karst_markdown::{inline_display, parse_inline, parse_markdown, serialize_markdown};
+
+pub use karst_core::NoteSummary;
+
+use crate::atomic::atomic_write;
+use crate::error::{VaultError, io_err};
+
+/// Vault 根目录句柄。
+#[derive(Clone, Debug)]
+pub struct Vault {
+    root: PathBuf,
+}
+
+impl Vault {
+    /// 打开（必要时创建）Vault 目录结构：
+    /// `root/`、`notes/`、`attachments/`、`.karst/`、`.karst/journal/`、`.karst/sessions/`。
+    pub fn open(root: PathBuf) -> Result<Self, VaultError> {
+        let vault = Self { root };
+        for dir in [
+            vault.root().to_path_buf(),
+            vault.notes_dir(),
+            vault.attachments_dir(),
+            vault.karst_dir(),
+            vault.journal_dir(),
+            vault.sessions_dir(),
+        ] {
+            fs::create_dir_all(&dir).map_err(|e| io_err(&dir, e))?;
+        }
+        Ok(vault)
+    }
+
+    /// Vault 根目录。
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// `root/notes`
+    pub fn notes_dir(&self) -> PathBuf {
+        self.root.join("notes")
+    }
+
+    /// `root/attachments`
+    pub fn attachments_dir(&self) -> PathBuf {
+        self.root.join("attachments")
+    }
+
+    /// `root/.karst`
+    pub fn karst_dir(&self) -> PathBuf {
+        self.root.join(".karst")
+    }
+
+    /// `root/.karst/journal`
+    pub fn journal_dir(&self) -> PathBuf {
+        self.karst_dir().join("journal")
+    }
+
+    /// `root/.karst/sessions`
+    pub fn sessions_dir(&self) -> PathBuf {
+        self.karst_dir().join("sessions")
+    }
+
+    /// 笔记路径：`notes/<note-id>.md`（M1 直接用 NoteId 作文件名，不做 slug）。
+    pub fn note_path(&self, note_id: &NoteId) -> PathBuf {
+        self.notes_dir()
+            .join(format!("{}.md", safe_file_stem(note_id.as_str())))
+    }
+
+    /// 读取一篇笔记：Markdown → `(Frontmatter, Vec<Block>)`。
+    /// 解析出的块 `id` 是占位 `BlockId(0)`（调用方用 `match_block_ids` 重写）。
+    pub fn read_note(&self, path: &Path) -> Result<(Frontmatter, Vec<Block>), VaultError> {
+        let text = fs::read_to_string(path).map_err(|e| io_err(path, e))?;
+        let parsed = parse_markdown(&text).map_err(VaultError::Markdown)?;
+        Ok((parsed.frontmatter, parsed.blocks))
+    }
+
+    /// 读取笔记并同时返回文件字节哈希（一次读盘，供打开/对账/索引写回共用）。
+    pub fn read_note_with_hash(
+        &self,
+        path: &Path,
+    ) -> Result<(Frontmatter, Vec<Block>, u64), VaultError> {
+        let bytes = fs::read(path).map_err(|e| io_err(path, e))?;
+        let hash = karst_core::fnv1a64(&bytes);
+        let text = String::from_utf8(bytes).map_err(|e| VaultError::Io {
+            path: path.to_path_buf(),
+            source: std::io::Error::new(std::io::ErrorKind::InvalidData, e),
+        })?;
+        let parsed = parse_markdown(&text).map_err(VaultError::Markdown)?;
+        Ok((parsed.frontmatter, parsed.blocks, hash))
+    }
+
+    /// 写入一篇笔记：`serialize_markdown(fm, blocks)` → 原子写入。
+    ///
+    /// M2 起返回写入字节的 `fnv1a64` 内容哈希（供 watcher 去重登记与 `.state` 防重）。
+    pub fn write_note(
+        &self,
+        path: &Path,
+        fm: &Frontmatter,
+        blocks: &[Block],
+    ) -> Result<u64, VaultError> {
+        let text = serialize_markdown(fm, blocks).map_err(VaultError::Markdown)?;
+        let bytes = text.as_bytes();
+        let hash = karst_core::fnv1a64(bytes);
+        self.write_note_bytes(path, bytes)?;
+        Ok(hash)
+    }
+
+    /// 内部：建父目录 + 原子写字节。
+    fn write_note_bytes(&self, path: &Path, bytes: &[u8]) -> Result<(), VaultError> {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent).map_err(|e| io_err(parent, e))?;
+        }
+        atomic_write(path, bytes)
+    }
+
+    /// 列出 `notes/*.md`：只读 frontmatter，按 `updated` 降序（倒序后时间新的在前；
+    /// 相同时间按路径升序保证确定性）。解析失败的文件被跳过；目录 IO 错误上抛。
+    pub fn list_notes(&self) -> Result<Vec<NoteSummary>, VaultError> {
+        let notes_dir = self.notes_dir();
+        let rd = match fs::read_dir(&notes_dir) {
+            Ok(rd) => rd,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(io_err(&notes_dir, e)),
+        };
+
+        let mut summaries = Vec::new();
+        for entry in rd {
+            let entry = entry.map_err(|e| io_err(&notes_dir, e))?;
+            let path = entry.path();
+            if !path.is_file() || path.extension().and_then(|e| e.to_str()) != Some("md") {
+                continue;
+            }
+            let text = fs::read_to_string(&path).map_err(|e| io_err(&path, e))?;
+            let Ok((fm, body)) = karst_markdown::split_frontmatter(&text) else {
+                // 无法解析 frontmatter 的文件不纳入列表（不阻断整体列举）
+                continue;
+            };
+            let title = if fm.title.trim().is_empty() {
+                derive_title_from_body(body)
+            } else {
+                fm.title
+            };
+            summaries.push(NoteSummary {
+                id: fm.id,
+                title,
+                path,
+                updated: fm.updated,
+                tags: fm.tags,
+            });
+        }
+
+        summaries.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| a.path.cmp(&b.path)));
+        Ok(summaries)
+    }
+}
+
+/// 列表快速路径：只扫描正文行找首个标题或首个非空文本行，避免为取标题解析整篇 Markdown。
+fn derive_title_from_body(body: &str) -> String {
+    let mut in_code = false;
+    let mut first_text: Option<&str> = None;
+    for line in body.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") {
+            in_code = !in_code;
+            continue;
+        }
+        if in_code || trimmed.is_empty() || trimmed == "---" || trimmed == "***" {
+            continue;
+        }
+        if let Some(heading) = trimmed.strip_prefix('#') {
+            let heading = heading.trim_start_matches('#').trim();
+            if !heading.is_empty() {
+                return title_from_inline(heading);
+            }
+        }
+        if first_text.is_none() && !trimmed.starts_with('|') {
+            first_text = Some(trimmed);
+        }
+    }
+    first_text.map(title_from_inline).unwrap_or_default()
+}
+
+fn title_from_inline(line: &str) -> String {
+    let mut line = line.trim();
+    if let Some(rest) = line.strip_prefix('>') {
+        line = rest.trim_start();
+    }
+    if let Some(rest) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) {
+        line = rest;
+    } else if let Some(dot) = line.find(". ")
+        && !line[..dot].is_empty()
+        && line[..dot].bytes().all(|b| b.is_ascii_digit())
+    {
+        line = &line[dot + 2..];
+    }
+    let runs = parse_inline(line);
+    let (display, _) = inline_display(&runs, line.chars().count());
+    let first_line = display.lines().next().unwrap_or("").trim();
+    let chars: Vec<char> = first_line.chars().collect();
+    if chars.len() > 80 {
+        let mut title: String = chars[..80].iter().collect();
+        title.push('…');
+        title
+    } else {
+        first_line.to_owned()
+    }
+}
+
+/// 文件名安全化：仅保留 ASCII 字母数字、`-`、`_`，其余字符替换为 `_`。
+/// 对合法 `NoteId`（32 位小写 hex）与常规 window-id 无变化；主要防止路径分隔符等注入。
+pub(crate) fn safe_file_stem(raw: &str) -> String {
+    raw.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+#[path = "vault_tests.rs"]
+mod tests;

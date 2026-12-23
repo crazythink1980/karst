@@ -1,0 +1,42 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[workspace.dependencies]
+# 内部 crate：按里程碑逐步接入（M1：vault → editor/core；ui → editor-egui/editor/core；shell → ui/core）
+karst-core = { path = "crates/karst-core" }
+karst-markdown = { path = "crates/karst-markdown" }
+karst-editor = { path = "crates/karst-editor" }
+karst-editor-egui = { path = "crates/karst-editor-egui" }
+karst-vault = { path = "crates/karst-vault" }
+karst-index = { path = "crates/karst-index" }
+karst-ui = { path = "crates/karst-ui" }
+karst-shell = { path = "crates/karst-shell" }
+
+# 外部依赖：版本经确认后锁定到精确小版本（见 DESIGN.md §15）
+# serde：C5 确认的 1.0.229 在 ustc 索引中已不可选（yanked/移除），改用索引当前最新 1.0.230（待确认）
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.154"
+yaml_serde = "=0.10.7"
+chrono = { version = "=0.4.46", default-features = false, features = ["std", "clock", "serde"] }
+getrandom = { version = "=0.4.4", default-features = false }
+pulldown-cmark = { version = "=0.13.6", default-features = false }
+egui = "=0.37.0"
+# M1 shell 依赖（D-M1-1/2/4 已确认）
+winit = "=0.30.13"
+egui-winit = { version = "=0.37.0", default-features = false, features = ["wayland", "x11", "arboard"] }
+egui-wgpu = { version = "=0.37.0", features = ["winit"] }
+egui_glow = "=0.37.0"
+glutin = { version = "=0.32.3", default-features = false, features = ["egl", "glx", "x11", "wayland"] }
+glutin-winit = { version = "=0.5.0", default-features = false, features = ["egl", "glx", "x11", "wayland"] }
+pollster = "=1.0.3"
+fontdb = { version = "=0.24.0", default-features = false, features = ["std", "fs"] }
+# M2：vault 外部变更监听（M2-D3）、index/app 的异步运行时（M2-D4）
+notify = "=8.2.0"
+tokio = { version = "=1.54.2", default-features = false, features = ["rt-multi-thread", "sync", "time", "macros"] }

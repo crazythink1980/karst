@@ -1,0 +1,445 @@
+//! `EditorView`：编辑器内核的 egui 视图。
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use egui::{Pos2, Vec2};
+use karst_core::{
+    Block, BlockId, BlockKind, Command, CommandEffect, Cursor, Document, EditorSelectionSnapshot,
+};
+use karst_editor::{
+    BlockIdAllocator, DocumentSession, ImeState, LayoutCache, MemoryLayoutCache, Style,
+};
+use karst_markdown::list_item_numbers;
+
+use crate::error::EditorError;
+use crate::render::RenderStyle;
+use crate::render::RevealState;
+use crate::rendered::{RenderPalette, RenderedPaint};
+
+mod cursor;
+mod edit;
+mod hit_test;
+mod layout;
+mod paint;
+mod selection;
+mod show;
+
+#[cfg(test)]
+mod tests;
+
+pub(crate) use cursor::vertical_cursor;
+
+/// 窗口宿主抽象（`karst-shell` 实现；`karst-editor-egui` 不依赖 winit）。
+///
+/// 原 `ImeHost`；M1 起扩展了 `window_size`（供 `karst-ui::UiState::flush` 构造
+/// `SessionState.window`），因此改名为 `WindowHost`。
+pub trait WindowHost: Send + Sync {
+    /// 是否允许 IME（编辑器或搜索框等文本输入持有焦点时为 `true`）。
+    fn set_ime_allowed(&self, allowed: bool);
+    /// 设置 IME 候选框锚点：`pos`/`size` 为 **逻辑像素**，相对窗口客户区左上角。
+    fn set_ime_cursor_area(&self, pos: Pos2, size: Vec2);
+    /// 窗口内容区尺寸：**逻辑像素**（物理像素 ÷ `scale_factor`）。
+    fn window_size(&self) -> (f32, f32);
+}
+
+/// `EditorView::show` 的返回值。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EditorViewOutput {
+    /// 本帧是否发生了文档变更（`content_changed == true` 的命令被应用）——用于触发保存/重绘
+    pub doc_changed: bool,
+    /// 本帧是否移动了光标（方向键/鼠标点击）
+    pub cursor_moved: bool,
+}
+
+/// 编辑器视图：`DocHandler` + 布局缓存 + IME 状态 + 窗口宿主。
+pub struct EditorView {
+    session: DocumentSession,
+    layout_cache: MemoryLayoutCache,
+    style: Style,
+    render_style: RenderStyle,
+    ime: ImeState,
+    window_host: Option<Arc<dyn WindowHost>>,
+    focused: bool,
+    /// 首次 `show` 时自动把 egui 焦点交给编辑区（单编辑器应用；M1 修复“启动后直接打字没反应”）
+    request_initial_focus: bool,
+    scroll_y: f32,
+    /// 鼠标拖选的起点（同一块内）；松开后清空，选区保留在 `DocHandler`。
+    pointer_anchor: Option<Cursor>,
+    /// 本次鼠标按下已经触发过“激活块/退出表格源码编辑”。
+    ///
+    /// 激活后布局会从渲染态切到源码态（高度可能变化），按住鼠标的后续帧不能
+    /// 再用旧指针坐标重新命中新布局，否则会在两种状态间反复切换。松开后清空。
+    pointer_gesture_consumed: bool,
+    /// 布局缓存的环境键与逐块内容指纹；避免每帧重排全部块（长文/大段粘贴后滚动不卡顿）。
+    layout_width: Option<f32>,
+    layout_pixels_per_point: Option<f32>,
+    layout_hashes: HashMap<BlockId, u64>,
+    /// 上一次布局时作为“显示源码”的块（代码块/表格源码编辑/分隔线）。
+    layout_active: Option<BlockId>,
+    /// 上一次布局时正在揭示的行内 run（块 ID + 源码范围）。
+    layout_reveal: Option<(BlockId, usize, usize)>,
+    /// 上一次布局使用的渲染调色板（主题切换时使渲染缓存失效）。
+    layout_palette: Option<RenderPalette>,
+    /// `set_render_style` 发现颜色变化时置位，下一次布局必须清空全部渲染缓存。
+    render_style_dirty: bool,
+    /// 非当前块的渲染结果（行内样式 galley / 表格网格），按块 ID 缓存。
+    rendered_paints: HashMap<BlockId, RenderedPaint>,
+    /// 已为哪个文档版本建立 `block_index` 与列表编号缓存。
+    cached_revision: u64,
+    /// `BlockId -> document.blocks` 下标，避免每帧线性查找块。
+    block_index: HashMap<BlockId, usize>,
+    /// 当前文档版本的列表 marker（有序编号/无序圆点），按需计算一次。
+    cached_list_markers: HashMap<BlockId, String>,
+    /// 正在以源码方式编辑的表格块。
+    ///
+    /// 表格默认渲染为网格；只有用户点击表格、按 Enter 或开始输入时才进入源码编辑，
+    /// 这样打开/粘贴表格时不会因为光标恰好落在表格里而一直显示源码。
+    table_edit_source: Option<BlockId>,
+}
+
+impl EditorView {
+    /// 创建视图；若 `DocHandler` 尚无光标，则把光标放到首块开头（offset 0）。
+    pub fn new(document: Document, block_ids: BlockIdAllocator, style: Style) -> Self {
+        let mut session = DocumentSession::new(document, block_ids);
+        if session.cursor().cursor.is_none()
+            && let Some(first) = session.document().blocks.first()
+        {
+            session.set_cursor(EditorSelectionSnapshot {
+                cursor: Some(Cursor {
+                    block: first.id,
+                    offset: 0,
+                }),
+                selection: None,
+            });
+        }
+        Self {
+            session,
+            layout_cache: MemoryLayoutCache::new(),
+            style,
+            render_style: RenderStyle::default(),
+            ime: ImeState::new(),
+            window_host: None,
+            focused: false,
+            request_initial_focus: true,
+            scroll_y: 0.0,
+            pointer_anchor: None,
+            pointer_gesture_consumed: false,
+            layout_width: None,
+            layout_pixels_per_point: None,
+            layout_hashes: HashMap::new(),
+            layout_active: None,
+            layout_reveal: None,
+            layout_palette: None,
+            render_style_dirty: false,
+            rendered_paints: HashMap::new(),
+            cached_revision: 0,
+            block_index: HashMap::new(),
+            cached_list_markers: HashMap::new(),
+            table_edit_source: None,
+        }
+    }
+
+    /// 注入窗口宿主（IME 光标位置/允许状态、窗口尺寸）。
+    pub fn set_window_host(&mut self, host: Arc<dyn WindowHost>) {
+        self.window_host = Some(host);
+    }
+
+    /// 注入由 `karst-ui` 设计 token 派生的渲染颜色（M2.5）。
+    pub fn set_render_style(&mut self, style: RenderStyle) {
+        if self.render_style != style {
+            self.render_style = style;
+            self.render_style_dirty = true;
+            // 直接丢弃颜色烘焙在 galley 中的所有缓存，避免只更新部分块。
+            self.layout_cache.clear();
+            self.layout_hashes.clear();
+            self.rendered_paints.clear();
+            self.layout_active = None;
+            self.layout_reveal = None;
+            self.layout_palette = None;
+        }
+    }
+
+    /// 丢弃所有已缓存的渲染 galley（egui 字体 atlas 被清空后，旧 UV 会失效）。
+    pub fn invalidate_rendered_galleys(&mut self) {
+        self.layout_hashes.clear();
+        self.rendered_paints.clear();
+    }
+
+    pub(crate) fn mark_doc_changed(&mut self, output: &mut EditorViewOutput) {
+        output.doc_changed = true;
+    }
+
+    /// 按文档版本重建 `BlockId -> 下标` 与列表 marker 缓存（每个版本只做一次）。
+    pub(crate) fn refresh_document_caches(&mut self) {
+        let revision = self.session.revision();
+        if self.cached_revision == revision {
+            return;
+        }
+        self.cached_revision = revision;
+        let blocks = &self.session.document().blocks;
+        let numbers = list_item_numbers(blocks);
+        let mut index = HashMap::with_capacity(blocks.len());
+        let mut markers = HashMap::new();
+        for (i, (block, number)) in blocks.iter().zip(numbers).enumerate() {
+            index.insert(block.id, i);
+            match &block.kind {
+                BlockKind::ListItem { ordered: true, .. } => {
+                    markers.insert(block.id, format!("{}.", number.unwrap_or(1)));
+                }
+                BlockKind::ListItem { ordered: false, .. } => {
+                    markers.insert(block.id, "•".to_owned());
+                }
+                _ => {}
+            }
+        }
+        self.block_index = index;
+        self.cached_list_markers = markers;
+    }
+
+    pub(crate) fn block_by_id(&self, id: BlockId) -> Option<&Block> {
+        if let Some(&idx) = self.block_index.get(&id)
+            && let Some(block) = self.session.document().blocks.get(idx)
+            && block.id == id
+        {
+            return Some(block);
+        }
+        // 输入事件应用后缓存可能尚未刷新（同一帧后续事件），回退线性查找保证正确性。
+        self.session
+            .document()
+            .blocks
+            .iter()
+            .find(|block| block.id == id)
+    }
+
+    /// 下一帧请求编辑区键盘焦点（M2.5：主题按钮等不打断写作）。
+    pub fn request_focus(&mut self) {
+        self.request_initial_focus = true;
+    }
+
+    pub fn render_style(&self) -> &RenderStyle {
+        &self.render_style
+    }
+
+    pub fn document(&self) -> &Document {
+        self.session.document()
+    }
+
+    /// 文档内容版本：每次内容变更递增，供上层缓存派生数据（如标题）。
+    pub fn document_revision(&self) -> u64 {
+        self.session.revision()
+    }
+
+    /// 当前光标/选区快照（`DocHandler` 维护）。
+    pub fn cursor(&self) -> &EditorSelectionSnapshot {
+        self.session.cursor()
+    }
+
+    /// 直接设置光标/选区（不产生命令；`karst-ui` 在恢复 session 时用）。
+    ///
+    /// 会做安全化（M1 起）：`cursor.block` 在文档中不存在（如 session 里的旧 BlockId）
+    /// → 回退到首块 offset 0 并清空选区；`offset` 超过块字符数 → 截断到块尾。
+    pub fn set_cursor(&mut self, snapshot: EditorSelectionSnapshot) {
+        let sanitized = match snapshot.cursor {
+            Some(cursor) => {
+                let document = self.session.document();
+                match document.blocks.iter().find(|b| b.id == cursor.block) {
+                    Some(block) => {
+                        let len = block.text.chars().count();
+                        EditorSelectionSnapshot {
+                            cursor: Some(Cursor {
+                                block: cursor.block,
+                                offset: cursor.offset.min(len),
+                            }),
+                            selection: snapshot.selection.clone(),
+                        }
+                    }
+                    None => EditorSelectionSnapshot {
+                        cursor: document.blocks.first().map(|b| Cursor {
+                            block: b.id,
+                            offset: 0,
+                        }),
+                        selection: None,
+                    },
+                }
+            }
+            None => snapshot,
+        };
+        self.session.set_cursor(sanitized);
+    }
+
+    /// 应用一个原子命令批次（委托 `DocHandler::apply_batch`）。
+    ///
+    /// 成功且有变化时把该批次记入待写 journal 队列（`take_journal_records`）。
+    pub fn apply_batch(&mut self, cmds: Vec<Command>) -> Result<Vec<CommandEffect>, EditorError> {
+        self.session.apply_batch(cmds).map_err(EditorError::from)
+    }
+
+    /// 撤销一层（`Ok(None)` 表示没有可撤销记录）。
+    ///
+    /// 成功时把实际应用的 inverse 批次记入待写 journal 队列（`take_journal_batches`）。
+    pub fn undo(&mut self) -> Result<Option<Vec<CommandEffect>>, EditorError> {
+        self.session.undo().map_err(EditorError::from)
+    }
+
+    /// 重做一层（`Ok(None)` 表示没有可重做记录）。
+    ///
+    /// 成功时把实际应用的 forward 批次记入待写 journal 队列（`take_journal_batches`）。
+    pub fn redo(&mut self) -> Result<Option<Vec<CommandEffect>>, EditorError> {
+        self.session.redo().map_err(EditorError::from)
+    }
+
+    /// 取走自上次调用以来成功应用且有变化的 journal 记录（命令批次 + 分配器下一值）。
+    ///
+    /// 覆盖：`show` 内用户输入产生的批次（含多行 commit 拆出的每个批次）、`apply_batch`
+    /// 以及 `undo`/`redo` 实际应用的批次。调用方（`karst-ui`）应把每项交给
+    /// `Backend::record_applied(note_id, &record.cmds, Some(record.next_block_id))`。
+    pub fn take_journal_records(&mut self) -> Vec<karst_editor::JournalRecord> {
+        self.session.take_journal_records()
+    }
+
+    /// 兼容便捷版：只取命令批次（丢弃分配器提示；测试/不需要回放对齐的调用方用）。
+    pub fn take_journal_batches(&mut self) -> Vec<Vec<Command>> {
+        self.session.take_journal_batches()
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.session.can_undo()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.session.can_redo()
+    }
+
+    /// 当前 IME 状态（只读；`karst-ui`/测试可查询 preedit）。
+    pub fn ime(&self) -> &ImeState {
+        &self.ime
+    }
+
+    /// 当前滚动偏移（上一次 `show` 时的 `viewport.min.y`）。
+    pub fn scroll_y(&self) -> f32 {
+        self.scroll_y
+    }
+
+    /// 是否持有焦点（上一次 `show` 后更新）。
+    pub fn is_focused(&self) -> bool {
+        self.focused
+    }
+    /// 有效的当前光标：`DocHandler` 的光标若在文档中不存在则回退到首块开头。
+    pub(crate) fn current_cursor(&self) -> Option<Cursor> {
+        let document = self.session.document();
+        if let Some(c) = self.session.cursor().cursor
+            && let Some(block) = self.block_by_id(c.block)
+        {
+            // 文档变换（例如 "### " 标记删除）后 handler 光标可能暂时停留在旧 offset；
+            // 必须夹到当前块长度内，否则后续输入会因 offset 越界被静默拒绝。
+            let len = block.text.chars().count();
+            return Some(Cursor {
+                block: c.block,
+                offset: c.offset.min(len),
+            });
+        }
+        document.blocks.first().map(|b| Cursor {
+            block: b.id,
+            offset: 0,
+        })
+    }
+
+    pub(crate) fn has_selection(&self) -> bool {
+        self.session.cursor().selection.is_some()
+    }
+
+    pub(crate) fn is_table_block(&self, id: BlockId) -> bool {
+        self.block_by_id(id)
+            .is_some_and(|block| block.kind.is_table())
+    }
+
+    /// 当前处于“显示源码”行编辑状态的块。
+    ///
+    /// - 普通块：编辑器聚焦时是光标所在块；
+    /// - 表格：默认渲染为网格，只有进入源码编辑（点击表格、按 Enter 或开始输入）
+    ///   后才显示源码；
+    /// - 编辑器未聚焦：没有源码块（全部按渲染样式显示）。
+    pub(crate) fn source_block_id(&self) -> Option<BlockId> {
+        if !self.focused {
+            return None;
+        }
+        let cursor = self.current_cursor()?;
+        if self.is_table_block(cursor.block) {
+            return (self.table_edit_source == Some(cursor.block)).then_some(cursor.block);
+        }
+        let block = self.block_by_id(cursor.block)?;
+        match &block.kind {
+            // 代码块/分隔线保留源码模式；行内块一律渲染 + 灰色揭示（M2.5 Bear 规则）。
+            kind if kind.is_source_render() => Some(cursor.block),
+            _ => None,
+        }
+    }
+
+    /// 当前帧的行内揭示状态（M2.5）。
+    pub(crate) fn reveal_state(&self) -> RevealState {
+        if !self.focused {
+            return RevealState::default();
+        }
+        let Some(cursor) = self.current_cursor() else {
+            return RevealState::default();
+        };
+        let Some(block) = self.block_by_id(cursor.block) else {
+            return RevealState::default();
+        };
+        if matches!(
+            block.kind,
+            BlockKind::CodeBlock { .. } | BlockKind::Divider | BlockKind::Table
+        ) {
+            return RevealState {
+                source_block: Some(block.id),
+                ..RevealState::default()
+            };
+        }
+        RevealState::compute(block, cursor.offset)
+    }
+
+    /// 光标离开表格或表格不再是表格时，退出表格源码编辑状态。
+    pub(crate) fn sync_table_edit_mode(&mut self) {
+        if let Some(id) = self.table_edit_source {
+            let cursor_block = self.current_cursor().map(|c| c.block);
+            if cursor_block != Some(id) || !self.is_table_block(id) {
+                self.table_edit_source = None;
+            }
+        }
+    }
+
+    /// 表格处于网格状态时，编辑类输入自动进入源码编辑模式。
+    pub(crate) fn ensure_table_edit_for_event(&mut self, event: &egui::Event) {
+        if self.table_edit_source.is_some() {
+            return;
+        }
+        let Some(cursor) = self.current_cursor() else {
+            return;
+        };
+        if !self.is_table_block(cursor.block) {
+            return;
+        }
+        let editing = match event {
+            egui::Event::Text(text) => !text.is_empty(),
+            egui::Event::Ime(_) => true,
+            egui::Event::Paste(_) | egui::Event::Cut => true,
+            egui::Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } => {
+                modifiers.is_none()
+                    && matches!(
+                        key,
+                        egui::Key::Backspace | egui::Key::Delete | egui::Key::Tab
+                    )
+            }
+            _ => false,
+        };
+        if editing {
+            self.table_edit_source = Some(cursor.block);
+        }
+    }
+}

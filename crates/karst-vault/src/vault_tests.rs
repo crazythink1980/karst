@@ -1,0 +1,244 @@
+use super::*;
+use crate::test_support::TempDir;
+use karst_core::{BlockId, BlockKind, Frontmatter, NoteId, parse_rfc3339_utc};
+
+fn note_id(hex: &str) -> NoteId {
+    NoteId::parse(hex).expect("测试用 NoteId 应合法")
+}
+
+fn id_a() -> NoteId {
+    note_id("9f2c7a1b4e8d4f60a3c5b7d9e1f20304")
+}
+
+fn fm_with(title: &str, updated: &str) -> Frontmatter {
+    Frontmatter {
+        id: id_a(),
+        title: title.to_owned(),
+        created: parse_rfc3339_utc("2026-12-19T14:30:00Z").unwrap(),
+        updated: parse_rfc3339_utc(updated).unwrap(),
+        tags: Vec::new(),
+        source_url: None,
+        extra: Default::default(),
+    }
+}
+
+#[test]
+fn open_creates_full_directory_structure() {
+    let tmp = TempDir::new("vault-open");
+    let root = tmp.path().join("my-vault");
+    let vault = Vault::open(root.clone()).unwrap();
+    assert_eq!(vault.root(), root.as_path());
+    for dir in [
+        root.clone(),
+        root.join("notes"),
+        root.join("attachments"),
+        root.join(".karst"),
+        root.join(".karst").join("journal"),
+        root.join(".karst").join("sessions"),
+    ] {
+        assert!(dir.is_dir(), "缺少目录 {}", dir.display());
+    }
+    // 再次 open 幂等
+    let vault2 = Vault::open(root.clone()).unwrap();
+    assert_eq!(vault2.root(), root.as_path());
+}
+
+#[test]
+fn note_path_uses_note_id_as_file_name() {
+    let tmp = TempDir::new("vault-notepath");
+    let vault = Vault::open(tmp.path().to_path_buf()).unwrap();
+    let p = vault.note_path(&id_a());
+    assert_eq!(
+        p,
+        tmp.path()
+            .join("notes")
+            .join("9f2c7a1b4e8d4f60a3c5b7d9e1f20304.md")
+    );
+}
+
+#[test]
+fn safe_file_stem_neutralizes_path_separators() {
+    assert_eq!(safe_file_stem("main"), "main");
+    assert_eq!(safe_file_stem("a/b\\c.."), "a_b_c__");
+    assert_eq!(safe_file_stem("note-id_1"), "note-id_1");
+}
+
+#[test]
+fn write_then_read_note_roundtrips_frontmatter_and_blocks() {
+    let tmp = TempDir::new("vault-roundtrip");
+    let vault = Vault::open(tmp.path().to_path_buf()).unwrap();
+    let fm = fm_with("我的标题", "2026-12-19T15:00:00Z");
+    let blocks = vec![
+        Block {
+            id: BlockId(0),
+            kind: BlockKind::Heading(1),
+            text: "标题 Title".to_owned(),
+        },
+        Block {
+            id: BlockId(0),
+            kind: BlockKind::Paragraph,
+            text: "正文 **粗体** 与 `code`".to_owned(),
+        },
+        Block {
+            id: BlockId(0),
+            kind: BlockKind::CodeBlock {
+                lang: Some("rust".to_owned()),
+            },
+            text: "fn main() {}\n".to_owned(),
+        },
+        Block {
+            id: BlockId(0),
+            kind: BlockKind::Quote,
+            text: "引用一\n引用二".to_owned(),
+        },
+        Block {
+            id: BlockId(0),
+            kind: BlockKind::Divider,
+            text: String::new(),
+        },
+    ];
+    let path = vault.note_path(&fm.id);
+    vault.write_note(&path, &fm, &blocks).expect("写笔记应成功");
+    assert!(path.is_file());
+
+    let (fm2, blocks2) = vault.read_note(&path).expect("读笔记应成功");
+    assert_eq!(fm2, fm);
+    let pairs = |bs: &[Block]| -> Vec<(BlockKind, String)> {
+        bs.iter()
+            .map(|b| (b.kind.clone(), b.text.clone()))
+            .collect()
+    };
+    assert_eq!(pairs(&blocks2), pairs(&blocks));
+    // 解析出的块 ID 是占位 BlockId(0)
+    assert!(blocks2.iter().all(|b| b.id == BlockId(0)));
+}
+
+#[test]
+fn read_missing_note_is_io_error() {
+    let tmp = TempDir::new("vault-readmissing");
+    let vault = Vault::open(tmp.path().to_path_buf()).unwrap();
+    let err = vault.read_note(&tmp.path().join("nope.md")).unwrap_err();
+    assert!(matches!(err, VaultError::Io { .. }));
+}
+
+#[test]
+fn write_note_with_empty_blocks_roundtrips_to_single_empty_paragraph() {
+    // 空块列表可写入；读回时为空段落（不变量 1）
+    let tmp = TempDir::new("vault-emptyblocks");
+    let vault = Vault::open(tmp.path().to_path_buf()).unwrap();
+    let fm = fm_with("空", "2026-12-19T15:00:00Z");
+    let path = vault.note_path(&fm.id);
+    vault.write_note(&path, &fm, &[]).expect("空块列表可写入");
+    let (_, blocks) = vault.read_note(&path).unwrap();
+    assert_eq!(blocks.len(), 1); // 读回时为空段落（不变量 1）
+    assert_eq!(blocks[0].kind, BlockKind::Paragraph);
+    assert_eq!(blocks[0].text, "");
+}
+
+#[test]
+fn list_notes_empty_dir_returns_empty() {
+    let tmp = TempDir::new("vault-list-empty");
+    let vault = Vault::open(tmp.path().to_path_buf()).unwrap();
+    assert!(vault.list_notes().unwrap().is_empty());
+}
+
+#[test]
+fn list_notes_returns_one_note() {
+    let tmp = TempDir::new("vault-list-one");
+    let vault = Vault::open(tmp.path().to_path_buf()).unwrap();
+    let fm = fm_with("唯一的笔记", "2026-12-19T15:00:00Z");
+    let path = vault.note_path(&fm.id);
+    vault
+        .write_note(
+            &path,
+            &fm,
+            &[Block {
+                id: BlockId(0),
+                kind: BlockKind::Paragraph,
+                text: "内容".to_owned(),
+            }],
+        )
+        .unwrap();
+    let list = vault.list_notes().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].id, fm.id);
+    assert_eq!(list[0].title, "唯一的笔记");
+    assert_eq!(list[0].path, path);
+    assert_eq!(list[0].updated, fm.updated);
+}
+
+#[test]
+fn list_notes_derives_title_from_heading_when_frontmatter_title_missing() {
+    let tmp = TempDir::new("vault-list-derived-title");
+    let vault = Vault::open(tmp.path().to_path_buf()).unwrap();
+    let fm = fm_with("", "2026-12-19T15:00:00Z");
+    let path = vault.note_path(&fm.id);
+    vault
+        .write_note(
+            &path,
+            &fm,
+            &[Block {
+                id: BlockId(0),
+                kind: BlockKind::Heading(1),
+                text: "**Karst** Markdown 编辑器设计规范".to_owned(),
+            }],
+        )
+        .unwrap();
+    let list = vault.list_notes().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].title, "Karst Markdown 编辑器设计规范");
+}
+
+#[test]
+fn list_notes_sorted_by_updated_desc_and_ignores_non_md() {
+    let tmp = TempDir::new("vault-list-three");
+    let vault = Vault::open(tmp.path().to_path_buf()).unwrap();
+    let ids = [
+        "9f2c7a1b4e8d4f60a3c5b7d9e1f20304",
+        "11111111111111111111111111111111",
+        "22222222222222222222222222222222",
+    ];
+    let times = [
+        "2026-12-19T12:00:00Z",
+        "2026-12-19T16:00:00Z",
+        "2026-12-19T14:00:00Z",
+    ];
+    let titles = ["oldest", "newest", "middle"];
+    for i in 0..3 {
+        let mut fm = fm_with(titles[i], times[i]);
+        fm.id = note_id(ids[i]);
+        let path = vault.note_path(&fm.id);
+        vault
+            .write_note(
+                &path,
+                &fm,
+                &[Block {
+                    id: BlockId(0),
+                    kind: BlockKind::Paragraph,
+                    text: "x".to_owned(),
+                }],
+            )
+            .unwrap();
+    }
+    // 非 .md 文件与隐藏文件不应出现在列表
+    fs::write(vault.notes_dir().join("readme.txt"), b"ignore").unwrap();
+    fs::write(vault.notes_dir().join(".hidden.md.tmp-1-0"), b"ignore").unwrap();
+    // 解析失败（无 frontmatter）的 .md 被跳过
+    fs::write(vault.notes_dir().join("broken.md"), b"# no frontmatter\n").unwrap();
+
+    let list = vault.list_notes().unwrap();
+    let titles_out: Vec<&str> = list.iter().map(|n| n.title.as_str()).collect();
+    assert_eq!(titles_out, vec!["newest", "middle", "oldest"]);
+    // 路径是 notes 下的完整路径
+    assert!(list.iter().all(|n| n.path.starts_with(vault.notes_dir())));
+}
+
+#[test]
+fn list_notes_missing_directory_returns_empty() {
+    let tmp = TempDir::new("vault-list-missing");
+    let vault = Vault {
+        root: tmp.path().to_path_buf(),
+    };
+    // 未调用 open → notes/ 不存在
+    assert!(vault.list_notes().unwrap().is_empty());
+}

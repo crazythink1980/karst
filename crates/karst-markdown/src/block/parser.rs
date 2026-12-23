@@ -1,0 +1,237 @@
+//! `pulldown-cmark` 事件循环：把块级事件归约为 `Block` 序列。
+
+use karst_core::{Block, BlockId, BlockKind};
+use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+
+use crate::block::capture::{collapse_lines, feed_inline, finish_text};
+use crate::block::rules;
+use crate::block::rules::html::HtmlBlock;
+use crate::block::state::{CodeAcc, ItemAcc, ListState, TopCapture};
+use crate::options::ParseOptions;
+
+/// 解析 Markdown 正文（不含 frontmatter）。
+pub(crate) fn parse_body(body: &str, options: &ParseOptions) -> Vec<Block> {
+    let mut blocks: Vec<Block> = Vec::new();
+    let mut top: Option<TopCapture> = None;
+    let mut open_items: Vec<ItemAcc> = Vec::new();
+    let mut list_stack: Vec<ListState> = Vec::new();
+    let mut in_code: Option<CodeAcc> = None;
+    let mut table_skip = false;
+    let mut quote_depth = 0usize;
+
+    for (event, range) in Parser::new_ext(body, options.block_cmark_options()).into_offset_iter() {
+        // 引用块：在 Start(BlockQuote) 时用源切片一次性生成 Quote 文本，之后跳过内部事件
+        if quote_depth > 0 {
+            match event {
+                Event::Start(Tag::BlockQuote(_)) => quote_depth += 1,
+                Event::End(TagEnd::BlockQuote(_)) => quote_depth -= 1,
+                _ => {}
+            }
+            continue;
+        }
+
+        // 代码块内部：只收 Text 事件，End 时收尾
+        if in_code.is_some() {
+            match event {
+                Event::End(TagEnd::CodeBlock) => {
+                    if let Some(code) = in_code.take() {
+                        let code = rules::code_block::finish_code(code);
+                        if let Some(item) = open_items.last_mut() {
+                            // 列表项内的代码块：M0 简化，文本并入列表项。
+                            // ListItem 不变量要求 text 不含换行，故按展示语义折叠为空格。
+                            if item.acc.inline_skip == 0 {
+                                let code_text = collapse_lines(&code.text);
+                                if !item.acc.text.is_empty() && !code_text.is_empty() {
+                                    item.acc.text.push(' ');
+                                }
+                                item.acc.text.push_str(&code_text);
+                            }
+                        } else {
+                            blocks.push(Block {
+                                id: BlockId(0),
+                                kind: BlockKind::CodeBlock { lang: code.lang },
+                                text: code.text,
+                            });
+                        }
+                    }
+                }
+                Event::Text(text) => {
+                    if let Some(code) = in_code.as_mut() {
+                        code.text.push_str(&text);
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
+
+        // 表格：Start(Table) 的 offset range 覆盖整张表；捕获原始源码后跳过内部事件。
+        if table_skip {
+            if matches!(event, Event::End(TagEnd::Table)) {
+                table_skip = false;
+            }
+            continue;
+        }
+
+        match event {
+            Event::Start(Tag::Table(_)) => {
+                let raw = rules::table::raw_table_source(body, range.clone());
+                if let Some(item) = open_items.last_mut() {
+                    // 列表项内的表格仍受 ListItem 不含换行约束：折叠为单行。
+                    if item.acc.inline_skip == 0 {
+                        let text = collapse_lines(&raw);
+                        if !item.acc.text.is_empty() && !text.is_empty() {
+                            item.acc.text.push(' ');
+                        }
+                        item.acc.text.push_str(&text);
+                    }
+                } else {
+                    blocks.push(Block {
+                        id: BlockId(0),
+                        kind: BlockKind::Table,
+                        text: raw,
+                    });
+                }
+                table_skip = true;
+            }
+            Event::Start(Tag::Paragraph) => {
+                if open_items.is_empty() {
+                    top = Some(rules::paragraph::new_paragraph_capture());
+                }
+                // 列表项内的段落标签透明：行内内容直接进当前列表项
+            }
+            Event::End(TagEnd::Paragraph) => {
+                if let Some(text) = rules::paragraph::finish_paragraph(top.take()) {
+                    blocks.push(Block {
+                        id: BlockId(0),
+                        kind: BlockKind::Paragraph,
+                        text,
+                    });
+                }
+            }
+            Event::Start(Tag::Heading { level, .. }) => {
+                if open_items.is_empty() {
+                    top = Some(rules::heading::new_heading_capture(level as u8));
+                }
+            }
+            Event::End(TagEnd::Heading(_)) => {
+                if let Some((level, text)) = rules::heading::finish_heading(top.take()) {
+                    blocks.push(Block {
+                        id: BlockId(0),
+                        kind: BlockKind::Heading(level),
+                        text,
+                    });
+                }
+            }
+            Event::Start(Tag::BlockQuote(_)) => {
+                let text = rules::quote::quote_from_source(body, range.clone());
+                if let Some(item) = open_items.last_mut() {
+                    if item.acc.inline_skip == 0 {
+                        let text = collapse_lines(&text);
+                        if !item.acc.text.is_empty() && !text.is_empty() {
+                            item.acc.text.push(' ');
+                        }
+                        item.acc.text.push_str(&text);
+                    }
+                } else {
+                    blocks.push(Block {
+                        id: BlockId(0),
+                        kind: BlockKind::Quote,
+                        text,
+                    });
+                }
+                quote_depth = 1;
+            }
+            Event::Start(Tag::CodeBlock(kind)) => {
+                in_code = Some(rules::code_block::new_code_acc(kind));
+            }
+            Event::Rule => {
+                if open_items.is_empty() {
+                    blocks.push(rules::divider::divider_block());
+                }
+            }
+            Event::Start(Tag::List(first)) => {
+                let ordered = first.is_some();
+                list_stack.push(ListState {
+                    ordered,
+                    next_number: first.unwrap_or(1),
+                });
+            }
+            Event::End(TagEnd::List(_)) => {
+                list_stack.pop();
+            }
+            Event::Start(Tag::Item) => {
+                let (ordered, number, indent) = rules::list::next_item(&mut list_stack);
+                let block_index = blocks.len();
+                blocks.push(Block {
+                    id: BlockId(0),
+                    kind: BlockKind::ListItem {
+                        ordered,
+                        indent,
+                        number,
+                    },
+                    text: String::new(),
+                });
+                open_items.push(rules::list::new_item_acc(block_index));
+            }
+            Event::End(TagEnd::Item) => {
+                if let Some(item) = open_items.pop() {
+                    if let Some(block) = blocks.get_mut(item.block_index) {
+                        block.text = finish_text(&item.acc.text);
+                    }
+                }
+            }
+            Event::Start(Tag::HtmlBlock) => {
+                let raw = body.get(range.clone()).unwrap_or_default();
+                match rules::html::classify(raw) {
+                    // 空段落占位行（序列化时写入的 `<!-- karst:empty -->`）→ 空 Paragraph
+                    HtmlBlock::EmptyParagraph => {
+                        if open_items.is_empty() {
+                            blocks.push(Block {
+                                id: BlockId(0),
+                                kind: BlockKind::Paragraph,
+                                text: String::new(),
+                            });
+                        }
+                        // 列表项内的占位行：不向该项文本追加内容
+                    }
+                    // 不支持的 HTML 块：降级为 Paragraph
+                    HtmlBlock::Text(text) => {
+                        if let Some(item) = open_items.last_mut() {
+                            if item.acc.inline_skip == 0 {
+                                if !item.acc.text.is_empty() && !text.is_empty() {
+                                    item.acc.text.push(' ');
+                                }
+                                item.acc.text.push_str(&text);
+                            }
+                        } else {
+                            blocks.push(Block {
+                                id: BlockId(0),
+                                kind: BlockKind::Paragraph,
+                                text,
+                            });
+                        }
+                    }
+                }
+            }
+            // 其余事件（行内事件、强调/链接容器边界、HTML 等）按行内内容送入当前捕获目标
+            other => {
+                if let Some(item) = open_items.last_mut() {
+                    feed_inline(&mut item.acc, &other, &range, body);
+                } else if let Some(capture) = top.as_mut() {
+                    feed_inline(capture.acc_mut(), &other, &range, body);
+                }
+            }
+        }
+    }
+
+    // 文档不变量 1：blocks 非空（空正文 → 一个空 Paragraph）
+    if blocks.is_empty() {
+        blocks.push(Block {
+            id: BlockId(0),
+            kind: BlockKind::Paragraph,
+            text: String::new(),
+        });
+    }
+    blocks
+}

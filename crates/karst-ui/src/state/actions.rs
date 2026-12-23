@@ -1,0 +1,549 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use egui::Context;
+use karst_core::{
+    Block, BlockId, BlockKind, Document, Frontmatter, NoteSummary, SessionState, WindowSession,
+};
+use karst_editor::BlockIdAllocator;
+use karst_editor_egui::EditorView;
+
+use crate::backend::{Backend, BackendEvent, ChangeKind, Intent, UiError};
+use crate::design;
+
+use super::format::{derive_document_title, filter_notes_by_tags};
+use super::persistence::{save_current_note, save_current_note_async};
+use super::{
+    AUTO_SAVE_DEBOUNCE, AUTO_SAVE_RETRY_DELAY, ConflictState, NOTE_CACHE_CAPACITY, PendingOpen,
+    UiState, WINDOW_ID,
+};
+
+impl UiState {
+    /// 关闭框架 / 退出应用前的同步 flush。
+    pub fn flush(&mut self, backend: &Arc<dyn Backend>) -> Result<(), UiError> {
+        save_current_note(backend, self)?;
+        backend.flush_pending()?;
+
+        let (width, height) = self.window_host.window_size();
+        let snapshot = self.editor.cursor().clone();
+        let window = WindowSession {
+            width: if width.is_finite() && width > 0.0 {
+                width
+            } else {
+                1000.0
+            },
+            height: if height.is_finite() && height > 0.0 {
+                height
+            } else {
+                700.0
+            },
+        };
+        let session = SessionState {
+            window,
+            active_note: self.current_note_id.clone(),
+            active_note_path: self.current_note_path.clone(),
+            cursor: snapshot.cursor,
+            selection: snapshot.selection.clone(),
+            sidebar_width: self.sidebar_width,
+            right_panel_open: false,
+            sidebar_scroll: 0.0,
+            editor_scroll: self.editor.scroll_y(),
+            theme: self.theme.as_str().to_owned(),
+        };
+        backend.save_session(WINDOW_ID, &session)?;
+        self.dirty = false;
+        Ok(())
+    }
+
+    pub fn show_error(&mut self, error: impl ToString) {
+        self.error_message = Some(error.to_string());
+    }
+
+    /// 当前文档能直接提供的标题：frontmatter title → 正文首个 Heading/首行。
+    /// 正文派生结果按文档 revision 缓存，避免每帧解析首个块。
+    fn live_note_title(&mut self) -> Option<String> {
+        let frontmatter_title = self.editor.document().meta.title.trim().to_owned();
+        if !frontmatter_title.is_empty() {
+            return Some(frontmatter_title);
+        }
+        let revision = self.editor.document_revision();
+        if let Some((cached_revision, title)) = &self.derived_title_cache
+            && *cached_revision == revision
+        {
+            return (!title.is_empty()).then(|| title.clone());
+        }
+        let derived = derive_document_title(self.editor.document());
+        self.derived_title_cache = Some((revision, derived.clone()));
+        (!derived.is_empty()).then_some(derived)
+    }
+
+    /// 当前笔记标题：live title → 列表标题 → “无标题笔记”。
+    pub(crate) fn current_note_title(&mut self) -> String {
+        if let Some(title) = self.live_note_title() {
+            return title;
+        }
+        let list_title = self
+            .note_list
+            .iter()
+            .find(|note| Some(&note.path) == self.current_note_path.as_ref())
+            .map(|note| note.title.trim().to_owned())
+            .unwrap_or_default();
+        if list_title.is_empty() {
+            "无标题笔记".to_owned()
+        } else {
+            list_title
+        }
+    }
+
+    /// 把当前文档的实时标题同步回侧栏列表，保证编辑 H1 后左侧标题立即跟随。
+    pub(crate) fn sync_current_note_title(&mut self) {
+        let Some(path) = self.current_note_path.clone() else {
+            return;
+        };
+        let title = self
+            .live_note_title()
+            .unwrap_or_else(|| "无标题笔记".to_owned());
+        if let Some(note) = self.note_list.iter_mut().find(|note| note.path == path)
+            && note.title != title
+        {
+            note.title = title;
+        }
+    }
+
+    /// 切换主题并立即应用到 egui/编辑器（M2.5）。
+    pub fn toggle_theme(&mut self, ctx: &Context) {
+        self.theme = self.theme.toggled();
+        self.tokens = self.theme.tokens();
+        self.theme.apply(ctx);
+        self.applied_theme = Some(self.theme);
+        self.editor
+            .set_render_style(design::render_style(&self.tokens));
+        self.editor.request_focus();
+        ctx.request_repaint();
+    }
+
+    fn install_note(&mut self, path: PathBuf, document: Document, block_ids: BlockIdAllocator) {
+        let note_id = document.meta.id.clone();
+        let mut editor = EditorView::new(document, block_ids, design::editor_style(&self.tokens));
+        editor.set_render_style(design::render_style(&self.tokens));
+        editor.set_window_host(self.window_host.clone());
+        self.editor = editor;
+        self.current_note_path = Some(path.clone());
+        self.current_note_id = Some(note_id);
+        self.derived_title_cache = None;
+        self.note_cache.retain(|(cached, _, _)| cached != &path);
+        self.pending_open = None;
+        self.dirty = false;
+        self.last_doc_changed = None;
+        self.auto_save_retry_at = None;
+    }
+
+    fn empty_editor(&self) -> EditorView {
+        let document = Document {
+            meta: Frontmatter::default(),
+            blocks: vec![Block {
+                id: BlockId(1),
+                kind: BlockKind::Paragraph,
+                text: String::new(),
+            }],
+        };
+        let mut editor = EditorView::new(
+            document,
+            BlockIdAllocator::new(2),
+            design::editor_style(&self.tokens),
+        );
+        editor.set_render_style(design::render_style(&self.tokens));
+        editor.set_window_host(self.window_host.clone());
+        editor
+    }
+
+    fn push_current_to_cache(&mut self) {
+        let Some(path) = self.current_note_path.clone() else {
+            return;
+        };
+        if self.pending_open.is_some() {
+            return;
+        }
+        let placeholder = self.empty_editor();
+        let editor = std::mem::replace(&mut self.editor, placeholder);
+        let dirty = self.dirty;
+        self.note_cache.retain(|(cached, _, _)| cached != &path);
+        self.note_cache.push((path, editor, dirty));
+        if self.note_cache.len() > NOTE_CACHE_CAPACITY {
+            self.note_cache.remove(0);
+        }
+    }
+
+    fn take_cached_editor(&mut self, path: &PathBuf) -> Option<(EditorView, bool)> {
+        let idx = self.note_cache.iter().position(|(p, _, _)| p == path)?;
+        let (_, editor, dirty) = self.note_cache.remove(idx);
+        Some((editor, dirty))
+    }
+
+    fn invalidate_cached_note(&mut self, path: &std::path::Path) {
+        self.note_cache.retain(|(cached, _, _)| cached != path);
+    }
+
+    fn install_cached_editor(&mut self, path: PathBuf, mut editor: EditorView, dirty: bool) {
+        // 缓存期间主题可能切换，安装时同步当前主题的渲染样式。
+        editor.set_render_style(design::render_style(&self.tokens));
+        editor.request_focus();
+        let note_id = editor.document().id().clone();
+        self.editor = editor;
+        self.current_note_path = Some(path);
+        self.current_note_id = Some(note_id);
+        self.derived_title_cache = None;
+        self.pending_open = None;
+        self.dirty = dirty;
+        self.last_doc_changed = dirty.then(Instant::now);
+        self.auto_save_retry_at = None;
+    }
+
+    fn install_empty_editor(&mut self) {
+        self.editor = self.empty_editor();
+        self.current_note_path = None;
+        self.current_note_id = None;
+        self.derived_title_cache = None;
+        self.pending_open = None;
+        self.dirty = false;
+        self.last_doc_changed = None;
+        self.auto_save_retry_at = None;
+    }
+
+    pub(crate) fn mark_content_changed(&mut self) {
+        self.dirty = true;
+        self.last_doc_changed = Some(Instant::now());
+        self.auto_save_retry_at = None;
+    }
+
+    /// 当前笔记被外部删除且无脏编辑：清空当前视图并切到其它笔记（或新建一篇）。
+    pub fn close_removed_note(&mut self, backend: &Arc<dyn Backend>) -> Result<(), UiError> {
+        self.conflict = None;
+        self.install_empty_editor();
+        let path = backend.first_or_create_note_path()?;
+        let (document, block_ids) = backend.open_note(&path)?;
+        self.install_note(path, document, block_ids);
+        Ok(())
+    }
+
+    fn reload_current_note(
+        &mut self,
+        backend: &Arc<dyn Backend>,
+        path: PathBuf,
+    ) -> Result<(), UiError> {
+        let cursor = self.editor.cursor().clone();
+        let (document, block_ids) = backend.open_note(&path)?;
+        self.install_note(path, document, block_ids);
+        self.editor.set_cursor(cursor);
+        self.conflict = None;
+        self.dirty = false;
+        self.last_doc_changed = None;
+        Ok(())
+    }
+
+    /// 冲突处理 A：以磁盘版本重载并丢弃本地修改与未落盘 journal。
+    pub fn resolve_conflict_reload(&mut self, backend: &Arc<dyn Backend>) -> Result<(), UiError> {
+        let conflict = self
+            .conflict
+            .clone()
+            .ok_or_else(|| UiError::new("当前没有未解决的冲突"))?;
+        if conflict.is_deleted {
+            backend.discard_unsaved(&conflict.note_id)?;
+            self.close_removed_note(backend)?;
+            self.submit_intent(backend, Intent::RefreshNoteList);
+            return Ok(());
+        }
+        let cursor = self.editor.cursor().clone();
+        let (doc, alloc) = backend.open_note(&conflict.disk_path)?;
+        backend.discard_unsaved(&conflict.note_id)?;
+        self.install_note(conflict.disk_path, doc, alloc);
+        self.editor.set_cursor(cursor);
+        self.conflict = None;
+        self.dirty = false;
+        self.last_doc_changed = None;
+        self.auto_save_retry_at = None;
+        self.submit_intent(backend, Intent::RefreshNoteList);
+        Ok(())
+    }
+
+    /// 冲突处理 B：保留本地修改并立即覆盖磁盘（用户明确知情）。
+    pub fn resolve_conflict_keep_local(
+        &mut self,
+        backend: &Arc<dyn Backend>,
+    ) -> Result<(), UiError> {
+        let conflict = self
+            .conflict
+            .clone()
+            .ok_or_else(|| UiError::new("当前没有未解决的冲突"))?;
+        let document = self.editor.document();
+        // 写冲突对应的磁盘路径：外部重命名后的 B 应覆盖新路径，而不是重建旧路径副本。
+        // 用户已明确选择保留本地修改，跳过外部修改检测（force overwrite）。
+        backend.save_note_now_force(
+            &conflict.note_id,
+            &conflict.disk_path,
+            &document.meta,
+            &document.blocks,
+        )?;
+        self.current_note_path = Some(conflict.disk_path);
+        self.current_note_id = Some(conflict.note_id);
+        self.conflict = None;
+        self.dirty = false;
+        self.last_doc_changed = None;
+        self.auto_save_retry_at = None;
+        self.submit_intent(backend, Intent::RefreshNoteList);
+        Ok(())
+    }
+
+    /// 当前是否有未解决的外部修改冲突。
+    pub fn has_conflict(&self) -> bool {
+        self.conflict.is_some()
+    }
+
+    /// 后台事件处理（M2：外部修改三态 + 显式冲突状态）。
+    pub fn handle_backend_events(&mut self, backend: &Arc<dyn Backend>, events: Vec<BackendEvent>) {
+        for ev in events {
+            match ev {
+                BackendEvent::NoteList(notes) => {
+                    self.note_list = notes;
+                }
+                BackendEvent::SearchResults { request_id, result } => {
+                    if self.pending_search_request_id == Some(request_id) {
+                        self.pending_search_request_id = None;
+                        match result {
+                            Ok(hits) => self.search_results = Some(hits),
+                            Err(e) => self.error_message = Some(format!("搜索失败：{e}")),
+                        }
+                    }
+                }
+                BackendEvent::IndexProgress { .. } => {
+                    // M2 简化：忽略进度
+                }
+                BackendEvent::IndexReady => {
+                    self.submit_intent(backend, Intent::RefreshNoteList);
+                }
+                BackendEvent::NoteChangedExternally {
+                    note_id,
+                    path,
+                    kind,
+                } => {
+                    self.invalidate_cached_note(&path);
+                    let is_current = self.current_note_id.as_ref() == Some(&note_id);
+                    match kind {
+                        ChangeKind::Modified => {
+                            if is_current && self.dirty {
+                                self.conflict = Some(ConflictState {
+                                    note_id,
+                                    disk_path: path,
+                                    reason: "笔记被外部修改，且有未保存的改动".into(),
+                                    is_deleted: false,
+                                });
+                            } else if is_current {
+                                if let Err(e) = self.reload_current_note(backend, path) {
+                                    self.error_message =
+                                        Some(format!("外部版本无法打开，已保留当前视图：{e}"));
+                                }
+                            }
+                        }
+                        ChangeKind::Removed => {
+                            if is_current {
+                                if self.dirty {
+                                    self.conflict = Some(ConflictState {
+                                        note_id,
+                                        disk_path: path,
+                                        reason: "外部删除了当前笔记，但你有未保存的修改".into(),
+                                        is_deleted: true,
+                                    });
+                                } else if let Err(e) = self.close_removed_note(backend) {
+                                    self.error_message = Some(format!("打开后续笔记失败：{e}"));
+                                }
+                            }
+                        }
+                    }
+                    self.submit_intent(backend, Intent::RefreshNoteList);
+                }
+                BackendEvent::Conflict { note, reason } => {
+                    if self.current_note_id.as_ref() == Some(&note)
+                        && let Some(path) = self.current_note_path.clone()
+                    {
+                        self.conflict = Some(ConflictState {
+                            note_id: note,
+                            disk_path: path,
+                            reason,
+                            is_deleted: false,
+                        });
+                    } else {
+                        self.error_message = Some(format!("冲突：{reason}"));
+                    }
+                }
+                BackendEvent::NoteLoaded {
+                    request_id,
+                    path,
+                    result,
+                } => {
+                    let Some(pending) = self.pending_open.clone() else {
+                        continue;
+                    };
+                    if pending.request_id != request_id {
+                        continue;
+                    }
+                    self.pending_open = None;
+                    match result {
+                        Ok((document, block_ids)) => {
+                            self.push_current_to_cache();
+                            self.install_note(path, document, block_ids);
+                            if let Some(cursor) = self.pending_restore_cursor.take() {
+                                self.editor.set_cursor(cursor);
+                            }
+                            self.clear_search();
+                        }
+                        Err(e) => {
+                            self.pending_restore_cursor = None;
+                            self.error_message = Some(format!("打开笔记失败：{e}"));
+                        }
+                    }
+                }
+                BackendEvent::SaveFailed {
+                    note_id,
+                    path,
+                    error,
+                } => {
+                    if self.current_note_id.as_ref() == Some(&note_id) {
+                        self.dirty = true;
+                        self.last_doc_changed = Some(Instant::now());
+                        self.auto_save_retry_at = Some(Instant::now() + AUTO_SAVE_RETRY_DELAY);
+                    } else if let Some((_, _, dirty)) = self
+                        .note_cache
+                        .iter_mut()
+                        .find(|(cached, _, _)| cached == &path)
+                    {
+                        *dirty = true;
+                    }
+                    self.error_message = Some(format!("保存失败（{}）：{error}", path.display()));
+                }
+            }
+        }
+    }
+
+    fn submit_intent(&mut self, backend: &Arc<dyn Backend>, intent: Intent) {
+        self.submitted.push(intent.clone());
+        backend.submit(intent);
+    }
+
+    fn clear_search(&mut self) {
+        self.search_query.clear();
+        self.search_results = None;
+        self.pending_search_request_id = None;
+        self.search_deadline = None;
+    }
+
+    /// 切换到另一篇笔记：先异步保存当前（若 dirty），命中缓存立即切换，否则后台加载。
+    pub fn switch_note(
+        &mut self,
+        backend: &Arc<dyn Backend>,
+        path: PathBuf,
+    ) -> Result<(), UiError> {
+        if self.conflict.is_some() {
+            return Err(UiError::new("存在未解决的外部修改冲突，请先选择处理方式"));
+        }
+        self.pending_restore_cursor = None;
+        if self.dirty {
+            save_current_note_async(backend, self)?;
+        }
+        if let Some((editor, cached_dirty)) = self.take_cached_editor(&path) {
+            self.pending_open = None;
+            self.push_current_to_cache();
+            self.install_cached_editor(path, editor, cached_dirty);
+            self.clear_search();
+            return Ok(());
+        }
+        let request_id = self.next_open_request_id;
+        self.next_open_request_id = self.next_open_request_id.wrapping_add(1);
+        self.pending_open = Some(PendingOpen {
+            request_id,
+            path: path.clone(),
+        });
+        backend.submit(Intent::OpenNote {
+            path: path.clone(),
+            request_id,
+        });
+        // 同步/缓存型后端会立即产生事件；真实后台任务则保持当前视图等待下一帧事件。
+        let events = backend.poll_events();
+        if !events.is_empty() {
+            self.handle_backend_events(backend, events);
+        }
+        if self.current_note_path.as_ref() == Some(&path) {
+            self.clear_search();
+            Ok(())
+        } else if self.pending_open.is_none() {
+            Err(UiError::new(
+                self.error_message
+                    .clone()
+                    .unwrap_or_else(|| "打开笔记失败".to_owned()),
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// 防抖自动保存：只在 dirty 时保存；返回 `Ok(true)` 表示实际保存了一次。
+    ///
+    /// 失败时也清 `last_doc_changed`（避免 `about_to_wait` 无限重试；等下一次
+    /// `doc_changed` 再触发新的 deadline）。
+    pub fn auto_save(&mut self, backend: &Arc<dyn Backend>) -> Result<bool, UiError> {
+        if self.conflict.is_some() {
+            self.last_doc_changed = None;
+            self.auto_save_retry_at = None;
+            return Ok(false);
+        }
+        // 非 dirty 也清残留 deadline（M2 Step 6 确认）
+        if !self.dirty {
+            self.last_doc_changed = None;
+            self.auto_save_retry_at = None;
+            return Ok(false);
+        }
+        let (Some(note_id), Some(path)) = (&self.current_note_id, &self.current_note_path) else {
+            self.last_doc_changed = None;
+            self.auto_save_retry_at = None;
+            return Ok(false);
+        };
+        let document = self.editor.document();
+        match backend.save_note_now_async(note_id, path, &document.meta, &document.blocks) {
+            Ok(()) => {
+                self.dirty = false;
+                self.last_doc_changed = None;
+                self.auto_save_retry_at = None;
+                Ok(true)
+            }
+            Err(e) => {
+                // 失败后清 debounce 时间戳，改用重试退避 deadline，避免立即无限重试。
+                self.last_doc_changed = None;
+                self.auto_save_retry_at = Some(Instant::now() + AUTO_SAVE_RETRY_DELAY);
+                Err(e)
+            }
+        }
+    }
+
+    /// 下一个自动保存 deadline：正常防抖与失败重试取较早者；冲突/非 dirty 无 deadline。
+    pub fn next_auto_save_deadline(&self) -> Option<Instant> {
+        if self.conflict.is_some() || !self.dirty {
+            return None;
+        }
+        let normal = self.last_doc_changed.map(|last| last + AUTO_SAVE_DEBOUNCE);
+        match (normal, self.auto_save_retry_at) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    /// 按 `tags_filter` 过滤笔记列表（纯函数）；空 filter 返回全部。
+    pub fn filter_notes_by_tags(&self) -> Vec<NoteSummary> {
+        filter_notes_by_tags(&self.note_list, &self.tags_filter)
+    }
+}

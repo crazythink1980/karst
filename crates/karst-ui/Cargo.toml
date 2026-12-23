@@ -1,0 +1,16 @@
+[package]
+name = "karst-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# 依赖规则：karst-ui → karst-editor-egui → karst-editor → karst-core（+ egui）；不依赖 vault 等业务模块
+karst-core.workspace = true
+karst-markdown.workspace = true
+karst-editor.workspace = true
+karst-editor-egui.workspace = true
+egui.workspace = true
+# M2：侧边栏相对时间标签
+chrono.workspace = true

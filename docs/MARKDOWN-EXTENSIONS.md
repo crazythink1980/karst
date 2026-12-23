@@ -1,0 +1,58 @@
+# Markdown 扩展清单
+
+本文档记录在 Karst 中接入一种新 Markdown 语法时需要修改的位置，作为扩展结构的验收清单。**当前只建立扩展结构，具体新语法尚未接入。**
+
+具体扩展的接入顺序见 [ROADMAP.md](ROADMAP.md) 的 M3–M5；每次接入后请更新本文支持矩阵。
+
+## 当前支持矩阵（`ParseOptions`）
+
+| 字段 | 状态 | 说明 |
+|---|---|---|
+| `tables` | 完整支持 | 块级解析为 `BlockKind::Table`（保留原始源码），序列化原样保留 |
+| `strikethrough` | 完整支持 | 行内解析为 `InlineStyle::STRIKE`，渲染为删除线 |
+| `task_lists` | 部分支持 | 行内解析器可产生 `TaskListMarker`，块级列表/交互语义未接入 |
+| `footnotes` | 预留 | 只透传 pulldown-cmark 开关 |
+| `math` | 预留 | 只透传 pulldown-cmark 开关；`InlineStyle`/`InlineRunKind` 已有基础落点 |
+| `wikilinks` | 预留 | 只透传 pulldown-cmark 开关 |
+| `callouts` | 预留 | 只透传 pulldown-cmark GFM 开关；块样式未接入 |
+
+## 新增块类型检查清单
+
+1. `karst-core`：`BlockKind` 新变体、`kind_tag`/`encode_kind_prefix`/`content_hash`、对应结构能力方法（`allows_newline` 等）。
+2. `karst-markdown`：
+   - `block/rules/<kind>.rs`：开始/结束/文本捕获辅助；
+   - `block/parser.rs`：事件调度；
+   - `block/state.rs`：如需新的捕获状态；
+   - `serialize/rules/<kind>.rs` + `serialize/rules/mod.rs`：序列化；
+   - `options.rs`：需要开关时增加 `ParseOptions` 字段并加入支持矩阵。
+3. `karst-editor`：`layout.rs` 的字号/行高/间距/文本偏移，`doc_handler` 的结构校验与命令约束，`input` 的快捷输入（如有）。
+4. `karst-editor-egui`：
+   - `rendered/dispatch.rs` 的分发路由与对应渲染模块；
+   - `rendered/paint.rs` 的 `RenderedPaint` 绘制分支；
+   - `rendered/hit_test.rs` 的命中映射；
+   - `render/block.rs` 的源码模式绘制；
+   - 如为行内语法：`rendered/inline.rs` 的 `format_for`、`inline/markers.rs` 的标记范围。
+5. 测试：解析单元测试、往返集成测试（`karst-markdown/tests/roundtrip.rs`）、渲染/命中测试、`ParseOptions` 开关测试。
+6. 文档：更新本文件的支持矩阵，以及 `DESIGN.md` 相关章节。
+
+## 新增行内语法检查清单
+
+1. `karst-markdown`：
+   - `InlineStyle` 增加样式位标志，或 `InlineRunKind` 增加语义类型；
+   - `inline/run.rs` 的 `InlineBuilder` 产出对应 style/kind；
+   - `inline/markers.rs` 增加标记范围识别（如需要灰色揭示）。
+2. `karst-editor-egui`：
+   - `rendered/inline.rs::format_for` 消费新样式/类型；
+   - `render/reveal.rs` 映射到可揭示类型（如适用）。
+3. `options.rs`：增加解析开关并更新支持矩阵。
+4. 测试：行内解析、标记元数据、渲染格式与揭示行为。
+
+## 当前扩展接口位置
+
+- 结构能力：`karst-core/src/block.rs`（`BlockKind` 方法）
+- 解析配置：`karst-markdown/src/options.rs`
+- 行内模型：`karst-markdown/src/inline/run.rs`
+- 解析规则：`karst-markdown/src/block/rules/`
+- 序列化规则：`karst-markdown/src/serialize/rules/`
+- 渲染分发：`karst-editor-egui/src/rendered/dispatch.rs`
+- 扩展测试入口：`karst-markdown/tests/roundtrip.rs` 及各模块 `tests.rs`

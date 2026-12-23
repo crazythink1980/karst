@@ -1,0 +1,381 @@
+//! 可见块绘制、选区/光标/preedit 与交互。
+
+use karst_core::{BlockId, BlockKind, EditorSelectionSnapshot, Selection};
+use karst_editor::{LayoutCache, Viewport};
+
+use crate::measurer::layout_galley;
+use crate::render::{self, font_and_line_height};
+use crate::rendered::{self, RenderPalette, RenderedPaint};
+
+use super::{EditorView, EditorViewOutput};
+
+impl EditorView {
+    /// 在 `ScrollArea` 闭包内绘制内容并处理点击定位。
+    pub(crate) fn paint_contents(
+        &mut self,
+        ui: &mut egui::Ui,
+        viewport: egui::Rect,
+        layout_width: f32,
+        output: &mut EditorViewOutput,
+        scroll_to_cursor: bool,
+    ) {
+        let scroll_y = viewport.min.y;
+        self.scroll_y = scroll_y;
+        let palette = RenderPalette::from_render_style(&self.render_style);
+        self.sync_table_edit_mode();
+        let active_before = self.source_block_id();
+        let reveal_before = self.reveal_state();
+        // 先按当前视口懒布局可见块，命中测试与内容高度都基于最新布局。
+        let layout_viewport = Viewport {
+            scroll_y,
+            height: viewport.height(),
+            width: layout_width,
+        };
+        self.refresh_layout(
+            ui.ctx(),
+            layout_viewport,
+            active_before,
+            palette,
+            reveal_before.clone(),
+        );
+        let total_height = self.layout_cache.total_height();
+
+        let (content_rect, _) = ui.allocate_exact_size(
+            egui::vec2(viewport.width().max(1.0), total_height.max(1.0)),
+            egui::Sense::hover(),
+        );
+
+        // 交互/焦点：整个内容矩形是一个可点击的编辑器区域
+        let editor_id = egui::Id::unique("karst_editor");
+        let response = ui.interact(content_rect, editor_id, egui::Sense::click_and_drag());
+        let primary_down = ui.input(|i| i.pointer.primary_down());
+        if response.clicked() || response.is_pointer_button_down_on() {
+            ui.memory_mut(|m| m.request_focus(editor_id));
+            if !self.pointer_gesture_consumed
+                && let Some(pointer) = response.interact_pointer_pos()
+            {
+                let text_rect = Self::visible_text_rect(content_rect, viewport, layout_width);
+                let content_y = (pointer.y - text_rect.top()) + scroll_y;
+                let clicked_below_content = content_y > total_height;
+                let clicked_is_table = self
+                    .layout_cache
+                    .block_at_y(content_y)
+                    .is_some_and(|(id, _)| self.is_table_block(id));
+                if clicked_below_content && self.table_edit_source.is_some() {
+                    // 点击表格源码下方空白：退出表格源码编辑，恢复网格渲染。
+                    self.table_edit_source = None;
+                    self.pointer_anchor = None;
+                    self.pointer_gesture_consumed = true;
+                } else if let Some((c, clicked_is_active)) = self.hit_test_pointer(
+                    pointer,
+                    text_rect,
+                    content_rect,
+                    scroll_y,
+                    active_before,
+                    ui.ctx(),
+                ) {
+                    if !clicked_is_active {
+                        // 点击非当前块：激活该块（下一次布局后显示源码），不做拖选。
+                        self.pointer_anchor = None;
+                        self.pointer_gesture_consumed = true;
+                        self.table_edit_source = clicked_is_table.then_some(c.block);
+                        let snapshot = EditorSelectionSnapshot {
+                            cursor: Some(c),
+                            selection: None,
+                        };
+                        if self.session.cursor() != &snapshot {
+                            self.session.set_cursor(snapshot);
+                            output.cursor_moved = true;
+                        }
+                    } else if self.pointer_anchor.is_none() || response.clicked() {
+                        if !self.is_table_block(c.block) {
+                            self.table_edit_source = None;
+                        }
+                        self.pointer_anchor = Some(c);
+                        let snapshot = EditorSelectionSnapshot {
+                            cursor: Some(c),
+                            selection: None,
+                        };
+                        if self.session.cursor() != &snapshot {
+                            self.session.set_cursor(snapshot);
+                            output.cursor_moved = true;
+                        }
+                    } else if response.dragged()
+                        && let Some(anchor) = self.pointer_anchor
+                        && anchor.block == c.block
+                    {
+                        let selection = if anchor == c {
+                            None
+                        } else {
+                            Some(Selection { anchor, focus: c })
+                        };
+                        let snapshot = EditorSelectionSnapshot {
+                            cursor: Some(c),
+                            selection,
+                        };
+                        if self.session.cursor() != &snapshot {
+                            self.session.set_cursor(snapshot);
+                            output.cursor_moved = true;
+                        }
+                    } else if self.session.cursor().selection.is_none() {
+                        let snapshot = EditorSelectionSnapshot {
+                            cursor: Some(c),
+                            selection: None,
+                        };
+                        if self.session.cursor() != &snapshot {
+                            self.session.set_cursor(snapshot);
+                            output.cursor_moved = true;
+                        }
+                    }
+                }
+            }
+        }
+        if !primary_down {
+            self.pointer_anchor = None;
+            self.pointer_gesture_consumed = false;
+        }
+        self.focused = ui.memory(|m| m.has_focus(editor_id));
+        if !self.focused {
+            self.table_edit_source = None;
+        }
+        self.sync_table_edit_mode();
+
+        // 焦点或光标块变化后只需重排受影响的块（仅点击/聚焦变化时发生）。
+        let active = self.source_block_id();
+        let reveal = self.reveal_state();
+        if active != active_before || reveal != reveal_before {
+            self.refresh_layout(ui.ctx(), layout_viewport, active, palette, reveal);
+        }
+        self.refresh_document_caches();
+
+        // 可见块（克隆 ID，结束对 layout_cache 的借用）
+        let visible: Vec<BlockId> = self
+            .layout_cache
+            .visible_blocks(&Viewport {
+                scroll_y,
+                height: viewport.height(),
+                width: layout_width,
+            })
+            .to_vec();
+
+        let text_left =
+            render::column_left(content_rect.left(), content_rect.width(), layout_width);
+        let cursor_block = self.current_cursor().map(|c| c.block);
+        let blocks = &self.session.document().blocks;
+
+        for id in visible {
+            let Some(&idx) = self.block_index.get(&id) else {
+                continue;
+            };
+            let Some(block) = blocks.get(idx) else {
+                continue;
+            };
+            let (Some(top), Some(layout)) = (
+                self.layout_cache.block_top(id),
+                self.layout_cache.block_layout(id),
+            ) else {
+                continue;
+            };
+            let pos = egui::pos2(text_left, content_rect.top() + top);
+            let marker = self.cached_list_markers.get(&id).map(String::as_str);
+            if Some(id) == active {
+                render::paint_block(
+                    ui.painter(),
+                    block,
+                    layout,
+                    pos,
+                    &self.style,
+                    render::RenderColors {
+                        text: self.render_style.text_primary,
+                        code_bg: self.render_style.code_bg,
+                        quote: self.render_style.accent,
+                        divider: self.render_style.border_subtle,
+                        code_radius: self.render_style.radius_md,
+                    },
+                    marker,
+                );
+            } else if let Some(paint) = self.rendered_paints.get(&id) {
+                rendered::paint_rendered_block(
+                    ui.painter(),
+                    block,
+                    paint,
+                    pos,
+                    &rendered::PaintParams {
+                        style: &self.style,
+                        palette,
+                        list_marker: marker,
+                        selected: self.focused && active.is_none() && Some(id) == cursor_block,
+                    },
+                );
+            } else {
+                render::paint_block(
+                    ui.painter(),
+                    block,
+                    layout,
+                    pos,
+                    &self.style,
+                    render::RenderColors {
+                        text: self.render_style.text_primary,
+                        code_bg: self.render_style.code_bg,
+                        quote: self.render_style.accent,
+                        divider: self.render_style.border_subtle,
+                        code_radius: self.render_style.radius_md,
+                    },
+                    marker,
+                );
+            }
+        }
+
+        let snapshot = self.session.cursor().clone();
+
+        // 选区（先画，光标压在上面；M1 仅同块内）
+        if let Some(selection) = &snapshot.selection
+            && self.focused
+        {
+            render::paint_selection(
+                ui.painter(),
+                content_rect,
+                text_left,
+                selection,
+                self.session.document(),
+                &self.layout_cache,
+                self.render_style.accent_weak,
+            );
+        }
+
+        // 光标 + IME preedit + 候选框锚点
+        if self.focused
+            && let Some(caret) = self.caret_rect(&snapshot, content_rect, text_left, ui.ctx())
+        {
+            if scroll_to_cursor {
+                // 键盘输入/回车后立即跟随，避免编辑时先动画滚动、光标短暂不可见。
+                ui.scroll_to_rect_animation(caret, None, egui::style::ScrollAnimation::none());
+            }
+            let accent = self.render_style.accent;
+            ui.painter().line_segment(
+                [caret.left_top(), caret.left_bottom()],
+                egui::Stroke::new(1.5, accent),
+            );
+            if let Some(host) = &self.window_host {
+                host.set_ime_cursor_area(caret.left_top(), caret.size());
+            }
+            if self.ime.is_composing() && !self.ime.preedit().is_empty() {
+                render::paint_preedit(
+                    ui.painter(),
+                    ui.ctx(),
+                    egui::pos2(caret.left() + 2.0, caret.top()),
+                    self.ime.preedit(),
+                    &self.style,
+                    self.render_style.accent,
+                );
+            }
+        }
+    }
+    /// 光标矩形（屏幕坐标；宽度 1px、高度为当前行高）。
+    /// 光标所在块已不存在、或布局缺失时返回 `None`。
+    pub(crate) fn caret_rect(
+        &self,
+        snapshot: &EditorSelectionSnapshot,
+        content_rect: egui::Rect,
+        text_left: f32,
+        ctx: &egui::Context,
+    ) -> Option<egui::Rect> {
+        // 优先用快照光标；若其块已不存在（如撤销到另一状态）回退到 current_cursor 的有效光标
+        let cursor = match snapshot.cursor {
+            Some(c) if self.block_by_id(c.block).is_some() => c,
+            _ => self.current_cursor()?,
+        };
+        let block = self.block_by_id(cursor.block)?;
+        let top = self.layout_cache.block_top(block.id)?;
+
+        // 行内块/表格网格使用渲染布局：通过 source_map 把源码偏移映射到显示字符位置。
+        if let Some(paint) = self.rendered_paints.get(&block.id) {
+            match paint {
+                RenderedPaint::Table(_) => return None,
+                RenderedPaint::Inline {
+                    galley,
+                    source_map,
+                    text_len,
+                    top_pad,
+                    ..
+                } => {
+                    let offset = cursor.offset.min(*text_len);
+                    let line_height = self.style.line_height;
+                    let (display_index, caret) = match galley {
+                        Some(galley) => {
+                            let idx = source_map
+                                .iter()
+                                .position(|&source| source >= offset)
+                                .unwrap_or(source_map.len().saturating_sub(1));
+                            let caret = galley.pos_from_cursor(egui::text::CCursor {
+                                index: egui::text::CharIndex(idx),
+                                prefer_next_row: false,
+                            });
+                            (idx, caret)
+                        }
+                        None => (
+                            0,
+                            egui::Rect::from_min_size(
+                                egui::pos2(0.0, 0.0),
+                                egui::vec2(0.0, line_height),
+                            ),
+                        ),
+                    };
+                    let _ = display_index;
+                    let x_off = text_left + render::text_offset_x(block);
+                    let height = if caret.height() > 0.0 {
+                        caret.height()
+                    } else {
+                        line_height
+                    };
+                    return Some(egui::Rect::from_min_size(
+                        egui::pos2(
+                            x_off + caret.left(),
+                            content_rect.top() + top + *top_pad + caret.top(),
+                        ),
+                        egui::vec2(1.0, height),
+                    ));
+                }
+            }
+        }
+
+        // Divider 没有行盒：光标画在块顶（高度用一个行高）
+        if matches!(block.kind, BlockKind::Divider) {
+            let screen_y = content_rect.top() + top;
+            return Some(egui::Rect::from_min_size(
+                egui::pos2(text_left, screen_y),
+                egui::vec2(1.0, self.style.line_height),
+            ));
+        }
+
+        let layout = self.layout_cache.block_layout(block.id)?;
+        let x_off = text_left + render::text_offset_x(block);
+        let (font_id, line_height) = font_and_line_height(block, &self.style);
+        let offset = cursor.offset.min(block.text.chars().count());
+        let caret = if block.text.is_empty() {
+            egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(0.0, line_height))
+        } else {
+            let galley = layout_galley(
+                ctx,
+                &block.text,
+                font_id,
+                line_height,
+                layout.width.max(1.0),
+                egui::Color32::from_gray(30),
+            );
+            galley.pos_from_cursor(egui::text::CCursor {
+                index: egui::text::CharIndex(offset),
+                prefer_next_row: false,
+            })
+        };
+        let height = if caret.height() > 0.0 {
+            caret.height()
+        } else {
+            line_height
+        };
+        Some(egui::Rect::from_min_size(
+            egui::pos2(x_off + caret.left(), content_rect.top() + top + caret.top()),
+            egui::vec2(1.0, height),
+        ))
+    }
+}

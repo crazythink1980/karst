@@ -1,0 +1,16 @@
+[package]
+name = "karst-vault"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# 文件读写与 journal/session；Markdown 解析/序列化使用纯函数库 karst-markdown
+karst-core.workspace = true
+karst-markdown.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# M2：notify 外部变更监听（回调形式，不依赖 tokio）
+notify.workspace = true

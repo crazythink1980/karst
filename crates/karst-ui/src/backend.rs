@@ -1,0 +1,179 @@
+//! `Backend`：UI 层与应用层之间的唯一接口（DESIGN.md §4.3，M2 版）。
+//!
+//! `karst-ui` 不依赖 `karst-vault`/`karst-index`/...：所有文件/DB/会话操作都经此 trait，
+//! 由 `karst-app` 实现。`SessionState`/`NoteSummary`/`SearchHit` 定义在 `karst-core`
+//! （M1/M2 从 vault/index 移入），因此这里不需要 `karst-vault`/`karst-index` 依赖。
+//!
+//! M1 调整（已确认）：没有 `flush_all_sync`；关闭前保存由 [`crate::UiState::flush`] 完成
+//! （保存当前笔记 → 写 session）。
+//! M2：新增 `list_notes`（同步，`init` 里调一次）；`Intent`/`BackendEvent` 加变体；
+//! `search` 走 `submit(Intent::Search)` 异步（SQLite 查询不阻塞 UI 帧）。
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use karst_core::{
+    Block, Command, Document, Frontmatter, NoteId, NoteSummary, SearchHit, SessionState,
+};
+use karst_editor::BlockIdAllocator;
+
+/// UI 层错误（字符串包装；应用层把 `VaultError`/其它错误转成它）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UiError(pub String);
+
+impl UiError {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
+impl fmt::Display for UiError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for UiError {}
+
+/// UI 层发往后台的任务意图（M2）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Intent {
+    /// 全文搜索（`karst-ui` 侧 300ms 防抖后发送；`request_id` 用于丢弃过期结果）
+    Search { query: String, request_id: u64 },
+    /// 后台打开一篇笔记（`request_id` 用于丢弃过期结果；结果经 `NoteLoaded` 回传）
+    OpenNote { path: PathBuf, request_id: u64 },
+    /// 无 session 时的首次打开：后台选最新笔记，没有则创建空笔记（结果经 `NoteLoaded` 回传）
+    OpenInitialNote { request_id: u64 },
+    /// 重扫 `notes/` 刷新笔记列表（结果经 `BackendEvent::NoteList` 回传）
+    RefreshNoteList,
+}
+
+/// 外部文件事件类别（修改包含创建/变更；删除单独区分）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangeKind {
+    Modified,
+    Removed,
+}
+
+/// 后台任务回传给 UI 的事件（M2；`SearchHit.score` 是 f32，故只有 PartialEq）。
+#[derive(Clone, Debug, PartialEq)]
+pub enum BackendEvent {
+    /// 笔记列表刷新完成
+    NoteList(Vec<NoteSummary>),
+    /// 全文搜索结果（带请求 id；错误经 `result` 回传，不再静默变成空列表）
+    SearchResults {
+        request_id: u64,
+        result: Result<Vec<SearchHit>, String>,
+    },
+    /// 索引进度（全量重建中）
+    IndexProgress { done: usize, total: usize },
+    /// 索引就绪（全量重建完成）
+    IndexReady,
+    /// 笔记被外部修改（notify 事件；UI 按 §10.5 三态矩阵处理）
+    NoteChangedExternally {
+        note_id: NoteId,
+        path: PathBuf,
+        kind: ChangeKind,
+    },
+    /// 冲突提示（当前笔记有脏编辑且被外部修改）
+    Conflict { note: NoteId, reason: String },
+    /// 后台打开笔记完成（失败时保留当前视图，由 UI 显示错误）
+    NoteLoaded {
+        request_id: u64,
+        path: PathBuf,
+        result: Result<(Document, BlockIdAllocator), UiError>,
+    },
+    /// 后台保存失败（异步保存路径；`note_id` 用于判断是否仍是当前笔记）
+    SaveFailed {
+        note_id: NoteId,
+        path: PathBuf,
+        error: String,
+    },
+}
+
+/// 后台任务完成后用于唤醒 UI 重绘的回调（`Shell::run` 注入）。
+///
+/// `Shell` 用 `EventLoopProxy::send_event(ShellEvent::Wake)` 实现；
+/// `karst-app` 的后台任务（搜索/notify 消费）完成后调用它唤醒事件循环。
+pub type Waker = Arc<dyn Fn() + Send + Sync>;
+
+/// 应用层后端（`karst-app::App` 实现）。
+pub trait Backend: Send + Sync {
+    /// 按路径同步打开一篇笔记：返回文档与初始 `BlockIdAllocator`
+    /// （实现以空 old 调 `match_block_ids` 生成全部 BlockId）。
+    fn open_note(&self, path: &Path) -> Result<(Document, BlockIdAllocator), UiError>;
+
+    /// 没有可用 session 目标时选一篇要打开的笔记：返回 `notes/` 中 `updated` 最新的一篇；
+    /// 若一篇都没有则新建空笔记（`Frontmatter::new()` + 空 `Paragraph`）写入并返回其路径。
+    fn first_or_create_note_path(&self) -> Result<PathBuf, UiError>;
+
+    /// 同步列出笔记摘要（M2：`init` 里调一次；列表不大可接受）。
+    fn list_notes(&self) -> Result<Vec<NoteSummary>, UiError>;
+
+    /// 同步读取 session（窗口生命周期路径必须同步完成）。
+    fn load_session(&self, window_id: &str) -> Result<Option<SessionState>, UiError>;
+    /// 同步写 session（原子写）。
+    fn save_session(&self, window_id: &str, state: &SessionState) -> Result<(), UiError>;
+
+    /// 主线程同步追加 journal 一行（以批次为单位，见 DESIGN.md §10.3）；
+    /// 在命令批次 apply 成功后立即调用（M1 由 `EditorView` 调用方负责——见 `UiState`）。
+    ///
+    /// `next_block_id`：应用该批次后 `BlockId` 分配器的下一个值（`None` 表示不记录）；
+    /// 回放时用它对齐分配器，避免 `SplitBlock`/撤销回退导致的 BlockId 序列漂移。
+    fn record_applied(
+        &self,
+        note_id: &NoteId,
+        batch: &[Command],
+        next_block_id: Option<u64>,
+    ) -> Result<(), UiError>;
+
+    /// 立即写盘当前笔记（原子写 `.md` → 清对应 journal）。
+    fn save_note_now(
+        &self,
+        note_id: &NoteId,
+        path: &Path,
+        fm: &Frontmatter,
+        blocks: &[Block],
+    ) -> Result<(), UiError>;
+
+    /// 异步保存：默认退化为同步实现（便于测试/替代后端）；应用层投递后台写线程后立即返回。
+    fn save_note_now_async(
+        &self,
+        note_id: &NoteId,
+        path: &Path,
+        fm: &Frontmatter,
+        blocks: &[Block],
+    ) -> Result<(), UiError> {
+        self.save_note_now(note_id, path, fm, blocks)
+    }
+
+    /// 强制保存并覆盖磁盘（冲突处理「保留本地修改」路径用，跳过外部修改检测）。
+    fn save_note_now_force(
+        &self,
+        note_id: &NoteId,
+        path: &Path,
+        fm: &Frontmatter,
+        blocks: &[Block],
+    ) -> Result<(), UiError> {
+        self.save_note_now(note_id, path, fm, blocks)
+    }
+
+    /// 等待所有已投递的后台写入完成并同步 journal；关闭/显式保存路径使用。
+    fn flush_pending(&self) -> Result<(), UiError> {
+        Ok(())
+    }
+
+    /// 丢弃该笔记尚未写入 `.md` 的 journal（外部修改冲突选择「以磁盘版本重载」时使用）。
+    /// 不修改磁盘上的 `.md`。
+    fn discard_unsaved(&self, note_id: &NoteId) -> Result<(), UiError>;
+
+    /// 非阻塞投递后台任务（M2：搜索/刷新列表经 tokio 任务执行）。
+    fn submit(&self, intent: Intent);
+
+    /// 注入 Waker（`Shell::run` 在事件循环创建后调用；后台任务完成后调 Waker 唤醒重绘）。
+    fn set_waker(&self, waker: Waker);
+
+    /// 主线程每帧调用，非阻塞取回后台结果。
+    fn poll_events(&self) -> Vec<BackendEvent>;
+}

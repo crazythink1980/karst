@@ -1,0 +1,20 @@
+[package]
+name = "karst-shell"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# 依赖规则：shell 只依赖 karst-ui（含 WindowHost re-export）与 karst-core；不依赖业务模块/editor*
+karst-core.workspace = true
+karst-ui.workspace = true
+egui.workspace = true
+egui-winit.workspace = true
+egui-wgpu.workspace = true
+egui_glow.workspace = true
+glutin.workspace = true
+glutin-winit.workspace = true
+winit.workspace = true
+pollster.workspace = true
+fontdb.workspace = true

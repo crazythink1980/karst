@@ -1,0 +1,442 @@
+# Karst Markdown 编辑器设计规范
+
+| 项 | 内容 |
+| --- | --- |
+| 文档版本 | v1.1（2026-12 文档整理） |
+| 适用阶段 | M2.5 已实现；后续语法扩展按 ROADMAP.md 的 M3–M5 接入 |
+| 基线 | CommonMark + GFM；扩展语法必须可降级 |
+| 真相源 | `.md` 文件；块模型与 `InlineRun` 是解析产物，不是独立格式 |
+
+---
+
+## 1. 设计原则
+
+1. **标准优先**：CommonMark + GFM 是基线；扩展语法（Callout、高亮、数学）不被理解时按纯文本保留，不删数据。
+2. **块级渲染、行内揭示**：块级元素渲染为视觉样式；行内元素在光标进入时以**灰色标记**揭示，文本保持渲染样式。
+3. **单块源码编辑**：光标所在块显示源码（含块级标记）；其余块渲染。表格是块级例外（整块切换）。
+4. **渐进增强**：M2.5 只做设计系统 + 灰色揭示 + 快捷键；图片/任务列表/Callout/脚注/数学按路线图分批。
+5. **降级不丢数据**：不支持的语法保留在 `Block.text` 中，渲染时降级为最接近的视觉样式。
+6. **附件本地优先**：图片和文件存 `attachments/`（内容寻址），Markdown 写相对路径；远程 URL 是 opt-in 增强。
+
+---
+
+## 2. 语法支持矩阵
+
+| 语法 | 类别 | 输入示例 | 当前状态 | 目标阶段 |
+|---|---|---|---|---|
+| Paragraph | 块 | 普通文本 | ✅ 已实现 | — |
+| Heading 1–6 | 块 | `# ` … `###### ` | ✅ 已实现 | — |
+| Setext Heading | 块 | `===` / `---` 下划线 | ✅ 解析支持 | — |
+| 无序列表 | 块 | `- ` / `* ` / `+ ` | ✅ 已实现 | — |
+| 有序列表 | 块 | `1. ` … | ✅ 已实现（起始编号/嵌套） | — |
+| 任务列表 | 块 | `- [ ] ` / `- [x] ` | ⚠ 部分实现（行内模型）；块/交互未实现 | **M3** |
+| 代码块（fenced） | 块 | ```` ```lang ```` | ✅ 已实现（无高亮） | 高亮 M5 |
+| 缩进代码块 | 块 | 4 空格缩进 | ✅ 解析支持（重写为 fenced） | — |
+| 引用 | 块 | `> ` | ✅ 已实现（多行） | — |
+| Callout | 块 | `> [!NOTE]` | ❌ 未实现 | **M3** |
+| 分隔线 | 块 | `---` / `***` | ✅ 已实现 | — |
+| 表格（GFM） | 块 | `\| a \| b \|` | ✅ 已实现（网格 + 源码编辑） | 单元格编辑 M5 |
+| 数学块 | 块 | `$$ ... $$` | ❌ 未实现 | **M5**（降级显示） |
+| 脚注定义 | 块 | `[^1]: 内容` | ❌ 未实现 | **M4** |
+| HTML 块 | 块 | `<div>...</div>` | ⚠ 降级 Paragraph | 后续决策 |
+| Frontmatter | 块（元数据） | YAML | ✅ 已实现 | — |
+| 粗体 | 行内 | `**text**` / `__text__` | ✅ 渲染 + 灰色揭示 | — |
+| 斜体 | 行内 | `*text*` / `_text_` | ✅ 渲染 + 灰色揭示 | — |
+| 粗斜体 | 行内 | `***text***` | ✅ 渲染 + 灰色揭示 | — |
+| 删除线 | 行内 | `~~text~~` | ✅ 渲染 + 灰色揭示 | — |
+| 行内代码 | 行内 | `` `code` `` | ✅ 渲染（圆角背景）+ 灰色揭示 | — |
+| 高亮 | 行内 | `==text==` | ❌ 未实现 | **M4** |
+| 链接 | 行内 | `[text](url)` | ✅ 渲染 + 灰色揭示（点击未实现） | — |
+| 自动链接 | 行内 | `<https://...>` | ❌ 未实现 | M4 |
+| 图片（行内） | 行内 | `![alt](url)` 与文字混排 | ❌ 未实现 | **M3** |
+| 图片（独立块） | 块 | 单独一行 `![alt](url)` | ❌ 未实现 | **M3** |
+| 引用式链接 | 行内 | `[text][ref]` | ❌ 未实现 | M4 |
+| 脚注引用 | 行内 | `[^1]` | ❌ 未实现 | **M4** |
+| 行内数学 | 行内 | `$...$` | ❌ 未实现 | **M5**（降级显示） |
+| 转义序列 | 行内 | `\*` `\\` | ✅ 解析支持 | — |
+| 硬换行 | 行内 | 行尾两空格 / `\` | ✅ 解析 + 渲染 | — |
+| 上标/下标 | 行内 | `^2` / `~2~` | ❌ 未实现 | M4（可选） |
+| 行内 HTML | 行内 | `<span>` | ⚠ 降级为文本 | M6 决策 |
+| Wikilink | 行内 | `[[页面]]` | ❌ 未实现 | M5（已决策支持） |
+| 多反引号行内代码 | 行内 | `` ``code with ` `` `` | ✅ pulldown-cmark 天然支持 | 渲染层 M4 暴露 |
+
+图例：✅ 已实现、⚠ 部分实现、❌ 未实现。
+
+---
+
+## 3. 块级元素规范
+
+### 3.1 Paragraph
+
+- **数据模型**：`BlockKind::Paragraph`；`text` 不含 `\n`。
+- **渲染**：`body_size`（15px）、`line_height_body`（1.6）、`text.primary`。
+- **编辑**：光标进入显示源码（行内标记灰色揭示）；Enter → `SplitBlock`。
+
+### 3.2 Heading 1–6
+
+- **输入**：块首 `# ` 到 `###### ` + 空格；已有正文时行首补标记 + 空格。
+- **数据模型**：`BlockKind::Heading(u8)`，`u8 ∈ 1..=6`。
+- **渲染**：字号 `body_size × heading_scale[level-1]`；行高 `line_height_heading`；`text.primary`；**字重 BOLD**（M2.5 加）。
+- **编辑**：块首 Backspace 先降级 Paragraph 再合并；Enter 后新块回 Paragraph。
+
+### 3.3 ListItem（有序/无序）
+
+- **数据模型**：`BlockKind::ListItem { ordered: bool, indent: u8, number: u32 }`。
+- **渲染**：marker 列宽 26px；`•` 或派生编号（`list_item_numbers` 按同层连续项计算）；缩进 `indent × 24px`；marker 颜色 `text.tertiary`。
+- **编辑**：Tab/Shift+Tab 缩进子树；块首输入另一 marker 切换类型；块首 Backspace 先退出列表；空项 Enter 两次退出。
+
+### 3.4 任务列表（M3）
+
+- **输入**：`- [ ] ` / `- [x] ` + 空格。
+- **数据模型**：`ListItem` 加 `checked: Option<bool>`。`None` = 普通列表项；`Some(bool)` = 任务项。不变量：`checked.is_some()` 时 `ordered == false`。
+- **解析**：`Options::ENABLE_TASKLISTS`；解析为带 `checked` 的 ListItem。
+- **渲染**：手绘 checkbox（14×14px，`radius-sm`；未勾选 `border` 描边 + `bg.content`；勾选 `accent` 填充 + 白勾）+ 文本。点击区域 20×20px。
+- **编辑**：点击 checkbox → `Command::SetListItemChecked`（新命令，走撤销栈 + journal）；`Ctrl/Cmd+Shift+Enter` 切换当前项。
+- **序列化**：`- [ ] ` / `- [x] `；有序任务列表不支持。
+
+### 3.5 代码块（Fenced）
+
+- **数据模型**：`BlockKind::CodeBlock { lang: Option<String> }`；`text` 可含 `\n`。
+- **渲染**：`code_bg` 背景，`radius-md`，等宽 `mono_size`，内边距 `space-3`。语法高亮 M5（`syntect` + `LayoutJob` 分段着色，按 `lang` 选语法）。
+- **编辑**：光标进入显示源码（含围栏）；Enter 插入 `\n`；退出方式：末尾两次 Enter 后第二次生成空 Paragraph。
+
+### 3.6 引用（Blockquote）
+
+- **数据模型**：`BlockKind::Quote { callout: Option<CalloutKind> }`；`text` 可含 `\n`。
+- **渲染**：左 3px `accent` 竖线 + 左缩进 `space-3`；文本 `text.secondary`。
+- **编辑**：光标进入显示 `> ` 源码（灰色）；Enter 插入 `\n`；空引用 Backspace 退出。
+
+### 3.7 Callout（M3）
+
+- **输入**：`> [!NOTE]` / `> [!TIP]` / `> [!WARNING]` / `> [!IMPORTANT]` / `> [!CAUTION]`，后续为内容。
+- **数据模型**：`Quote { callout: Some(CalloutKind) }`；`CalloutKind { Note, Tip, Warning, Important, Caution }`（M3 先 5 种，扩展留后）。
+- **解析**：Quote 首行匹配 `[!TYPE]` → 设 `callout`；不支持的 `[!FOO]` → `callout: None`（降级为普通 Quote）。
+- **渲染**：类型对应颜色（Note/Tip → `accent`；Warning/Important → `warning`；Caution → `error`）作左 3px 边框 + 浅背景（`accent.weak` / `warning.bg` / `error_weak`）+ 图标 + 标题行；内容按 Quote 文本渲染。
+- **编辑**：光标进入显示 `> [!TYPE]` 源码（灰色）；类型在源码中改。
+
+### 3.8 分隔线（Divider）
+
+- **数据模型**：`BlockKind::Divider`；`text` 为空。
+- **渲染**：水平线，`border_subtle`，1px，上下 `space-2`。
+- **编辑**：光标不能进 Divider；落在 Divider 上回退到相邻文本块。
+
+### 3.9 表格（GFM）
+
+- **数据模型**：`BlockKind::Table`；`text` 保留**原始 Markdown 表格源码**。
+- **渲染**：网格——表头行 `bg.sidebar` + `text.secondary`；单元格 `radius-sm` + 内边距 `space-2`；列对齐按分隔行（`:---` / `:---:` / `---:`）；单元格内行内 Markdown 渲染。
+- **编辑**：**块级例外**——默认网格渲染（即使光标在表格上）；点击/Enter/输入 → 整块源码编辑；Esc/点击外部 → 恢复网格。单元格内联编辑 M5。
+
+### 3.10 数学块（M5，降级显示）
+
+- **数据模型**：`BlockKind::MathBlock`；`text` 保留 LaTeX 源码。
+- **渲染**：**M5 降级显示**——源码 + 淡背景 + `∑` 图标，不做公式排版。公式排版作为独立 ADR（`pathfinder` 自绘 vs WebView vs 放弃）。
+- **编辑**：光标进入显示 `$$` 源码。
+
+### 3.11 脚注定义（M4）
+
+- **数据模型**：`BlockKind::FootnoteDef { label: String }`；`text` 为内容。
+- **渲染**：文档末尾脚注区 + 上标数字；正文 `[^label]` 渲染为上标链接。
+- **编辑**：光标进入显示 `[^label]: ` 源码。
+
+### 3.12 HTML 块（M6 决策）
+
+- **当前**：降级为 Paragraph（内容保留，不渲染 HTML）。
+- **决策依据**：`.md` 是真相源，剥离 HTML 会丢数据；M6 再决定是否做白名单 + sanitize 的有限渲染。
+
+---
+
+## 4. 行内元素规范
+
+### 4.1 `InlineRun` 模型（`karst-markdown::inline`）
+
+当前实现使用「样式位标志 + 语义类型 + 标记元数据」三部分，避免为每种语法不断增加布尔字段：
+
+```rust
+pub struct InlineRun {
+    pub text: String,              // 渲染文本（去标记）
+    pub style: InlineStyle,        // BOLD/ITALIC/STRIKE/CODE/LINK/HIGHLIGHT/SUPERSCRIPT/SUBSCRIPT
+    pub kind: InlineRunKind,       // Text/TaskListMarker/RevealMarker/Math/WikiLink/FootnoteRef/Image
+    pub marker: Option<MarkerInfo>,// 前后 Markdown 标记的显示文本与源码 char 范围
+    pub source_start: usize,       // Block.text 中的 char 起止（含标记）
+    pub source_end: usize,
+}
+```
+
+- `InlineStyle` 是位标志，可组合（如粗斜体）；新增样式只需加一个标志。
+- `InlineRunKind` 承载与样式正交的语义，供渲染/交互选择不同表现。
+- `MarkerInfo`/`MarkerSpan` 在解析阶段填充，灰色揭示逻辑直接消费，渲染层不重新解析语法。
+- 命令层的 `karst_core::InlineKind`（Bold/Italic/Code/Link/Strikethrough）仍用于 `ToggleInlineFormat` 快捷键切换，与运行期 `InlineRunKind` 区分。
+
+**原则**：`Block.text` 始终是源码（含标记）；`InlineRun` 是渲染时解析的产物。灰色揭示由渲染层按光标位置决定是否把标记画成灰色。
+
+### 4.2 行内标记灰色揭示（M2.5 核心）
+
+| 格式 | 源码 | 光标不在范围 | 光标进入范围（含边缘） |
+|---|---|---|---|
+| 粗体 | `**text**` | **text**（粗体） | `**` 灰色（`text.marker`）+ **text** 保持粗体 |
+| 斜体 | `*text*` | *text*（斜体） | `*` 灰色 + *text* 保持斜体 |
+| 删除线 | `~~text~~` | ~~text~~ | `~~` 灰色 + ~~text~~ 保持删除线 |
+| 行内代码 | `` `code` `` | `code`（等宽 + code_bg） | `` ` `` 灰色 + `code` 保持代码样式 |
+| 链接 | `[text](url)` | text（accent 色） | `[]()` 灰色 + text 保持链接色 |
+
+**边缘定义**：光标紧邻标记之前或之后（`|**text**` 或 `**text**|`）也触发揭示。
+
+**为什么是灰色**：Bear 的“Reveal on Caret Entry”规则——揭示的标记用低对比度灰色（`text.marker`），让用户知道“在编辑标记”但不干扰写作节奏。Obsidian Live Preview 的社区反馈表明，光标进入时文本样式消失（整块回退源码）会产生“格式闪烁”；Karst 采纳 Bear 规则避免这个问题。
+
+### 4.3 粗体 / 斜体 / 粗斜体
+
+- **渲染**：`FontWeight::BOLD` / 斜体字形 / 粗斜体；颜色 `text.primary`。
+- **快捷键**：`Ctrl/Cmd+B` / `Ctrl/Cmd+I`（M2.5-C）。
+
+### 4.4 删除线
+
+- **渲染**：`text.secondary` + 删除线。
+- **快捷键**：`Ctrl/Cmd+Shift+X`（M2.5-C）。
+
+### 4.5 行内代码
+
+- **渲染**：`code_bg` + `radius-sm` + 等宽 `mono_size`；M2 已实现圆角 chip 方案。
+- **快捷键**：`Ctrl/Cmd+E`（M2.5-C）。
+- **多反引号**：pulldown-cmark 天然支持；M4 渲染层暴露。
+
+### 4.6 链接
+
+- **渲染**：`accent` 颜色 + 下划线；点击 → 外部打开（`WindowHost` 加 `open_url`）。
+- **快捷键**：`Ctrl/Cmd+K` 插入/编辑链接（M2.5-C）。
+- **引用式**：M4。
+
+### 4.7 图片（M3 核心）
+
+- **输入**：`![alt](url)`；url 可为相对路径（`attachments/xxx.png`）、绝对路径或 `https://`。
+- **数据模型**：独立一行的图片 → `BlockKind::Image { url, alt }`；与文字混排 → `InlineKind::Image`。
+- **渲染**：
+  - 加载：`image` crate 解码 → `ctx.load_texture`；远程 URL 异步下载 + 缓存。
+  - 布局：宽度自适应容器（`max_width = editor_width`），高度按宽高比；`radius-md`。
+  - 加载中：骨架（灰底 + `🖼`）；失败：`alt` + 占位框 + `⚠`。
+  - 悬停：`alt` tooltip + 尺寸；点击：大图预览（modal）或外部打开。
+- **编辑**：光标进入显示 `![alt](url)` 源码（灰色）；离开显示图片。
+- **粘贴图片**：剪贴板图片 → `attachments/<hash>.<ext>` → 插入语法。
+- **拖放图片**：文件拖入 → 复制到 `attachments/` → 插入语法。
+- **附件**：内容寻址（SHA-256）；去重；不自动删（孤儿清理工具 M5）。
+
+### 4.8 高亮（M4）
+
+- **输入**：`==text==`。
+- **渲染**：背景 `#FFF3A3`（亮）/ `#5C4A1A`（暗）；`text.primary`。
+- **灰色揭示**：`==` 灰色。
+- **快捷键**：`Ctrl/Cmd+Shift+H`（M4）。
+
+### 4.9 行内数学（M5）
+
+- **输入**：`$...$`。
+- **渲染**：M5 降级显示（源码 + 淡背景 + `∑` 图标）。
+
+### 4.10 脚注引用（M4）
+
+- **输入**：`[^label]`。
+- **渲染**：上标数字（按文档顺序）；点击 → 跳转脚注定义。
+
+### 4.11 自动链接（M4）
+
+- **输入**：`<https://...>`；渲染同链接，text 为 URL 本身。
+
+### 4.12 转义与硬换行
+
+- **转义**：`\*` `\\` 等 → 字面字符（pulldown-cmark 已处理）。
+- **硬换行（MD-7 决策）**：行尾两空格或 `\` → 硬换行（渲染 `<br>`）；单换行 → 软换行（渲染为空格，但 `Block.text` 保留 `\n` 以便 roundtrip）。**M2.5 修正当前折为空格的处理**。
+
+### 4.13 Wikilink（M5）
+
+- **决策**：支持。输入 `[[` 触发笔记自动补全浮层；`[[Note Name]]`、`[[Note Name|Display]]` 语法；解析为内部链接。
+- **状态**：M5 决策时实现；M5 前用标准 Markdown 链接。
+
+---
+
+## 5. 数据模型扩展（`karst-core`）
+
+### 5.1 `BlockKind` 扩展
+
+> 说明：本节是后续扩展目标（M3+）；当前实现基线为 7 类块（Paragraph/Heading/ListItem/CodeBlock/Quote/Divider/Table），`ListItem` 尚无 `checked`，`Quote` 尚无 `callout`。实现时按 `MARKDOWN-EXTENSIONS.md` 的清单同步更新能力方法、哈希编码、解析/序列化规则与渲染分发。
+
+```rust
+pub enum BlockKind {
+    Paragraph,
+    Heading(u8),
+    ListItem { ordered: bool, indent: u8, number: u32, checked: Option<bool> },
+    CodeBlock { lang: Option<String> },
+    Quote { callout: Option<CalloutKind> },
+    Divider,
+    Table,
+    Image { url: String, alt: String },        // M3
+    MathBlock,                                 // M5
+    FootnoteDef { label: String },             // M4
+}
+
+pub enum CalloutKind { Note, Tip, Warning, Important, Caution }
+```
+
+**向后兼容**：新字段用 `#[serde(default)]`；旧数据反序列化为默认值。`content_hash` 的 `kind_tag` 扩展覆盖新变体。
+
+### 5.2 `ListItem` 的不变量
+
+- `checked.is_some()` → `ordered == false`（GFM 语义）。
+- `number` 仅对 `ordered == true` 有意义；无序列表 `number = 0`。
+
+### 5.3 附件目录
+
+```
+<vault>/
+  attachments/
+    <sha256-hex>.<ext>     # 内容寻址，去重
+  .karst/
+    cache/images/          # 远程图片缓存（M4）
+```
+
+`karst-vault` 加 `store_attachment(bytes, ext) -> PathBuf`（M3）。
+
+---
+
+## 6. 编辑交互规范
+
+### 6.1 输入拦截（自动转换）
+
+| 触发 | 转换 | 阶段 |
+|---|---|---|
+| `# ` ~ `###### ` | Heading | ✅ |
+| `- ` / `* ` / `+ ` | 无序列表 | ✅ |
+| `1. ` … | 有序列表 | ✅ |
+| `- [ ] ` / `- [x] ` | 任务列表 | M3 |
+| `> ` | Quote | ✅ |
+| `> [!NOTE]` | Callout | M3 |
+| ```` ```lang ```` + Enter | CodeBlock | ✅ |
+| `---` / `***` + Enter | Divider | ✅ |
+| `$$` + Enter | MathBlock | M5 |
+| `[^label]: ` | FootnoteDef | M4 |
+| `| a | b |` + Enter | Table | ✅ |
+
+**边界**：只在块首、标记完整时触发；已有正文时行首补标记也触发（M2 已实现）。
+
+### 6.2 快捷键
+
+| 快捷键 | 动作 | 阶段 |
+|---|---|---|
+| `Ctrl/Cmd+B` | 切换粗体 | **M2.5** |
+| `Ctrl/Cmd+I` | 切换斜体 | **M2.5** |
+| `Ctrl/Cmd+E` | 切换行内代码 | **M2.5** |
+| `Ctrl/Cmd+K` | 插入/编辑链接 | **M2.5** |
+| `Ctrl/Cmd+Shift+X` | 切换删除线 | **M2.5** |
+| `Ctrl/Cmd+Shift+H` | 切换高亮 | M4 |
+| `Ctrl/Cmd+Shift+Enter` | 切换任务项勾选 | M3 |
+| `Ctrl/Cmd+Z/Y/Shift+Z` | 撤销/重做 | ✅ |
+| `Ctrl/Cmd+S` | 保存 | ✅ |
+| `Ctrl/Cmd+Shift+T` | 切换主题 | **M2.5** |
+
+**格式切换语义**：作用于选区（如有）或光标所在词（如无选区）；已存在则移除标记。走 `Command::ToggleInlineFormat { kind }` → 撤销栈 + journal。
+
+### 6.3 光标与选区
+
+- 单块内选区：已实现（M2）。
+- 跨块选区、Shift+方向键、`Ctrl+A`、双击选词/三击选块：M5。
+
+### 6.4 剪贴板
+
+- 纯文本粘贴：已实现（M2）。
+- Markdown 源粘贴：已实现（解析为块，单批次）。
+- 复制为 Markdown：已实现（选区源文）。
+- 图片粘贴：M3。
+- HTML 粘贴 → Markdown：M4。
+
+### 6.5 拖放
+
+- 拖入 `.md` → 新笔记导入；拖入图片 → `attachments/` + 插入；拖入其它文件 → `attachments/` + 插入链接。M3。
+- 块拖拽排序：M5。
+
+---
+
+## 7. 渲染规范与 Token 映射
+
+### 7.1 `RenderStyle`（`karst-editor-egui`）
+
+```rust
+pub struct RenderStyle {
+    pub text_primary: Color32,
+    pub text_secondary: Color32,
+    pub text_tertiary: Color32,
+    pub text_marker: Color32,
+    pub accent: Color32,
+    pub accent_weak: Color32,
+    pub code_bg: Color32,
+    pub border_subtle: Color32,
+    pub warning: Color32,
+    pub warning_bg: Color32,
+    pub error: Color32,
+    pub highlight_bg: Color32,
+}
+```
+
+`karst-ui` 从 `DesignTokens` 映射到 `RenderStyle`，每帧注入 `EditorView::set_render_style`。**主题切换自动驱动编辑器内部颜色**。
+
+### 7.2 Token 映射表
+
+| 元素 | 背景 | 文本 | 边框/装饰 |
+|---|---|---|---|
+| Paragraph | `bg.content` | `text.primary` | — |
+| Heading | `bg.content` | `text.primary` | — |
+| ListItem marker | — | `text.tertiary` | — |
+| Task checkbox | `bg.content` | `accent`（勾选） | `border` 边框 |
+| CodeBlock | `code_bg` | `text.primary` | `radius-md` |
+| Quote | `bg.content` | `text.secondary` | 左 3px `accent` |
+| Callout | `accent.weak` / `warning.bg` / `error_weak` | `text.primary` | 左 3px 类型色 |
+| Table header | `bg.sidebar` | `text.secondary` | `border` |
+| Table cell | `bg.content` | `text.primary` | `border_subtle` |
+| Divider | — | — | `border_subtle` 1px |
+| Image | `bg.sidebar`（占位） | `text.secondary`（alt） | `radius-md` |
+| 行内代码 | `code_bg` | `text.primary` | `radius-sm` |
+| Link | — | `accent` | 下划线 |
+| Highlight | `highlight_bg` | `text.primary` | — |
+| 行内标记（揭示时） | — | `text.marker` | — |
+
+---
+
+## 8. egui 实现建议
+
+- **图片**（M3）：`image` crate 解码 → `ctx.load_texture`；大图后台线程 + `request_repaint`；远程 URL 异步下载 + 缓存；`ImageCache` 按 url/path 缓存 `TextureHandle`。
+- **Task checkbox**（M3）：`Painter` 手绘 14×14px + 点击区域 20×20px；不用 `egui::Checkbox`（在文本内布局不便）。
+- **Callout**（M3）：在 Quote 渲染基础上按 `callout` 换边框色 + 背景 + 图标。
+- **数学**（M5）：M5 只做降级显示；公式排版独立 ADR。
+- **语法高亮**（M5）：`syntect` + `LayoutJob` 分段着色；按 `CodeBlock.lang` 选语法；按块缓存 `LayoutJob`。
+- **附件**（M3）：`karst-vault` 加 `store_attachment`；`arboard` 的 `get_image()` + PNG 编码；孤儿清理 M5。
+
+---
+
+## 9. 分阶段路线图
+
+具体里程碑与验收标准以 [ROADMAP.md](ROADMAP.md) 为准（2026-12 修订版）：M3 Markdown 扩展 I（任务列表、Callout、图片/附件）、M4 Markdown 扩展 II（脚注、高亮/上下标、链接增强、HTML 粘贴）、M5 编辑体验与性能。本文档只维护语法、交互与渲染规范，不重复维护阶段排期。
+
+## 10. 决策记录（已确认）
+
+| 编号 | 决策点 | 已确认选择 | 参照 |
+|---|---|---|---|
+| **MD-1** | 图片块级 vs 行内 | **混合**：独立一行 → `BlockKind::Image`；混排 → 行内 `Image` run | Obsidian |
+| **MD-2** | 数学渲染 | **M5 降级显示源码**；公式排版独立 ADR | 无直接参照（Rust 生态限制） |
+| **MD-3** | 语法高亮 | **`syntect`**（M5） | Typora（CodeMirror） |
+| **MD-4** | 远程图片 | **默认关闭**，设置页 opt-in（M4） | Obsidian + 隐私立场 |
+| **MD-5** | Wikilink | **M5 支持**（`[[` + 自动补全） | Obsidian / Bear |
+| **MD-6** | HTML 块 | **降级 Paragraph**；M6 决定是否有限渲染 | Notion 的反面（不剥离） |
+| **MD-7** | 硬换行 | **行尾两空格/`\` → 硬换行；单换行 → 软换行但保留 `\n`** | CommonMark + Bear 折中 |
+| **MD-8** | 附件删除 | **不自动删**；M5 孤儿清理工具（手动确认） | Obsidian |
+| **MD-9** | 多反引号 | **M4 支持**（pulldown-cmark 天然支持） | CommonMark / Obsidian |
+| **MD-10** | Callout 类型 | **M3 先 5 种核心**；扩展留后 | Obsidian（缩减版） |
+
+---
+
+## 11. 验收标准
+
+每个语法元素的"五要素"验收：
+1. **输入**：手工输入语法 → 正确解析为对应块/行内 run。
+2. **渲染**：视觉样式符合 token 映射表。
+3. **编辑**：光标进入显示源码（灰色标记）；离开显示渲染。
+4. **序列化**：保存 → 重开 → 内容一致（roundtrip）。
+5. **降级**：语法被破坏/不支持时，内容不丢、不崩溃。
+
+自动化：`karst-editor` 的 parse/serialize roundtrip；`InlineRun` 解析；`ToggleInlineFormat` 命令。手工：Fedora GNOME Wayland 上的输入/渲染/编辑链路 + IME 回归 + 主题切换零偏移。

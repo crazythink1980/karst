@@ -1,0 +1,11 @@
+[package]
+name = "karst-index"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# M2：SQLite 索引层；只依赖 karst-core 与 rusqlite（不依赖 karst-vault / karst-editor）
+karst-core.workspace = true
+rusqlite = { version = "=0.37.0", default-features = false, features = ["bundled"] }

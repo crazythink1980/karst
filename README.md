@@ -1,0 +1,52 @@
+# Karst
+
+Karst 是一个本地优先的 Rust 桌面 Markdown 笔记应用：文件系统是唯一真相源，SQLite 仅作为可删除、可重建的索引；编辑器采用块模型，所有写路径统一走命令通道。
+
+## 当前状态
+
+- 9 个 crate 已实现：`karst-core`、`karst-markdown`、`karst-editor`、`karst-editor-egui`、`karst-vault`、`karst-index`、`karst-ui`、`karst-shell`、`karst-app`。
+- `karst-clipper`、`karst-ai`、`karst-sync` 为后续里程碑的预留空壳。
+- 全工作区 **573 个测试**通过；`cargo fmt --check` 与 `cargo clippy --workspace --all-targets -- -D warnings` 通过。
+- 已完成 M0–M2.5 功能与工程收敛（IO 异步化、渲染性能优化、模块拆分、测试分离、Markdown 扩展结构闭环）。后续计划见 [docs/ROADMAP.md](docs/ROADMAP.md)。
+
+## 快速开始
+
+```sh
+# 运行应用（需提供或自动创建 vault 目录）
+cargo run -p karst-app -- --vault /tmp/karst-vault
+
+# 全工作区验证
+cargo fmt --all -- --check
+cargo clippy --offline --workspace --all-targets -- -D warnings
+cargo test --offline --workspace
+```
+
+> 依赖已锁定在根 `Cargo.toml` 与 `Cargo.lock`；`eframe` 不在允许的依赖范围内。
+
+## 工作区结构
+
+| Crate | 职责 |
+| --- | --- |
+| `karst-core` | 纯数据模型：块、命令、frontmatter、哈希、BlockId 匹配、session 类型 |
+| `karst-markdown` | 纯函数 Markdown 解析/序列化：块规则、行内样式、表格、`ParseOptions` |
+| `karst-editor` | 与 UI 无关的编辑器内核：命令处理器、撤销栈、布局缓存、IME、输入翻译 |
+| `karst-editor-egui` | egui 适配：视图、输入、命中测试、渲染与块级渲染分发 |
+| `karst-vault` | vault 读写、原子写入、journal/.state、notify 监听 |
+| `karst-index` | SQLite/FTS5 索引、搜索、重建与对账 |
+| `karst-ui` | UI 状态机、Backend trait、侧边栏、主题/组件 |
+| `karst-shell` | winit 窗口/事件循环、字体与渲染后端 |
+| `karst-app` | 二进制入口、启动流程、Backend 实现、单写线程 |
+| `karst-clipper` / `karst-ai` / `karst-sync` | 剪藏桥 / AI 确认层 / Git 同步（后续里程碑） |
+
+## 文档
+
+从 [docs/README.md](docs/README.md) 开始阅读：
+
+- [设计文档](docs/DESIGN.md) — 架构、数据模型、命令模型、持久化与里程碑契约
+- [项目评审（2026-12）](docs/PROJECT-REVIEW-2026-12.md) — 最新整体评审与改进建议
+- [路线图](docs/ROADMAP.md) — 新的里程碑计划
+- [UI 设计规范](docs/DESIGN-UI.md)
+- [Markdown 编辑器规范](docs/MARKDOWN-EDITOR-SPEC.md)
+- [Markdown 扩展清单](docs/MARKDOWN-EXTENSIONS.md)
+
+历史 M2/M2.5 评审与验收报告保存在 [docs/archive/](docs/archive/)。

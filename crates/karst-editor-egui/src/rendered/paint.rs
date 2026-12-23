@@ -1,0 +1,158 @@
+//! 非当前块的绘制（行内 galley、表格网格、列表 marker、行内代码背景）。
+
+use egui::{FontId, Painter, Pos2, Rect, Stroke};
+use karst_core::{Block, BlockKind};
+use karst_editor::Style;
+use karst_markdown::TableAlign;
+
+use crate::measurer::layout_galley;
+use crate::render::text_offset_x;
+
+use super::code::paint_code_backgrounds;
+use super::table::{CELL_PAD_X, CELL_PAD_Y, TABLE_RADIUS};
+use super::{RenderPalette, RenderedPaint};
+
+/// 绘制参数（样式、主题色、列表 marker、是否为当前选中的表格）。
+pub(crate) struct PaintParams<'a> {
+    pub style: &'a Style,
+    pub palette: RenderPalette,
+    pub list_marker: Option<&'a str>,
+    pub selected: bool,
+}
+
+/// 绘制一个非当前块（`pos` 为块左上的屏幕坐标）。
+pub(crate) fn paint_rendered_block(
+    painter: &Painter,
+    block: &Block,
+    paint: &RenderedPaint,
+    pos: Pos2,
+    params: &PaintParams<'_>,
+) {
+    let style = params.style;
+    let palette = &params.palette;
+    let list_marker = params.list_marker;
+    let x_off = text_offset_x(block);
+    let text_pos = egui::pos2(pos.x + x_off, pos.y);
+    match paint {
+        RenderedPaint::Inline {
+            galley,
+            code_ranges,
+            top_pad,
+            ..
+        } => {
+            let text_pos = egui::pos2(text_pos.x, text_pos.y + *top_pad);
+            match &block.kind {
+                BlockKind::Quote => {
+                    let text_height = galley
+                        .as_ref()
+                        .map(|g| g.size().y)
+                        .unwrap_or(style.line_height);
+                    let bar_h = (text_height + style.paragraph_gap).max(style.line_height);
+                    painter.rect_filled(
+                        Rect::from_min_size(pos, egui::vec2(3.0, bar_h)),
+                        1.0,
+                        palette.link,
+                    );
+                }
+                BlockKind::ListItem { indent, .. } => {
+                    if let Some(marker) = list_marker {
+                        let font_id = FontId::proportional(style.font_size);
+                        let marker_galley = layout_galley(
+                            painter.ctx(),
+                            marker,
+                            font_id,
+                            style.line_height,
+                            f32::INFINITY,
+                            palette.text,
+                        );
+                        let marker_pos = egui::pos2(pos.x + f32::from(*indent) * 16.0, pos.y);
+                        painter.galley(marker_pos, marker_galley, palette.text);
+                    }
+                }
+                _ => {}
+            }
+            if let Some(galley) = galley {
+                paint_code_backgrounds(painter, galley, code_ranges, text_pos, palette.code_bg);
+                painter.galley(text_pos, galley.clone(), palette.text);
+            }
+        }
+        RenderedPaint::Table(table) => {
+            let table_rect = Rect::from_min_size(text_pos, egui::vec2(table.width, table.height));
+            let hovered_row = painter
+                .ctx()
+                .input(|input| input.pointer.hover_pos())
+                .filter(|pointer| table_rect.contains(*pointer))
+                .and_then(|pointer| {
+                    let y = pointer.y - text_pos.y;
+                    table
+                        .rows
+                        .iter()
+                        .position(|row| y >= row.y && y < row.y + row.height)
+                });
+            for (row_index, row) in table.rows.iter().enumerate() {
+                let row_rect = Rect::from_min_size(
+                    egui::pos2(text_pos.x, text_pos.y + row.y),
+                    egui::vec2(table.width, row.height),
+                );
+                if row.is_header {
+                    painter.rect_filled(
+                        row_rect,
+                        egui::CornerRadius {
+                            nw: TABLE_RADIUS as u8,
+                            ne: TABLE_RADIUS as u8,
+                            sw: 0,
+                            se: 0,
+                        },
+                        palette.table_header_bg,
+                    );
+                } else if hovered_row == Some(row_index) {
+                    painter.rect_filled(row_rect, 0.0, palette.table_row_hover);
+                }
+                for cell in &row.cells {
+                    if let Some(galley) = &cell.galley {
+                        let inner_width = (cell.col_width - 2.0 * CELL_PAD_X).max(0.0);
+                        let align_offset = match cell.align {
+                            TableAlign::Center => ((inner_width - galley.size().x) / 2.0).max(0.0),
+                            TableAlign::Right => (inner_width - galley.size().x).max(0.0),
+                            TableAlign::None | TableAlign::Left => 0.0,
+                        };
+                        let cell_pos = egui::pos2(
+                            text_pos.x + cell.x + align_offset,
+                            text_pos.y + row.y + CELL_PAD_Y,
+                        );
+                        paint_code_backgrounds(
+                            painter,
+                            galley,
+                            &cell.code_ranges,
+                            cell_pos,
+                            palette.code_bg,
+                        );
+                        painter.galley(cell_pos, galley.clone(), palette.text);
+                    }
+                }
+                // 不再画全网格：表头下方一条分隔线，表体行之间极淡分隔线。
+                if row.is_header || row_index + 1 < table.rows.len() {
+                    let color = if row.is_header {
+                        palette.table_border
+                    } else {
+                        palette.table_border.gamma_multiply(0.6)
+                    };
+                    painter.line_segment(
+                        [row_rect.left_bottom(), row_rect.right_bottom()],
+                        Stroke::new(1.0, color),
+                    );
+                }
+            }
+            painter.rect_stroke(
+                table_rect,
+                TABLE_RADIUS,
+                if params.selected {
+                    Stroke::new(1.5, palette.link)
+                } else {
+                    Stroke::new(1.0, palette.table_outer_border)
+                },
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+}

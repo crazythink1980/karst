@@ -1,0 +1,250 @@
+use super::*;
+use crate::options::ParseOptions;
+
+#[test]
+fn inline_runs_strip_markers_and_keep_styles() {
+    let runs = parse_inline("**bold** *italic* `code` [link](https://x) ~~strike~~");
+    let plain: String = runs.iter().map(|run| run.text.as_str()).collect();
+    assert_eq!(plain, "bold italic code link strike");
+    assert!(
+        runs.iter()
+            .any(|run| run.text == "bold" && run.has_style(InlineStyle::BOLD))
+    );
+    assert!(
+        runs.iter()
+            .any(|run| run.text == "italic" && run.has_style(InlineStyle::ITALIC))
+    );
+    assert!(
+        runs.iter()
+            .any(|run| run.text == "code" && run.has_style(InlineStyle::CODE))
+    );
+    assert!(
+        runs.iter()
+            .any(|run| run.text == "link" && run.has_style(InlineStyle::LINK))
+    );
+    assert!(
+        runs.iter()
+            .any(|run| run.text == "strike" && run.has_style(InlineStyle::STRIKE))
+    );
+}
+
+#[test]
+fn inline_display_maps_render_offsets_back_to_source() {
+    let text = "**ab** c";
+    let runs = parse_inline(text);
+    let (display, map) = inline_display(&runs, text.chars().count());
+    assert_eq!(display, "ab c");
+    // 'a' 在源码中的偏移为 2（跳过 "**"）
+    assert_eq!(map[0], 2);
+    assert_eq!(map[1], 3);
+    // 空格来自源码偏移 6
+    assert_eq!(map[2], 6);
+    assert_eq!(map[3], 7);
+    assert_eq!(*map.last().unwrap(), 8);
+}
+
+#[test]
+fn table_parse_keeps_header_rows_and_inline_cells() {
+    let text =
+        "| Name | Value |\n|---|---|\n| **bold** | `code` |\n| plain | [link](https://x) |\n";
+    let table = parse_table(text).expect("应解析为表格");
+    assert_eq!(table.headers.len(), 2);
+    assert_eq!(table.headers[0].runs[0].text, "Name");
+    assert_eq!(table.headers[1].runs[0].text, "Value");
+    assert_eq!(table.rows.len(), 2);
+    assert!(
+        table.rows[0][0]
+            .runs
+            .iter()
+            .any(|run| run.text == "bold" && run.has_style(InlineStyle::BOLD))
+    );
+    assert!(
+        table.rows[0][1]
+            .runs
+            .iter()
+            .any(|run| run.text == "code" && run.has_style(InlineStyle::CODE))
+    );
+    assert!(
+        table.rows[1][1]
+            .runs
+            .iter()
+            .any(|run| run.text == "link" && run.has_style(InlineStyle::LINK))
+    );
+}
+
+#[test]
+fn inline_keeps_leading_list_and_block_like_markers() {
+    for text in [
+        "1. 安装",
+        "2) 说明",
+        "- 项目",
+        "* 项目",
+        "+ 项目",
+        "# 标题",
+        "## 标题",
+        "> 引用",
+        "---",
+    ] {
+        let runs = parse_inline(text);
+        let display: String = runs.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(display, text, "行内文本不应吞掉行首标记: {text:?}");
+        assert_eq!(
+            runs.first().map(|r| r.source_start),
+            Some(0),
+            "源码偏移应从 0 开始: {runs:?}"
+        );
+        assert_eq!(
+            runs.last().map(|r| r.source_end),
+            Some(text.chars().count()),
+            "源码偏移应覆盖整段文本: {runs:?}"
+        );
+    }
+}
+
+#[test]
+fn inline_guard_still_parses_inline_styles() {
+    let runs = parse_inline("1. **粗体** 与 `code`");
+    assert_eq!(runs.first().map(|r| r.text.as_str()), Some("1. "));
+    assert!(
+        runs.iter()
+            .any(|r| r.text == "粗体" && r.has_style(InlineStyle::BOLD))
+    );
+    assert!(
+        runs.iter()
+            .any(|r| r.text == "code" && r.has_style(InlineStyle::CODE))
+    );
+}
+
+#[test]
+fn table_cells_keep_list_like_prefixes() {
+    let table = parse_table("| 1. A | - B |\n|---|---|\n| 1. C | - D |").expect("应解析为表格");
+    let text = |cell: &TableCell| -> String { cell.runs.iter().map(|r| r.text.as_str()).collect() };
+    assert_eq!(text(&table.headers[0]), "1. A");
+    assert_eq!(text(&table.headers[1]), "- B");
+    assert_eq!(text(&table.rows[0][0]), "1. C");
+    assert_eq!(text(&table.rows[0][1]), "- D");
+}
+
+#[test]
+fn plain_text_without_markup_is_single_run() {
+    let runs = parse_inline("hello world");
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].text, "hello world");
+    assert!(
+        !runs[0].has_style(InlineStyle::BOLD)
+            && !runs[0].has_style(InlineStyle::ITALIC)
+            && !runs[0].has_style(InlineStyle::CODE)
+    );
+}
+
+#[test]
+fn inline_multiline_keeps_newlines_and_offsets() {
+    let text = "**bold** line1\nline2 `code`";
+    let runs = parse_inline_multiline(text);
+    let display: String = runs.iter().map(|run| run.text.as_str()).collect();
+    assert_eq!(display, "bold line1\nline2 code");
+    let newline = runs
+        .iter()
+        .find(|run| run.text == "\n")
+        .expect("多行解析应产生换行 run");
+    assert!(!newline.is_reveal_marker());
+    assert_eq!(newline.source_start, 14);
+    assert!(
+        runs.iter()
+            .all(|run| run.source_end <= text.chars().count())
+    );
+}
+
+#[test]
+fn reveal_markers_find_bold_delimiters_and_insert_marker_runs() {
+    let text = "**bold** text";
+    let mut runs = parse_inline(text);
+    let bold = runs
+        .iter()
+        .find(|run| run.has_style(InlineStyle::BOLD))
+        .cloned()
+        .expect("应解析出 bold run");
+    let (before, after) = reveal_marker_runs(&bold, text);
+    assert_eq!(
+        before
+            .iter()
+            .map(|run| run.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["**"]
+    );
+    assert_eq!(
+        after
+            .iter()
+            .map(|run| run.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["**"]
+    );
+    assert!(before.iter().all(|run| run.is_reveal_marker()));
+    assert!(after.iter().all(|run| run.is_reveal_marker()));
+
+    insert_reveal_markers(&mut runs, text, Some((bold.source_start, bold.source_end)));
+    assert!(
+        runs.iter()
+            .any(|run| run.is_reveal_marker() && run.text == "**")
+    );
+}
+
+#[test]
+fn inline_options_can_disable_strikethrough() {
+    let options = ParseOptions {
+        strikethrough: false,
+        ..ParseOptions::default()
+    };
+    let runs = parse_inline_with("~~strike~~", &options);
+    let display: String = runs.iter().map(|run| run.text.as_str()).collect();
+    assert_eq!(display, "~~strike~~");
+}
+
+#[test]
+fn reveal_run_at_accepts_cursor_near_markers_only() {
+    let text = "**bold** plain";
+    let runs = parse_inline(text);
+    let inside = reveal_run_at(&runs, 4, text.chars().count());
+    assert!(inside.is_some_and(|run| run.has_style(InlineStyle::BOLD)));
+    let outside = reveal_run_at(&runs, 10, text.chars().count());
+    assert!(outside.is_none());
+}
+
+#[test]
+fn parsed_runs_include_marker_metadata() {
+    let text = "**bold** and `code`";
+    let runs = parse_inline(text);
+    let bold = runs
+        .iter()
+        .find(|run| run.has_style(InlineStyle::BOLD))
+        .expect("应解析出 bold run");
+    let info = bold.marker.as_ref().expect("bold run 应带标记元数据");
+    assert_eq!(info.before.text, "**");
+    assert_eq!(info.after.text, "**");
+    assert_eq!((info.before.source_start, info.before.source_end), (0, 2));
+    let code = runs
+        .iter()
+        .find(|run| run.has_style(InlineStyle::CODE))
+        .expect("应解析出 code run");
+    let code_info = code.marker.as_ref().expect("code run 应带标记元数据");
+    assert_eq!(code_info.before.text, "`");
+    assert_eq!(code_info.after.text, "`");
+}
+
+#[test]
+fn inline_style_flags_are_composable() {
+    let mut style = InlineStyle::empty();
+    assert!(style.is_empty());
+    style.insert(InlineStyle::BOLD);
+    style.insert(InlineStyle::ITALIC);
+    assert!(style.contains(InlineStyle::BOLD));
+    assert!(style.contains(InlineStyle::ITALIC));
+    assert!(!style.contains(InlineStyle::CODE));
+    let combined = InlineStyle::BOLD.union(InlineStyle::CODE);
+    assert!(combined.contains(InlineStyle::BOLD));
+    assert!(combined.contains(InlineStyle::CODE));
+    assert_eq!(
+        combined.bits(),
+        InlineStyle::BOLD.bits() | InlineStyle::CODE.bits()
+    );
+}

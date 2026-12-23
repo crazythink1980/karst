@@ -1,0 +1,105 @@
+//! 草稿/源码模式下的单个块绘制。
+
+use egui::{FontId, Painter, Pos2, Rect, Stroke};
+use karst_core::{Block, BlockKind};
+use karst_editor::{BlockLayout, Style};
+
+use crate::measurer::layout_galley;
+
+use super::{RenderColors, font_and_line_height, text_offset_x};
+
+/// 绘制一个块（`pos` 为块左上的屏幕坐标；`layout_width` 为文本列总宽）。
+pub(crate) fn paint_block(
+    painter: &Painter,
+    block: &Block,
+    layout: &BlockLayout,
+    pos: Pos2,
+    style: &Style,
+    colors: RenderColors,
+    list_marker: Option<&str>,
+) {
+    let ctx = painter.ctx();
+    let x_off = text_offset_x(block);
+    let top_pad = if block.kind.is_heading() {
+        style.heading_gap_before.max(0.0)
+    } else {
+        0.0
+    };
+    let text_pos = egui::pos2(pos.x + x_off, pos.y + top_pad);
+    // `BlockLayout.width` 是该块文本列的可用宽度（layout_width − text_offset_x）；
+    // 块左缘起的总宽 = 可用宽度 + 文本列偏移（Divider 的 x_off 为 0，直接取 layout.width）。
+    let avail_w = layout.width.max(1.0);
+    let total_w = avail_w + x_off;
+
+    match &block.kind {
+        kind if kind.is_divider() => {
+            // 水平线画在块高中央（块高 = paragraph_gap）
+            let y = pos.y + layout.height * 0.5;
+            painter.line_segment(
+                [egui::pos2(pos.x, y), egui::pos2(pos.x + layout.width, y)],
+                Stroke::new(1.0, colors.divider),
+            );
+        }
+        BlockKind::CodeBlock { .. } | BlockKind::Table => {
+            // 源码底色；字体由 font_and_line_height 决定（代码块等宽，表格正文比例字体）
+            let bg = Rect::from_min_size(
+                pos,
+                egui::vec2(total_w, layout.height.max(style.line_height)),
+            );
+            painter.rect_filled(bg, colors.code_radius, colors.code_bg);
+            if !block.text.is_empty() {
+                let (font_id, line_height) = font_and_line_height(block, style);
+                let galley =
+                    layout_galley(ctx, &block.text, font_id, line_height, avail_w, colors.text);
+                painter.galley(text_pos, galley, colors.text);
+            }
+        }
+        BlockKind::Quote => {
+            // 左侧强调色竖线 + 文本（文本列右移见 text_offset_x）
+            let bar_h = layout.height.max(style.line_height);
+            painter.rect_filled(
+                Rect::from_min_size(pos, egui::vec2(3.0, bar_h)),
+                1.0,
+                colors.quote,
+            );
+            if !block.text.is_empty() {
+                let (font_id, line_height) = font_and_line_height(block, style);
+                let galley =
+                    layout_galley(ctx, &block.text, font_id, line_height, avail_w, colors.text);
+                painter.galley(text_pos, galley, colors.text);
+            }
+        }
+        kind if kind.is_list_item() => {
+            let BlockKind::ListItem { indent, .. } = &block.kind else {
+                unreachable!("is_list_item 保证为 ListItem");
+            };
+            if let Some(marker) = list_marker {
+                let font_id = FontId::proportional(style.font_size);
+                let marker_galley = layout_galley(
+                    ctx,
+                    marker,
+                    font_id,
+                    style.line_height,
+                    f32::INFINITY,
+                    colors.text,
+                );
+                let marker_pos = egui::pos2(pos.x + f32::from(*indent) * 16.0, pos.y);
+                painter.galley(marker_pos, marker_galley, colors.text);
+            }
+            if !block.text.is_empty() {
+                let (font_id, line_height) = font_and_line_height(block, style);
+                let galley =
+                    layout_galley(ctx, &block.text, font_id, line_height, avail_w, colors.text);
+                painter.galley(text_pos, galley, colors.text);
+            }
+        }
+        _ => {
+            if !block.text.is_empty() {
+                let (font_id, line_height) = font_and_line_height(block, style);
+                let galley =
+                    layout_galley(ctx, &block.text, font_id, line_height, avail_w, colors.text);
+                painter.galley(text_pos, galley, colors.text);
+            }
+        }
+    }
+}

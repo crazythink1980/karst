@@ -1,0 +1,25 @@
+[package]
+name = "karst-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "karst_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "karst"
+path = "src/main.rs"
+
+[dependencies]
+# 装配层：只在这一个 crate 里把 UI/shell 与业务模块接起来
+# M2：依赖 index + tokio；不直接依赖 egui/winit/eframe；不依赖 clipper/ai/sync（M3+）
+karst-core.workspace = true
+karst-editor.workspace = true
+karst-vault.workspace = true
+karst-index.workspace = true
+karst-ui.workspace = true
+karst-shell.workspace = true
+tokio.workspace = true

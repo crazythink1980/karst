@@ -1,0 +1,329 @@
+//! 后台单写线程：统一处理 journal 追加、笔记保存、索引更新与丢弃未保存修改。
+//!
+//! UI 线程只投递快照/命令；需要同步语义的路径（显式保存、关闭 flush、冲突处理）
+//! 通过 reply 通道等待单写线程完成。单写线程保证同一笔记的操作顺序与 journal/state/md/index
+//! 的提交顺序一致。
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use karst_core::{Block, Command, Frontmatter, NoteId, ParsedNote, fnv1a64};
+use karst_index::IndexDb;
+use karst_ui::BackendEvent;
+use karst_ui::backend::Waker;
+use karst_vault::{BufferedJournal, JournalState, Vault, VaultWatcher};
+
+use crate::gate::StartupGate;
+
+/// 写入命令。
+pub(crate) enum WriteCmd {
+    Append {
+        note_id: NoteId,
+        batch: Vec<Command>,
+        next_block_id: Option<u64>,
+    },
+    Save {
+        note_id: NoteId,
+        path: PathBuf,
+        fm: Frontmatter,
+        blocks: Vec<Block>,
+        /// 跳过外部修改检测，直接覆盖磁盘（仅冲突处理「保留本地修改」使用）。
+        force: bool,
+        reply: Option<SyncSender<Result<(), String>>>,
+    },
+    Discard {
+        note_id: NoteId,
+        reply: Option<SyncSender<Result<(), String>>>,
+    },
+    Barrier {
+        reply: SyncSender<Result<(), String>>,
+    },
+    Shutdown,
+}
+
+/// 单写线程句柄。
+pub(crate) struct WriterHandle {
+    tx: Sender<WriteCmd>,
+    join: Option<JoinHandle<()>>,
+}
+
+impl WriterHandle {
+    pub(crate) fn spawn(
+        vault: Vault,
+        index: Arc<Mutex<IndexDb>>,
+        watcher: Arc<VaultWatcher>,
+        events: Arc<Mutex<Vec<BackendEvent>>>,
+        waker: Arc<Mutex<Option<Waker>>>,
+        known_hashes: Arc<Mutex<HashMap<NoteId, u64>>>,
+        startup: Arc<StartupGate>,
+    ) -> Result<Self, String> {
+        let (tx, rx) = mpsc::channel::<WriteCmd>();
+        let join = std::thread::Builder::new()
+            .name("karst-writer".to_owned())
+            .spawn(move || {
+                let journal = BufferedJournal::new(&vault);
+                let mut worker = WriterWorker {
+                    vault,
+                    index,
+                    watcher,
+                    events,
+                    waker,
+                    journal,
+                    known_hashes,
+                    startup,
+                    last_error: None,
+                };
+                worker.run(rx);
+            })
+            .map_err(|e| format!("启动写线程失败：{e}"))?;
+        Ok(Self {
+            tx,
+            join: Some(join),
+        })
+    }
+
+    pub(crate) fn send(&self, cmd: WriteCmd) -> Result<(), String> {
+        self.tx.send(cmd).map_err(|_| "写线程已停止".to_owned())
+    }
+
+    pub(crate) fn call(
+        &self,
+        cmd: WriteCmd,
+        reply: Receiver<Result<(), String>>,
+    ) -> Result<(), String> {
+        self.send(cmd)?;
+        reply
+            .recv_timeout(Duration::from_secs(30))
+            .map_err(|_| "等待写线程完成超时".to_owned())?
+    }
+}
+
+impl Drop for WriterHandle {
+    fn drop(&mut self) {
+        let _ = self.tx.send(WriteCmd::Shutdown);
+        if let Some(join) = self.join.take() {
+            let _ = join.join();
+        }
+    }
+}
+
+struct WriterWorker {
+    vault: Vault,
+    index: Arc<Mutex<IndexDb>>,
+    watcher: Arc<VaultWatcher>,
+    events: Arc<Mutex<Vec<BackendEvent>>>,
+    waker: Arc<Mutex<Option<Waker>>>,
+    journal: BufferedJournal,
+    known_hashes: Arc<Mutex<HashMap<NoteId, u64>>>,
+    startup: Arc<StartupGate>,
+    last_error: Option<String>,
+}
+
+impl WriterWorker {
+    fn run(&mut self, rx: Receiver<WriteCmd>) {
+        while let Ok(cmd) = rx.recv() {
+            if let Err(error) = self.startup.wait() {
+                match cmd {
+                    WriteCmd::Shutdown => break,
+                    WriteCmd::Barrier { reply } => {
+                        let _ = reply.send(Err(error));
+                    }
+                    WriteCmd::Save {
+                        reply: Some(reply), ..
+                    } => {
+                        let _ = reply.send(Err(error));
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            match cmd {
+                WriteCmd::Append {
+                    note_id,
+                    batch,
+                    next_block_id,
+                } => {
+                    if let Err(e) = self.journal.append(&note_id, &batch, next_block_id) {
+                        self.record_error(format!("写入 journal 失败：{e}"));
+                    }
+                }
+                WriteCmd::Save {
+                    note_id,
+                    path,
+                    fm,
+                    blocks,
+                    force,
+                    reply,
+                } => {
+                    let async_save = reply.is_none();
+                    let result = self.save(&note_id, &path, &fm, &blocks, force);
+                    if let Err(e) = &result {
+                        if async_save {
+                            self.record_error(e.clone());
+                            self.push_event(BackendEvent::SaveFailed {
+                                note_id: note_id.clone(),
+                                path: path.clone(),
+                                error: e.clone(),
+                            });
+                        }
+                    }
+                    if let Some(reply) = reply {
+                        let _ = reply.send(result);
+                    }
+                }
+                WriteCmd::Discard { note_id, reply } => {
+                    let result = self
+                        .journal
+                        .clear(&note_id)
+                        .map_err(|e| format!("丢弃 journal 失败：{e}"));
+                    if let Some(reply) = reply {
+                        let _ = reply.send(result);
+                    }
+                }
+                WriteCmd::Barrier { reply } => {
+                    let sync = self
+                        .journal
+                        .sync_all()
+                        .map_err(|e| format!("同步 journal 失败：{e}"));
+                    let result = sync.and_then(|()| {
+                        if let Some(e) = self.last_error.take() {
+                            Err(e)
+                        } else {
+                            Ok(())
+                        }
+                    });
+                    let _ = reply.send(result);
+                }
+                WriteCmd::Shutdown => {
+                    let _ = self.journal.sync_all();
+                    break;
+                }
+            }
+        }
+        let _ = self.journal.sync_all();
+    }
+
+    fn record_error(&mut self, error: String) {
+        self.last_error = Some(error);
+    }
+
+    fn push_event(&self, event: BackendEvent) {
+        self.events.lock().expect("events 锁可用").push(event);
+        self.wake();
+    }
+
+    fn wake(&self) {
+        if let Ok(w) = self.waker.lock()
+            && let Some(f) = w.as_ref()
+        {
+            f();
+        }
+    }
+
+    fn save(
+        &mut self,
+        note_id: &NoteId,
+        path: &Path,
+        fm: &Frontmatter,
+        blocks: &[Block],
+        force: bool,
+    ) -> Result<(), String> {
+        if let Some((ord, _)) = blocks.iter().enumerate().find(|(_, block)| block.id.0 == 0) {
+            return Err(format!("拒绝保存无效 BlockId(0)（ord {ord}）"));
+        }
+        // 外部修改检测：以写线程处理该命令时的最新已知哈希为准，避免排队中的
+        // 多个保存命令各自携带旧期望哈希而误判为外部修改。
+        if !force && path.is_file() {
+            let expected = self
+                .known_hashes
+                .lock()
+                .expect("known_hashes 锁可用")
+                .get(note_id)
+                .copied();
+            if let Some(expected) = expected {
+                let bytes = std::fs::read(path).map_err(|e| format!("读取外部版本失败：{e}"))?;
+                let current = fnv1a64(&bytes);
+                if current != expected {
+                    self.push_event(BackendEvent::Conflict {
+                        note: note_id.clone(),
+                        reason: "文件已被外部修改，保存已取消".to_owned(),
+                    });
+                    return Err("文件已被外部修改，保存已取消".to_owned());
+                }
+            }
+        }
+
+        // 先把缓冲中的 journal 落稳，再读取保存前状态。
+        self.journal
+            .sync_note(note_id)
+            .map_err(|e| format!("同步 journal 失败：{e}"))?;
+        let journal_entries = self
+            .vault
+            .journal_read(note_id)
+            .map_err(|e| format!("读取 journal 失败：{e}"))?;
+        let last_journal_next = journal_entries.last().and_then(|entry| entry.next_block_id);
+        let last_journal_seq = journal_entries.last().map(|entry| entry.seq).unwrap_or(0);
+        let previous_saved_seq = self
+            .vault
+            .journal_state_read(note_id)
+            .map_err(|e| format!("读取 journal state 失败：{e}"))?
+            .map(|state| state.saved_journal_seq)
+            .unwrap_or(0);
+        let saved_journal_seq = last_journal_seq.max(previous_saved_seq);
+        let journal_hash = self
+            .vault
+            .journal_fingerprint(note_id)
+            .map_err(|e| format!("计算 journal 指纹失败：{e}"))?;
+
+        let hash = self
+            .vault
+            .write_note(path, fm, blocks)
+            .map_err(|e| format!("写入笔记失败：{e}"))?;
+        self.watcher.register_recent_write(path, hash);
+        // md 写入成功后立即更新已知哈希：即使后续 state/index 步骤失败，重试保存时
+        // 也不会把刚写入的自身版本误判为外部修改。
+        self.known_hashes
+            .lock()
+            .expect("known_hashes 锁可用")
+            .insert(note_id.clone(), hash);
+
+        let next_block_id = {
+            let db = self.index.lock().expect("index 锁可用");
+            let index_next = db
+                .next_block_id()
+                .map_err(|e| format!("读取 BlockId 高水位失败：{e}"))?;
+            let max_block = blocks.iter().map(|block| block.id.0).max().unwrap_or(0);
+            index_next
+                .max(max_block.saturating_add(1))
+                .max(last_journal_next.unwrap_or(1))
+        };
+        let state = JournalState {
+            saved_md_hash: hash,
+            saved_journal_seq,
+            saved_journal_hash: journal_hash,
+            block_ids: blocks.iter().map(|block| block.id.0).collect(),
+            next_block_id: Some(next_block_id),
+        };
+        self.vault
+            .journal_state_write(note_id, &state)
+            .map_err(|e| format!("写入 journal state 失败：{e}"))?;
+        self.journal
+            .clear(note_id)
+            .map_err(|e| format!("清理 journal 失败：{e}"))?;
+
+        {
+            let mut db = self.index.lock().expect("index 锁可用");
+            let parsed = ParsedNote {
+                frontmatter: fm.clone(),
+                blocks: blocks.to_vec(),
+            };
+            db.upsert_from_parsed(note_id, path, &parsed, hash)
+                .map_err(|e| format!("更新索引失败：{e}"))?;
+        }
+        Ok(())
+    }
+}

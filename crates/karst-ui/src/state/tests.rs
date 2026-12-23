@@ -1,0 +1,2324 @@
+use super::*;
+use std::path::Path;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use egui::{Key, Modifiers, Pos2, Vec2};
+use karst_core::{
+    Block, BlockId, BlockKind, Command, Cursor, Document, Frontmatter, NoteId, NoteSummary,
+    SearchHit, SessionState,
+};
+use karst_editor::BlockIdAllocator;
+use karst_editor_egui::{EditorViewOutput, WindowHost};
+
+use crate::backend::{Backend, BackendEvent, ChangeKind, Intent, UiError};
+use crate::design::{self};
+
+type OpenFn = Box<dyn Fn(&Path) -> Result<(Document, BlockIdAllocator), UiError> + Send + Sync>;
+type FirstFn = Box<dyn Fn() -> Result<PathBuf, UiError> + Send + Sync>;
+
+#[derive(Default)]
+struct MockInner {
+    session: Option<SessionState>,
+    saved_session: Option<SessionState>,
+    saved_note: Option<(NoteId, Frontmatter, Vec<Block>)>,
+    saved_path: Option<PathBuf>,
+    journal: Vec<(NoteId, Vec<Command>)>,
+    discarded: Vec<NoteId>,
+    note_list: Vec<NoteSummary>,
+    calls: Vec<&'static str>,
+    open: Option<OpenFn>,
+    first: Option<FirstFn>,
+    save_note_error: Option<UiError>,
+    save_session_error: Option<UiError>,
+    journal_error: Option<UiError>,
+    events: Vec<BackendEvent>,
+    defer_open: bool,
+}
+
+struct MockBackend {
+    inner: Mutex<MockInner>,
+}
+
+impl MockBackend {
+    fn new() -> Self {
+        Self {
+            inner: Mutex::new(MockInner::default()),
+        }
+    }
+    fn lock(&self) -> std::sync::MutexGuard<'_, MockInner> {
+        self.inner.lock().expect("mock 锁可用")
+    }
+}
+
+impl Backend for MockBackend {
+    fn open_note(&self, path: &Path) -> Result<(Document, BlockIdAllocator), UiError> {
+        let mut guard = self.lock();
+        guard.calls.push("open_note");
+        if let Some(open) = &guard.open {
+            open(path)
+        } else {
+            Err(UiError::new("未配置 open_note"))
+        }
+    }
+    fn first_or_create_note_path(&self) -> Result<PathBuf, UiError> {
+        let mut guard = self.lock();
+        guard.calls.push("first_or_create_note_path");
+        if let Some(first) = &guard.first {
+            first()
+        } else {
+            Err(UiError::new("未配置 first_or_create"))
+        }
+    }
+    fn list_notes(&self) -> Result<Vec<NoteSummary>, UiError> {
+        self.lock().calls.push("list_notes");
+        Ok(self.lock().note_list.clone())
+    }
+    fn load_session(&self, _window_id: &str) -> Result<Option<SessionState>, UiError> {
+        self.lock().calls.push("load_session");
+        Ok(self.lock().session.clone())
+    }
+    fn save_session(&self, _window_id: &str, state: &SessionState) -> Result<(), UiError> {
+        let mut guard = self.lock();
+        guard.calls.push("save_session");
+        if let Some(e) = guard.save_session_error.take() {
+            guard.save_session_error = Some(e.clone());
+            return Err(e);
+        }
+        guard.saved_session = Some(state.clone());
+        Ok(())
+    }
+    fn record_applied(
+        &self,
+        note_id: &NoteId,
+        batch: &[Command],
+        _next_block_id: Option<u64>,
+    ) -> Result<(), UiError> {
+        let mut guard = self.lock();
+        guard.calls.push("record_applied");
+        if let Some(e) = guard.journal_error.clone() {
+            return Err(e);
+        }
+        guard.journal.push((note_id.clone(), batch.to_vec()));
+        Ok(())
+    }
+    fn save_note_now(
+        &self,
+        note_id: &NoteId,
+        path: &Path,
+        fm: &Frontmatter,
+        blocks: &[Block],
+    ) -> Result<(), UiError> {
+        let mut guard = self.lock();
+        guard.calls.push("save_note_now");
+        if let Some(e) = guard.save_note_error.clone() {
+            return Err(e);
+        }
+        guard.saved_note = Some((note_id.clone(), fm.clone(), blocks.to_vec()));
+        guard.saved_path = Some(path.to_path_buf());
+        Ok(())
+    }
+    fn discard_unsaved(&self, note_id: &NoteId) -> Result<(), UiError> {
+        let mut guard = self.lock();
+        guard.calls.push("discard_unsaved");
+        guard.discarded.push(note_id.clone());
+        Ok(())
+    }
+    fn submit(&self, intent: Intent) {
+        self.lock().calls.push("submit");
+        if self.lock().defer_open {
+            return;
+        }
+        match intent {
+            Intent::OpenNote { path, request_id } => {
+                let result = self.open_note(&path);
+                self.lock().events.push(BackendEvent::NoteLoaded {
+                    request_id,
+                    path,
+                    result,
+                });
+            }
+            Intent::OpenInitialNote { request_id } => {
+                let path = self.first_or_create_note_path().unwrap_or_default();
+                let result = if path.as_os_str().is_empty() {
+                    Err(UiError::new("未配置 first_or_create"))
+                } else {
+                    self.open_note(&path)
+                };
+                self.lock().events.push(BackendEvent::NoteLoaded {
+                    request_id,
+                    path,
+                    result,
+                });
+            }
+            _ => {}
+        }
+    }
+    fn set_waker(&self, _waker: crate::backend::Waker) {
+        self.lock().calls.push("set_waker");
+    }
+    fn poll_events(&self) -> Vec<BackendEvent> {
+        let mut guard = self.lock();
+        guard.calls.push("poll_events");
+        std::mem::take(&mut guard.events)
+    }
+}
+
+struct MockHost {
+    size: (f32, f32),
+    ime_allowed: Mutex<Option<bool>>,
+}
+
+impl MockHost {
+    fn new(size: (f32, f32)) -> Self {
+        Self {
+            size,
+            ime_allowed: Mutex::new(None),
+        }
+    }
+}
+
+impl WindowHost for MockHost {
+    fn set_ime_allowed(&self, allowed: bool) {
+        *self.ime_allowed.lock().expect("锁可用") = Some(allowed);
+    }
+    fn set_ime_cursor_area(&self, _pos: Pos2, _size: Vec2) {}
+    fn window_size(&self) -> (f32, f32) {
+        self.size
+    }
+}
+
+fn sample_doc(text: &str) -> Document {
+    let meta = Frontmatter {
+        id: NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap(),
+        ..Frontmatter::default()
+    };
+    Document {
+        meta,
+        blocks: vec![Block {
+            id: BlockId(1),
+            kind: BlockKind::Paragraph,
+            text: text.to_owned(),
+        }],
+    }
+}
+
+fn host() -> Arc<MockHost> {
+    Arc::new(MockHost::new((1400.0, 900.0)))
+}
+
+/// 两篇笔记的 mock（session 打开 a.md；open 按文件名返回不同文本）
+fn mock_with_two_notes() -> Arc<MockBackend> {
+    let mock = Arc::new(MockBackend::new());
+    {
+        let mut inner = mock.lock();
+        inner.session = Some(SessionState {
+            active_note_path: Some(PathBuf::from("/vault/notes/a.md")),
+            ..SessionState::default()
+        });
+        inner.open = Some(Box::new(|path: &Path| {
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("?")
+                .to_owned();
+            let mut doc = sample_doc(&name);
+            doc.blocks[0].text = name;
+            Ok((doc, BlockIdAllocator::new(5)))
+        }));
+        inner.first = Some(Box::new(|| Ok(PathBuf::from("/vault/notes/first.md"))));
+        inner.note_list = vec![
+            NoteSummary {
+                id: NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap(),
+                title: "笔记甲".to_owned(),
+                path: PathBuf::from("/vault/notes/a.md"),
+                updated: karst_core::parse_rfc3339_utc("2026-12-19T15:00:00Z").unwrap(),
+                tags: vec!["rust".to_owned()],
+            },
+            NoteSummary {
+                id: NoteId::parse("11111111111111111111111111111111").unwrap(),
+                title: "笔记乙".to_owned(),
+                path: PathBuf::from("/vault/notes/b.md"),
+                updated: karst_core::parse_rfc3339_utc("2026-12-19T14:00:00Z").unwrap(),
+                tags: vec!["设计".to_owned()],
+            },
+        ];
+    }
+    mock
+}
+
+// ---------- M1 init / flush 测试 ----------
+
+#[test]
+fn init_opens_session_note_and_restores_cursor() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let state = init(&backend, host());
+    assert_eq!(
+        state.current_note_path.as_deref(),
+        Some(Path::new("/vault/notes/a.md"))
+    );
+    assert!(state.error_message.is_none());
+    assert_eq!(state.editor.document().blocks[0].text, "a.md");
+    assert_eq!(state.note_list.len(), 2);
+}
+
+#[test]
+fn init_uses_first_or_create_when_no_session() {
+    let mock = Arc::new(MockBackend::new());
+    {
+        let mut inner = mock.lock();
+        inner.first = Some(Box::new(|| Ok(PathBuf::from("/vault/notes/first.md"))));
+        inner.open = Some(Box::new(|_| {
+            Ok((sample_doc("from-first"), BlockIdAllocator::new(9)))
+        }));
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let state = init(&backend, host());
+    assert_eq!(
+        state.current_note_path.as_deref(),
+        Some(Path::new("/vault/notes/first.md"))
+    );
+    assert!(state.error_message.is_none());
+}
+
+#[test]
+fn init_never_fails_when_all_backend_calls_fail() {
+    let backend: Arc<dyn Backend> = Arc::new(MockBackend::new());
+    let state = init(&backend, host());
+    assert_eq!(state.current_note_path, None);
+    assert!(state.error_message.is_some());
+    assert_eq!(state.editor.document().blocks.len(), 1);
+}
+
+#[test]
+fn flush_saves_note_then_session_with_window_size_and_cursor() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.editor.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(1),
+            offset: 3,
+        }),
+        selection: None,
+    });
+
+    state.flush(&backend).expect("flush 应成功");
+    assert!(!state.is_dirty());
+
+    let calls = mock
+        .lock()
+        .calls
+        .iter()
+        .rev()
+        .take(2)
+        .rev()
+        .copied()
+        .collect::<Vec<_>>();
+    assert_eq!(calls, vec!["save_note_now", "save_session"]);
+
+    let saved = mock.lock().saved_session.clone().expect("应写 session");
+    assert_eq!(saved.window.width, 1400.0);
+    assert_eq!(saved.window.height, 900.0);
+    assert_eq!(saved.sidebar_width, 260.0, "默认侧边栏宽度");
+    assert_eq!(
+        mock.lock().saved_path.as_deref(),
+        Some(Path::new("/vault/notes/a.md"))
+    );
+}
+
+#[test]
+fn flush_note_failure_skips_session_and_returns_error() {
+    let mock = mock_with_two_notes();
+    {
+        let mut inner = mock.lock();
+        inner.save_note_error = Some(UiError::new("磁盘只读"));
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+
+    let err = state.flush(&backend).unwrap_err();
+    assert!(err.to_string().contains("磁盘只读"));
+    assert!(mock.lock().saved_session.is_none());
+}
+
+#[test]
+fn flush_without_note_still_writes_session() {
+    let backend: Arc<dyn Backend> = Arc::new(MockBackend::new());
+    let mut state = init(&backend, host());
+    state.flush(&backend).expect("无笔记时仍应写 session");
+}
+
+#[test]
+fn window_size_fallback_to_default_when_host_reports_zero() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let zero_host: Arc<MockHost> = Arc::new(MockHost::new((0.0, 0.0)));
+
+    let mut state = init(&backend, zero_host);
+    state.flush(&backend).unwrap();
+}
+
+#[test]
+fn show_error_and_stub_helpers() {
+    let backend: Arc<dyn Backend> = Arc::new(MockBackend::new());
+    let mut state = init(&backend, host());
+    state.show_error("磁盘错误");
+    assert_eq!(state.error_message.as_deref(), Some("磁盘错误"));
+    state.handle_backend_events(&backend, Vec::new());
+    assert!(!state.is_dirty());
+}
+
+// ---------- M2：switch_note / auto_save / 事件 / 过滤 ----------
+
+#[test]
+fn switch_note_saves_dirty_then_opens_new() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+
+    state.dirty = true;
+    state
+        .switch_note(&backend, PathBuf::from("/vault/notes/b.md"))
+        .expect("切换应成功");
+
+    assert_eq!(mock.lock().saved_note.as_ref().unwrap().2[0].text, "a.md");
+    assert_eq!(
+        state.current_note_path.as_deref(),
+        Some(Path::new("/vault/notes/b.md"))
+    );
+    assert_eq!(state.editor.document().blocks[0].text, "b.md");
+    assert!(!state.is_dirty());
+    assert_eq!(state.search_query, "");
+    assert!(state.search_results.is_none());
+    assert!(state.last_doc_changed.is_none());
+}
+
+#[test]
+fn switch_note_save_failure_keeps_current_note() {
+    let mock = mock_with_two_notes();
+    {
+        let mut inner = mock.lock();
+        inner.save_note_error = Some(UiError::new("磁盘只读"));
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.dirty = true;
+
+    let err = state
+        .switch_note(&backend, PathBuf::from("/vault/notes/b.md"))
+        .unwrap_err();
+    assert!(err.to_string().contains("磁盘只读"));
+    assert_eq!(
+        state.current_note_path.as_deref(),
+        Some(Path::new("/vault/notes/a.md"))
+    );
+    assert!(state.is_dirty());
+}
+
+#[test]
+fn switch_note_open_failure_keeps_current_note() {
+    let mock = mock_with_two_notes();
+    {
+        let mut inner = mock.lock();
+        inner.open = Some(Box::new(|path: &Path| {
+            if path.ends_with("missing.md") {
+                Err(UiError::new("文件不存在"))
+            } else {
+                Ok((sample_doc("a.md"), BlockIdAllocator::new(5)))
+            }
+        }));
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+
+    let err = state
+        .switch_note(&backend, PathBuf::from("/vault/notes/missing.md"))
+        .unwrap_err();
+    assert!(err.to_string().contains("文件不存在"));
+    assert_eq!(
+        state.current_note_path.as_deref(),
+        Some(Path::new("/vault/notes/a.md"))
+    );
+}
+
+#[test]
+fn switch_note_reuses_cached_editor_without_reopening() {
+    let mock = mock_with_two_notes();
+    let open_calls = Arc::new(AtomicUsize::new(0));
+    let calls = open_calls.clone();
+    {
+        let mut inner = mock.lock();
+        inner.open = Some(Box::new(move |path: &Path| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("?")
+                .to_owned();
+            let mut doc = sample_doc(&name);
+            doc.blocks[0].text = name;
+            Ok((doc, BlockIdAllocator::new(5)))
+        }));
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    assert_eq!(open_calls.load(Ordering::SeqCst), 1);
+
+    state
+        .switch_note(&backend, PathBuf::from("/vault/notes/b.md"))
+        .unwrap();
+    assert_eq!(state.editor.document().blocks[0].text, "b.md");
+    assert_eq!(open_calls.load(Ordering::SeqCst), 2);
+
+    state
+        .switch_note(&backend, PathBuf::from("/vault/notes/a.md"))
+        .unwrap();
+    assert_eq!(state.editor.document().blocks[0].text, "a.md");
+    assert_eq!(
+        open_calls.load(Ordering::SeqCst),
+        2,
+        "切回最近文档应命中缓存，不再调用 open_note"
+    );
+}
+
+#[test]
+fn pending_open_keeps_current_note_until_loaded_event() {
+    let mock = mock_with_two_notes();
+    mock.lock().defer_open = true;
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let before = state.editor.document().blocks[0].text.clone();
+
+    state
+        .switch_note(&backend, PathBuf::from("/vault/notes/b.md"))
+        .unwrap();
+    assert_eq!(
+        state.current_note_path.as_deref(),
+        Some(Path::new("/vault/notes/a.md")),
+        "后台打开完成前保留当前视图"
+    );
+    assert_eq!(state.editor.document().blocks[0].text, before);
+
+    let mut doc = sample_doc("b loaded");
+    doc.meta.id = NoteId::parse("11111111111111111111111111111111").unwrap();
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::NoteLoaded {
+            request_id: state.pending_open.as_ref().unwrap().request_id,
+            path: PathBuf::from("/vault/notes/b.md"),
+            result: Ok((doc, BlockIdAllocator::new(5))),
+        }],
+    );
+    assert_eq!(state.editor.document().blocks[0].text, "b loaded");
+    assert_eq!(
+        state.current_note_path.as_deref(),
+        Some(Path::new("/vault/notes/b.md"))
+    );
+}
+
+#[test]
+fn save_failed_event_marks_current_note_dirty() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let note_id = state.current_note_id.clone().unwrap();
+    state.dirty = false;
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::SaveFailed {
+            note_id,
+            path: PathBuf::from("/vault/notes/a.md"),
+            error: "磁盘已满".to_owned(),
+        }],
+    );
+    assert!(state.is_dirty());
+    assert!(
+        state
+            .error_message
+            .as_deref()
+            .is_some_and(|msg| msg.contains("磁盘已满"))
+    );
+}
+
+#[test]
+fn auto_save_only_when_dirty() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+
+    assert!(!state.auto_save(&backend).unwrap());
+    assert!(mock.lock().saved_note.is_none());
+
+    state.dirty = true;
+    state.last_doc_changed = Some(Instant::now());
+    assert!(state.auto_save(&backend).unwrap());
+    assert!(mock.lock().saved_note.is_some());
+    assert!(!state.is_dirty());
+    assert!(state.last_doc_changed.is_none());
+}
+
+#[test]
+fn auto_save_failure_keeps_dirty() {
+    let mock = mock_with_two_notes();
+    {
+        let mut inner = mock.lock();
+        inner.save_note_error = Some(UiError::new("写入失败"));
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.dirty = true;
+    state.last_doc_changed = Some(Instant::now());
+
+    let before = Instant::now();
+    assert!(state.auto_save(&backend).is_err());
+    assert!(state.is_dirty(), "保存失败不应清 dirty");
+    assert!(state.last_doc_changed.is_none());
+    let retry_at = state.auto_save_retry_at.expect("失败后应设置重试 deadline");
+    assert!(retry_at >= before + AUTO_SAVE_RETRY_DELAY);
+    assert_eq!(state.next_auto_save_deadline(), Some(retry_at));
+
+    // 重试成功：清 dirty 与 retry deadline
+    mock.lock().save_note_error = None;
+    assert!(state.auto_save(&backend).unwrap());
+    assert!(!state.is_dirty());
+    assert!(state.auto_save_retry_at.is_none());
+    assert_eq!(state.next_auto_save_deadline(), None);
+}
+
+#[test]
+fn next_auto_save_deadline_uses_earliest_of_debounce_and_retry() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    assert_eq!(
+        state.next_auto_save_deadline(),
+        None,
+        "非 dirty 无 deadline"
+    );
+
+    state.dirty = true;
+    assert_eq!(state.next_auto_save_deadline(), None);
+
+    let now = Instant::now();
+    state.last_doc_changed = Some(now);
+    assert_eq!(
+        state.next_auto_save_deadline(),
+        Some(now + AUTO_SAVE_DEBOUNCE)
+    );
+
+    let retry = now - Duration::from_secs(1);
+    state.auto_save_retry_at = Some(retry);
+    assert_eq!(
+        state.next_auto_save_deadline(),
+        Some(retry),
+        "重试 deadline 更早时优先重试"
+    );
+
+    state.last_doc_changed = Some(now + Duration::from_secs(2));
+    state.auto_save_retry_at = Some(now + Duration::from_secs(5));
+    assert_eq!(
+        state.next_auto_save_deadline(),
+        Some(now + Duration::from_secs(2) + AUTO_SAVE_DEBOUNCE),
+        "两者都有时取较早"
+    );
+
+    state.conflict = Some(ConflictState {
+        note_id: NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap(),
+        disk_path: PathBuf::from("/vault/notes/a.md"),
+        reason: "外部修改".to_owned(),
+        is_deleted: false,
+    });
+    assert_eq!(
+        state.next_auto_save_deadline(),
+        None,
+        "冲突期间不安排自动保存"
+    );
+}
+
+#[test]
+fn backend_events_update_note_list_and_search() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+
+    let notes = vec![NoteSummary {
+        id: NoteId::parse("22222222222222222222222222222222").unwrap(),
+        title: "刷新后".to_owned(),
+        path: PathBuf::from("/vault/notes/new.md"),
+        updated: karst_core::parse_rfc3339_utc("2026-12-19T16:00:00Z").unwrap(),
+        tags: Vec::new(),
+    }];
+    state.handle_backend_events(&backend, vec![BackendEvent::NoteList(notes.clone())]);
+    assert_eq!(state.note_list, notes);
+
+    state.pending_search_request_id = Some(1);
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::SearchResults {
+            request_id: 1,
+            result: Ok(vec![SearchHit {
+                note_id: NoteId::parse("22222222222222222222222222222222").unwrap(),
+                path: PathBuf::from("/vault/notes/new.md"),
+                title: "刷新后".to_owned(),
+                snippet: "命中片段".to_owned(),
+                score: 1.0,
+            }]),
+        }],
+    );
+    assert!(state.search_results.is_some());
+
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::Conflict {
+            note: NoteId::parse("22222222222222222222222222222222").unwrap(),
+            reason: "外部修改".to_owned(),
+        }],
+    );
+    assert!(state.error_message.as_deref().unwrap().contains("外部修改"));
+}
+
+#[test]
+fn search_results_drop_stale_requests_and_report_errors() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+
+    state.pending_search_request_id = Some(2);
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::SearchResults {
+            request_id: 1,
+            result: Ok(vec![]),
+        }],
+    );
+    assert!(state.search_results.is_none(), "旧请求结果应被丢弃");
+    assert_eq!(state.pending_search_request_id, Some(2));
+
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::SearchResults {
+            request_id: 2,
+            result: Ok(vec![SearchHit {
+                note_id: NoteId::parse("22222222222222222222222222222222").unwrap(),
+                path: PathBuf::from("/vault/notes/new.md"),
+                title: "新结果".to_owned(),
+                snippet: "命中".to_owned(),
+                score: 1.0,
+            }]),
+        }],
+    );
+    assert!(state.search_results.as_ref().unwrap()[0].title == "新结果");
+    assert_eq!(state.pending_search_request_id, None);
+
+    state.pending_search_request_id = Some(3);
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::SearchResults {
+            request_id: 3,
+            result: Err("db unavailable".to_owned()),
+        }],
+    );
+    assert!(
+        state
+            .error_message
+            .as_deref()
+            .is_some_and(|msg| msg.contains("搜索失败"))
+    );
+    assert_eq!(state.pending_search_request_id, None);
+}
+
+#[test]
+fn clearing_search_invalidates_inflight_request() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.pending_search_request_id = Some(7);
+    state.search_results = Some(Vec::new());
+    state.search_query.clear();
+    state.search_deadline = Some(Instant::now() - Duration::from_millis(1));
+
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend, &mut state);
+    });
+    out.drop_without_applying_deltas();
+    assert!(state.search_results.is_none());
+    assert_eq!(state.pending_search_request_id, None);
+
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::SearchResults {
+            request_id: 7,
+            result: Ok(vec![]),
+        }],
+    );
+    assert!(state.search_results.is_none(), "清空后在途结果不得回流");
+}
+
+#[test]
+fn search_debounce_assigns_monotonic_request_ids() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+
+    state.search_query = "first".to_owned();
+    state.search_deadline = Some(Instant::now() - Duration::from_millis(1));
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend, &mut state);
+    });
+    out.drop_without_applying_deltas();
+    assert_eq!(state.pending_search_request_id, Some(0));
+    assert_eq!(state.next_search_request_id, 1);
+    assert!(state.submitted.iter().any(|intent| matches!(
+        intent,
+        Intent::Search { query, request_id: 0 } if query == "first"
+    )));
+
+    state.search_query = "second".to_owned();
+    state.search_deadline = Some(Instant::now() - Duration::from_millis(1));
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend, &mut state);
+    });
+    out.drop_without_applying_deltas();
+    assert_eq!(state.pending_search_request_id, Some(1));
+    assert_eq!(state.next_search_request_id, 2);
+    assert!(state.submitted.iter().any(|intent| matches!(
+        intent,
+        Intent::Search { query, request_id: 1 } if query == "second"
+    )));
+}
+
+#[test]
+fn note_changed_externally_three_states() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let note_id = NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap();
+    let path = PathBuf::from("/vault/notes/a.md");
+
+    // 状态 A：当前笔记 + 无脏 → 重载
+    let mut state = init(&backend, host());
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::NoteChangedExternally {
+            note_id: note_id.clone(),
+            path: path.clone(),
+            kind: ChangeKind::Modified,
+        }],
+    );
+    assert!(
+        state
+            .submitted
+            .iter()
+            .any(|i| matches!(i, Intent::RefreshNoteList))
+    );
+    assert!(!state.is_dirty());
+
+    // 状态 B：当前笔记 + 有脏 → 进入冲突态，不重载
+    let mut state = init(&backend, host());
+    state.dirty = true;
+    state.last_doc_changed = Some(Instant::now());
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::NoteChangedExternally {
+            note_id: note_id.clone(),
+            path: path.clone(),
+            kind: ChangeKind::Modified,
+        }],
+    );
+    assert!(state.has_conflict(), "有脏编辑时应进入冲突态");
+    assert_eq!(state.conflict.as_ref().unwrap().note_id, note_id);
+    assert!(state.is_dirty());
+    assert!(
+        !state.auto_save(&backend).unwrap(),
+        "冲突期间自动保存不得写盘"
+    );
+    assert!(mock.lock().saved_note.is_none());
+
+    // 状态 C：未打开的笔记 → 只刷新列表
+    let other_id = NoteId::parse("11111111111111111111111111111111").unwrap();
+    let mut state = init(&backend, host());
+    let before = state.editor.document().blocks[0].text.clone();
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::NoteChangedExternally {
+            note_id: other_id,
+            path: PathBuf::from("/vault/notes/b.md"),
+            kind: ChangeKind::Modified,
+        }],
+    );
+    assert_eq!(state.editor.document().blocks[0].text, before);
+    assert!(
+        state
+            .submitted
+            .iter()
+            .any(|i| matches!(i, Intent::RefreshNoteList))
+    );
+}
+
+#[test]
+fn removed_note_three_states() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let note_id = NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap();
+    let path = PathBuf::from("/vault/notes/a.md");
+
+    // 当前笔记 + 无脏 + 删除 → 关闭当前并切到其它笔记
+    let mut state = init(&backend, host());
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::NoteChangedExternally {
+            note_id: note_id.clone(),
+            path: path.clone(),
+            kind: ChangeKind::Removed,
+        }],
+    );
+    assert!(!state.has_conflict());
+    assert_eq!(
+        state.current_note_path.as_deref(),
+        Some(Path::new("/vault/notes/first.md"))
+    );
+    assert!(!state.is_dirty());
+
+    // 当前笔记 + 有脏 + 删除 → 删除冲突，不关闭
+    let mut state = init(&backend, host());
+    state.dirty = true;
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::NoteChangedExternally {
+            note_id: note_id.clone(),
+            path: path.clone(),
+            kind: ChangeKind::Removed,
+        }],
+    );
+    let conflict = state.conflict.as_ref().expect("应进入冲突态");
+    assert!(conflict.is_deleted);
+    assert_eq!(state.current_note_path.as_deref(), Some(path.as_path()));
+    assert!(state.is_dirty());
+
+    // 未打开的笔记 + 删除 → 只刷新列表，不切当前笔记
+    let other_id = NoteId::parse("11111111111111111111111111111111").unwrap();
+    let mut state = init(&backend, host());
+    let before = state.current_note_path.clone();
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::NoteChangedExternally {
+            note_id: other_id,
+            path: PathBuf::from("/vault/notes/b.md"),
+            kind: ChangeKind::Removed,
+        }],
+    );
+    assert_eq!(state.current_note_path, before);
+    assert!(!state.has_conflict());
+    assert!(
+        state
+            .submitted
+            .iter()
+            .any(|i| matches!(i, Intent::RefreshNoteList))
+    );
+}
+
+#[test]
+fn removed_conflict_a_discards_and_switches() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let note_id = NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap();
+    state.dirty = true;
+    state.conflict = Some(ConflictState {
+        note_id: note_id.clone(),
+        disk_path: PathBuf::from("/vault/notes/a.md"),
+        reason: "外部删除".to_owned(),
+        is_deleted: true,
+    });
+
+    state.resolve_conflict_reload(&backend).unwrap();
+
+    assert!(!state.has_conflict());
+    assert!(!state.is_dirty());
+    assert_eq!(mock.lock().discarded, vec![note_id]);
+    assert_eq!(
+        state.current_note_path.as_deref(),
+        Some(Path::new("/vault/notes/first.md"))
+    );
+}
+
+#[test]
+fn removed_conflict_b_saves_local_to_recreate() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let note_id = NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap();
+    state.dirty = true;
+    state.conflict = Some(ConflictState {
+        note_id,
+        disk_path: PathBuf::from("/vault/notes/a.md"),
+        reason: "外部删除".to_owned(),
+        is_deleted: true,
+    });
+
+    state.resolve_conflict_keep_local(&backend).unwrap();
+
+    assert!(!state.has_conflict());
+    assert!(!state.is_dirty());
+    assert!(mock.lock().saved_note.is_some());
+    assert_eq!(
+        mock.lock().saved_path.as_deref(),
+        Some(Path::new("/vault/notes/a.md"))
+    );
+}
+
+#[test]
+fn external_reload_restores_cursor_for_unchanged_block() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let note_id = NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap();
+    state.editor.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(1),
+            offset: 2,
+        }),
+        selection: None,
+    });
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::NoteChangedExternally {
+            note_id,
+            path: PathBuf::from("/vault/notes/a.md"),
+            kind: ChangeKind::Modified,
+        }],
+    );
+    assert_eq!(
+        state.editor.cursor().cursor,
+        Some(Cursor {
+            block: BlockId(1),
+            offset: 2,
+        })
+    );
+}
+
+#[test]
+fn external_reload_falls_back_when_cursor_block_disappears() {
+    let mock = mock_with_two_notes();
+    let open_calls = Arc::new(AtomicUsize::new(0));
+    let calls = open_calls.clone();
+    {
+        let mut inner = mock.lock();
+        inner.open = Some(Box::new(move |_path: &Path| {
+            let n = calls.fetch_add(1, Ordering::SeqCst);
+            let mut doc = sample_doc(if n == 0 { "initial" } else { "changed" });
+            if n > 0 {
+                doc.blocks[0].id = BlockId(7);
+            }
+            Ok((doc, BlockIdAllocator::new(if n > 0 { 8 } else { 2 })))
+        }));
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.editor.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(1),
+            offset: 2,
+        }),
+        selection: None,
+    });
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::NoteChangedExternally {
+            note_id: NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap(),
+            path: PathBuf::from("/vault/notes/a.md"),
+            kind: ChangeKind::Modified,
+        }],
+    );
+    assert_eq!(
+        state.editor.cursor().cursor,
+        Some(Cursor {
+            block: BlockId(7),
+            offset: 0,
+        }),
+        "旧 BlockId 消失后应回退首块 offset0"
+    );
+}
+
+#[test]
+fn autosave_uses_current_note_path() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.current_note_path = Some(PathBuf::from("/vault/notes/renamed.md"));
+    state.dirty = true;
+    state.last_doc_changed = Some(Instant::now());
+    assert!(state.auto_save(&backend).unwrap());
+    assert_eq!(
+        mock.lock().saved_path.as_deref(),
+        Some(Path::new("/vault/notes/renamed.md"))
+    );
+}
+
+#[test]
+fn undo_and_redo_schedule_autosave() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state
+        .editor
+        .apply_batch(vec![Command::InsertText {
+            at: Cursor {
+                block: BlockId(1),
+                offset: 0,
+            },
+            text: "X".to_owned(),
+        }])
+        .unwrap();
+    assert_eq!(state.editor.document().blocks[0].text, "Xa.md");
+    assert!(state.last_doc_changed.is_none());
+
+    let ctx = egui::Context::default();
+    let undo = egui::Event::Key {
+        key: Key::Z,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::COMMAND,
+    };
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![undo],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert_eq!(state.editor.document().blocks[0].text, "a.md");
+    assert!(state.last_doc_changed.is_some(), "撤销应排期自动保存");
+    assert!(state.is_dirty());
+
+    state.last_doc_changed = None;
+    let redo = egui::Event::Key {
+        key: Key::Y,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::COMMAND,
+    };
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![redo],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert_eq!(state.editor.document().blocks[0].text, "Xa.md");
+    assert!(state.last_doc_changed.is_some(), "重做应排期自动保存");
+}
+
+#[test]
+fn conflict_blocks_auto_save_flush_and_switch_note() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let note_id = NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap();
+    state.dirty = true;
+    state.last_doc_changed = Some(Instant::now() - Duration::from_secs(2));
+    state.conflict = Some(ConflictState {
+        note_id: note_id.clone(),
+        disk_path: PathBuf::from("/vault/notes/a.md"),
+        reason: "外部修改".to_owned(),
+        is_deleted: false,
+    });
+    let saves_before = mock
+        .lock()
+        .calls
+        .iter()
+        .filter(|call| **call == "save_note_now")
+        .count();
+
+    assert!(!state.auto_save(&backend).unwrap());
+    let err = state.flush(&backend).unwrap_err();
+    assert!(err.to_string().contains("冲突"));
+    let err = state
+        .switch_note(&backend, PathBuf::from("/vault/notes/b.md"))
+        .unwrap_err();
+    assert!(err.to_string().contains("冲突"));
+    assert_eq!(
+        mock.lock()
+            .calls
+            .iter()
+            .filter(|call| **call == "save_note_now")
+            .count(),
+        saves_before,
+        "冲突未解决前任何路径都不得保存"
+    );
+    assert!(state.has_conflict());
+    assert!(state.is_dirty());
+    assert_eq!(
+        state.current_note_path.as_deref(),
+        Some(Path::new("/vault/notes/a.md"))
+    );
+}
+
+#[test]
+fn conflict_resolution_a_reloads_disk_and_discards_journal() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let note_id = NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap();
+    state.dirty = true;
+    state.conflict = Some(ConflictState {
+        note_id: note_id.clone(),
+        disk_path: PathBuf::from("/vault/notes/a.md"),
+        reason: "外部修改".to_owned(),
+        is_deleted: false,
+    });
+
+    state.resolve_conflict_reload(&backend).unwrap();
+
+    assert!(!state.has_conflict());
+    assert!(!state.is_dirty());
+    assert_eq!(mock.lock().discarded, vec![note_id]);
+    assert!(mock.lock().calls.contains(&"discard_unsaved"));
+    assert_eq!(state.editor.document().blocks[0].text, "a.md");
+}
+
+#[test]
+fn conflict_resolution_b_saves_local_and_clears_conflict() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let note_id = NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap();
+    state.dirty = true;
+    state.conflict = Some(ConflictState {
+        note_id,
+        disk_path: PathBuf::from("/vault/notes/a.md"),
+        reason: "外部修改".to_owned(),
+        is_deleted: false,
+    });
+
+    state.resolve_conflict_keep_local(&backend).unwrap();
+
+    assert!(!state.has_conflict());
+    assert!(!state.is_dirty());
+    assert!(state.last_doc_changed.is_none());
+    assert!(mock.lock().saved_note.is_some());
+}
+
+#[test]
+fn conflict_b_writes_renamed_disk_path() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.dirty = true;
+    state.conflict = Some(ConflictState {
+        note_id: NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap(),
+        disk_path: PathBuf::from("/vault/notes/renamed.md"),
+        reason: "外部重命名".to_owned(),
+        is_deleted: false,
+    });
+
+    state.resolve_conflict_keep_local(&backend).unwrap();
+
+    assert_eq!(
+        mock.lock().saved_path.as_deref(),
+        Some(Path::new("/vault/notes/renamed.md"))
+    );
+    assert_eq!(
+        state.current_note_path.as_deref(),
+        Some(Path::new("/vault/notes/renamed.md"))
+    );
+}
+
+#[test]
+fn render_with_conflict_draws_bar_without_writing() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.dirty = true;
+    state.conflict = Some(ConflictState {
+        note_id: NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap(),
+        disk_path: PathBuf::from("/vault/notes/a.md"),
+        reason: "外部修改".to_owned(),
+        is_deleted: false,
+    });
+
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend, &mut state);
+    });
+    out.drop_without_applying_deltas();
+
+    assert!(state.has_conflict());
+    assert!(mock.lock().saved_note.is_none());
+}
+
+#[test]
+fn index_ready_submits_refresh_note_list() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.handle_backend_events(&backend, vec![BackendEvent::IndexReady]);
+    assert!(
+        state
+            .submitted
+            .iter()
+            .any(|i| matches!(i, Intent::RefreshNoteList))
+    );
+}
+
+#[test]
+fn filter_notes_by_tags_empty_returns_all() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let state = init(&backend, host());
+    assert_eq!(state.filter_notes_by_tags().len(), 2);
+}
+
+#[test]
+fn filter_notes_by_tags_selects_matching() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.tags_filter = vec!["rust".to_owned()];
+    let filtered = state.filter_notes_by_tags();
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].title, "笔记甲");
+    state.tags_filter = vec!["不存在".to_owned()];
+    assert!(state.filter_notes_by_tags().is_empty());
+}
+
+#[test]
+fn init_async_submits_open_and_installs_note_loaded_with_cursor() {
+    let mock = mock_with_two_notes();
+    {
+        let mut inner = mock.lock();
+        inner.session = Some(SessionState {
+            active_note_path: Some(PathBuf::from("/vault/notes/a.md")),
+            cursor: Some(Cursor {
+                block: BlockId(1),
+                offset: 2,
+            }),
+            ..SessionState::default()
+        });
+        inner.defer_open = true;
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init_async(&backend, host());
+    assert!(state.pending_open.is_some());
+    assert_eq!(
+        state.current_note_path.as_deref(),
+        Some(Path::new("/vault/notes/a.md"))
+    );
+
+    let pending = state.pending_open.clone().unwrap();
+    let mut doc = sample_doc("a loaded");
+    doc.blocks[0].id = BlockId(1);
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::NoteLoaded {
+            request_id: pending.request_id,
+            path: pending.path,
+            result: Ok((doc, BlockIdAllocator::new(5))),
+        }],
+    );
+    assert_eq!(state.editor.document().blocks[0].text, "a loaded");
+    assert_eq!(
+        state.editor.cursor().cursor,
+        Some(Cursor {
+            block: BlockId(1),
+            offset: 2,
+        })
+    );
+    assert!(state.pending_open.is_none());
+}
+
+#[test]
+fn init_async_without_session_requests_initial_note() {
+    let mock = mock_with_two_notes();
+    mock.lock().session = None;
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init_async(&backend, host());
+    assert!(state.pending_open.is_some());
+    assert!(state.current_note_path.is_none());
+    let events = backend.poll_events();
+    assert!(!events.is_empty(), "OpenInitialNote 应产生 NoteLoaded 事件");
+    state.handle_backend_events(&backend, events);
+    assert_eq!(
+        state.current_note_path.as_deref(),
+        Some(Path::new("/vault/notes/first.md"))
+    );
+    assert_eq!(state.editor.document().blocks[0].text, "first.md");
+    assert!(state.pending_open.is_none());
+}
+
+#[test]
+fn init_loads_note_list_and_restores_sidebar_width() {
+    let mock = mock_with_two_notes();
+    {
+        let mut inner = mock.lock();
+        inner.session = Some(SessionState {
+            sidebar_width: 312.0,
+            ..SessionState::default()
+        });
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let state = init(&backend, host());
+    assert_eq!(state.note_list.len(), 2);
+    assert_eq!(state.sidebar_width, 312.0);
+    assert!(state.search_results.is_none());
+}
+
+#[test]
+fn editor_view_output_is_constructible() {
+    let _o = EditorViewOutput::default();
+}
+
+#[test]
+fn render_runs_headless_and_journals_typed_input() {
+    let mock = mock_with_two_notes();
+    {
+        let mut inner = mock.lock();
+        inner.session = Some(SessionState {
+            active_note_path: Some(PathBuf::from("/vault/notes/a.md")),
+            cursor: Some(Cursor {
+                block: BlockId(1),
+                offset: 2,
+            }),
+            ..SessionState::default()
+        });
+        inner.open = Some(Box::new(|_| {
+            Ok((sample_doc("ab"), BlockIdAllocator::new(5)))
+        }));
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    assert_eq!(state.editor.document().blocks[0].text, "ab");
+
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend, &mut state);
+    });
+    out.drop_without_applying_deltas();
+
+    ctx.memory_mut(|m| m.request_focus(egui::Id::unique("karst_editor")));
+    let input = egui::RawInput {
+        events: vec![egui::Event::Text("x".to_owned())],
+        focused: true,
+        ..Default::default()
+    };
+    let out = ctx.run_pass(input, |ctx| {
+        render(ctx, &backend, &mut state);
+    });
+    out.drop_without_applying_deltas();
+
+    assert_eq!(
+        state.editor.document().blocks[0].text,
+        "abx",
+        "聚焦后 Text 事件应由 EditorView::show 应用"
+    );
+    assert!(state.is_dirty());
+    let journal = mock.lock().journal.clone();
+    assert_eq!(journal.len(), 1, "应写入一条 journal 批次");
+    assert_eq!(journal[0].0.as_str(), "9f2c7a1b4e8d4f60a3c5b7d9e1f20304");
+    assert!(matches!(
+        &journal[0].1[..],
+        [Command::InsertText { text, .. }] if text == "x"
+    ));
+}
+
+#[test]
+fn arrow_keys_do_not_move_focus_from_editor() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend, &mut state);
+    });
+    out.drop_without_applying_deltas();
+    let editor_id = egui::Id::unique("karst_editor");
+    ctx.memory_mut(|m| m.request_focus(editor_id));
+    let out = ctx.run_pass(
+        egui::RawInput {
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert_eq!(ctx.memory(|m| m.focused()), Some(editor_id));
+    state.editor.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(1),
+            offset: 2,
+        }),
+        selection: None,
+    });
+
+    for _ in 0..2 {
+        let arrow = egui::Event::Key {
+            key: Key::ArrowLeft,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        let out = ctx.run_pass(
+            egui::RawInput {
+                events: vec![arrow],
+                focused: true,
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, &mut state),
+        );
+        out.drop_without_applying_deltas();
+        assert_eq!(
+            ctx.memory(|m| m.focused()),
+            Some(editor_id),
+            "方向键不得把焦点移到搜索框等控件"
+        );
+    }
+    assert_eq!(
+        state.editor.cursor().cursor,
+        Some(Cursor {
+            block: BlockId(1),
+            offset: 0
+        }),
+        "两次左键应把光标移两格"
+    );
+}
+
+#[test]
+fn heading_marker_sequence_keeps_focus_and_accepts_followup_input() {
+    let mock = mock_with_two_notes();
+    {
+        let mut inner = mock.lock();
+        inner.open = Some(Box::new(|_| Ok((sample_doc(""), BlockIdAllocator::new(2)))));
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend, &mut state);
+    });
+    out.drop_without_applying_deltas();
+    let editor_id = egui::Id::unique("karst_editor");
+    ctx.memory_mut(|m| m.request_focus(editor_id));
+    let out = ctx.run_pass(
+        egui::RawInput {
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+
+    // 输入 "### " 触发 Heading(3)，随后输入 "abc" 必须继续进入正文。
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![
+                egui::Event::Text("#".to_owned()),
+                egui::Event::Text("#".to_owned()),
+                egui::Event::Text("#".to_owned()),
+                egui::Event::Text(" ".to_owned()),
+                egui::Event::Text("abc".to_owned()),
+            ],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+
+    let block = &state.editor.document().blocks[0];
+    assert_eq!(
+        block.kind,
+        BlockKind::Heading(3),
+        "text={:?} focused={:?}",
+        block.text,
+        ctx.memory(|m| m.focused())
+    );
+    assert_eq!(block.text, "abc", "标题转换后必须还能继续输入");
+    assert_eq!(ctx.memory(|m| m.focused()), Some(editor_id));
+}
+
+#[test]
+fn marker_at_line_start_with_existing_text_and_heading_demote() {
+    let mock = mock_with_two_notes();
+    {
+        let mut inner = mock.lock();
+        inner.open = Some(Box::new(|_| {
+            Ok((sample_doc("hello"), BlockIdAllocator::new(2)))
+        }));
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend, &mut state);
+    });
+    out.drop_without_applying_deltas();
+    let editor_id = egui::Id::unique("karst_editor");
+    ctx.memory_mut(|m| m.request_focus(editor_id));
+    let out = ctx.run_pass(
+        egui::RawInput {
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+
+    // 光标在行首，先有正文 "hello"，再补 "## " → Heading(2) + hello。
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![
+                egui::Event::Text("#".to_owned()),
+                egui::Event::Text("#".to_owned()),
+                egui::Event::Text(" ".to_owned()),
+            ],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert_eq!(
+        state.editor.document().blocks[0].kind,
+        BlockKind::Heading(2)
+    );
+    assert_eq!(state.editor.document().blocks[0].text, "hello");
+
+    // 标题块首 Backspace 去掉标题格式，恢复普通段落。
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: Key::Backspace,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert_eq!(state.editor.document().blocks[0].kind, BlockKind::Paragraph);
+    assert_eq!(state.editor.document().blocks[0].text, "hello");
+}
+
+#[test]
+fn copy_selection_emits_clipboard_text() {
+    let mock = mock_with_two_notes();
+    {
+        let mut inner = mock.lock();
+        inner.open = Some(Box::new(|_| {
+            Ok((sample_doc("abcd"), BlockIdAllocator::new(2)))
+        }));
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend, &mut state);
+    });
+    out.drop_without_applying_deltas();
+    let editor_id = egui::Id::unique("karst_editor");
+    ctx.memory_mut(|m| m.request_focus(editor_id));
+    let out = ctx.run_pass(
+        egui::RawInput {
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    state.editor.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(1),
+            offset: 3,
+        }),
+        selection: Some(karst_core::Selection {
+            anchor: Cursor {
+                block: BlockId(1),
+                offset: 1,
+            },
+            focus: Cursor {
+                block: BlockId(1),
+                offset: 3,
+            },
+        }),
+    });
+
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![egui::Event::Copy],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    let copied = out.platform_output.commands.iter().find_map(|command| {
+        if let egui::OutputCommand::CopyText(text) = command {
+            Some(text.clone())
+        } else {
+            None
+        }
+    });
+    out.drop_without_applying_deltas();
+    assert_eq!(copied.as_deref(), Some("bc"));
+}
+
+#[test]
+fn paste_inserts_at_cursor_and_replaces_selection() {
+    let mock = mock_with_two_notes();
+    {
+        let mut inner = mock.lock();
+        inner.open = Some(Box::new(|_| {
+            Ok((sample_doc("abcd"), BlockIdAllocator::new(2)))
+        }));
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend, &mut state);
+    });
+    out.drop_without_applying_deltas();
+    let editor_id = egui::Id::unique("karst_editor");
+    ctx.memory_mut(|m| m.request_focus(editor_id));
+    let out = ctx.run_pass(
+        egui::RawInput {
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    state.editor.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(1),
+            offset: 4,
+        }),
+        selection: None,
+    });
+
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![egui::Event::Paste("XY".to_owned())],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert_eq!(state.editor.document().blocks[0].text, "abcdXY");
+
+    state.editor.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(1),
+            offset: 3,
+        }),
+        selection: Some(karst_core::Selection {
+            anchor: Cursor {
+                block: BlockId(1),
+                offset: 1,
+            },
+            focus: Cursor {
+                block: BlockId(1),
+                offset: 3,
+            },
+        }),
+    });
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![egui::Event::Paste("-".to_owned())],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert_eq!(state.editor.document().blocks[0].text, "a-dXY");
+}
+
+#[test]
+fn theme_is_restored_from_session_and_flushed_back() {
+    use crate::design::Theme;
+    let mock = mock_with_two_notes();
+    {
+        let mut inner = mock.lock();
+        inner.session = Some(SessionState {
+            theme: "dark".to_owned(),
+            active_note_path: Some(PathBuf::from("/vault/notes/a.md")),
+            ..SessionState::default()
+        });
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    assert_eq!(state.theme, Theme::Dark);
+    state.flush(&backend).unwrap();
+    assert_eq!(
+        mock.lock().saved_session.as_ref().unwrap().theme,
+        "dark",
+        "flush 应持久化主题"
+    );
+}
+
+#[test]
+fn theme_shortcut_toggles_theme() {
+    use crate::design::Theme;
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    assert_eq!(state.theme, Theme::Light);
+    let mut modifiers = egui::Modifiers::COMMAND;
+    modifiers.shift = true;
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::T,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            }],
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert_eq!(state.theme, Theme::Dark);
+}
+
+fn collect_text_colors(shape: &egui::Shape, out: &mut Vec<(String, egui::Color32)>) {
+    match shape {
+        egui::Shape::Text(text) => out.push((
+            text.galley.text().to_owned(),
+            text.galley.job.sections[0].format.color,
+        )),
+        egui::Shape::Vec(shapes) => {
+            for shape in shapes {
+                collect_text_colors(shape, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn render_text_colors(
+    ctx: &egui::Context,
+    backend: &Arc<dyn Backend>,
+    state: &mut UiState,
+) -> Vec<(String, egui::Color32)> {
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, backend, state);
+    });
+    let mut colors = Vec::new();
+    for clipped in &out.shapes {
+        collect_text_colors(&clipped.shape, &mut colors);
+    }
+    out.drop_without_applying_deltas();
+    colors
+}
+
+#[test]
+fn theme_toggle_changes_rendered_text_colors() {
+    use crate::design::Theme;
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+    let light = render_text_colors(&ctx, &backend, &mut state);
+    let light_color = light
+        .iter()
+        .find(|(text, _)| text == "Karst")
+        .map(|(_, color)| *color)
+        .expect("应渲染 Karst 标题");
+    state.theme = Theme::Dark;
+    state.applied_theme = None;
+    let dark = render_text_colors(&ctx, &backend, &mut state);
+    let dark_color = dark
+        .iter()
+        .find(|(text, _)| text == "Karst")
+        .map(|(_, color)| *color)
+        .expect("应渲染 Karst 标题");
+    assert_ne!(light_color, dark_color, "切换主题后标题文字颜色应改变");
+}
+
+#[test]
+fn theme_toggle_changes_editor_text_colors() {
+    use crate::design::Theme;
+    let mock = mock_with_two_notes();
+    {
+        let mut inner = mock.lock();
+        inner.open = Some(Box::new(|_| {
+            Ok((
+                {
+                    let mut doc = sample_doc("unique editor text");
+                    doc.meta.title = "测试笔记".to_owned();
+                    doc
+                },
+                BlockIdAllocator::new(5),
+            ))
+        }));
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+    let light = render_text_colors(&ctx, &backend, &mut state);
+    let light_color = light
+        .iter()
+        .find(|(text, _)| text == "unique editor text")
+        .map(|(_, color)| *color)
+        .expect("应渲染编辑区正文");
+    state.theme = Theme::Dark;
+    state.applied_theme = None;
+    let dark = render_text_colors(&ctx, &backend, &mut state);
+    let dark_color = dark
+        .iter()
+        .find(|(text, _)| text == "unique editor text")
+        .map(|(_, color)| *color)
+        .expect("应渲染编辑区正文");
+    assert_ne!(light_color, dark_color, "切换主题后编辑区文字颜色应改变");
+}
+
+#[test]
+fn switching_note_keeps_current_theme_render_style() {
+    use crate::design::Theme;
+    let mock = mock_with_two_notes();
+    {
+        let mut inner = mock.lock();
+        inner.session = Some(SessionState {
+            active_note_path: Some(PathBuf::from("/vault/notes/a.md")),
+            theme: "dark".to_owned(),
+            ..SessionState::default()
+        });
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+    let _ = render_text_colors(&ctx, &backend, &mut state);
+    assert_eq!(state.theme, Theme::Dark);
+
+    state
+        .switch_note(&backend, PathBuf::from("/vault/notes/b.md"))
+        .unwrap();
+    assert_eq!(
+        state.editor.render_style(),
+        &design::render_style(&Theme::Dark.tokens()),
+        "切换笔记后新 EditorView 必须继承当前深色主题，而不是回退到默认浅色 RenderStyle"
+    );
+    let dark = render_text_colors(&ctx, &backend, &mut state);
+    assert!(
+        dark.iter()
+            .any(|(text, color)| text == "b.md"
+                && *color == Theme::Dark.tokens().colors.text_primary),
+        "切换后的编辑区正文应以深色主题正文颜色渲染，实际颜色：{dark:?}"
+    );
+}
+
+#[test]
+fn switching_to_cached_note_updates_theme_render_style() {
+    use crate::design::Theme;
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+    let _ = render_text_colors(&ctx, &backend, &mut state);
+
+    // 切到 b，a 进入缓存。
+    state
+        .switch_note(&backend, PathBuf::from("/vault/notes/b.md"))
+        .unwrap();
+    state.toggle_theme(&ctx);
+    assert_eq!(state.theme, Theme::Dark);
+
+    // 切回缓存的 a：必须使用当前深色主题，而不是缓存时的浅色 RenderStyle。
+    state
+        .switch_note(&backend, PathBuf::from("/vault/notes/a.md"))
+        .unwrap();
+    assert_eq!(
+        state.editor.render_style(),
+        &design::render_style(&Theme::Dark.tokens()),
+        "缓存的 EditorView 安装时必须同步当前主题的 RenderStyle"
+    );
+}
+
+#[test]
+fn panel_borders_do_not_render_opaque_dark_separator_lines() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend, &mut state);
+    });
+    fn is_opaque_dark_neutral(color: egui::Color32) -> bool {
+        color.a() == 255 && color.r() < 128 && color.g() < 128 && color.b() < 128
+    }
+    fn walk(shape: &egui::Shape, dark_lines: &mut Vec<egui::Color32>) {
+        match shape {
+            egui::Shape::LineSegment { stroke, .. } => {
+                if stroke.width > 0.0 && is_opaque_dark_neutral(stroke.color) {
+                    dark_lines.push(stroke.color);
+                }
+            }
+            egui::Shape::Rect(rect) => {
+                if rect.stroke.width > 0.0 && is_opaque_dark_neutral(rect.stroke.color) {
+                    dark_lines.push(rect.stroke.color);
+                }
+            }
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    walk(shape, dark_lines);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut dark_lines = Vec::new();
+    for clipped in &out.shapes {
+        walk(&clipped.shape, &mut dark_lines);
+    }
+    out.drop_without_applying_deltas();
+    assert!(
+        dark_lines.is_empty(),
+        "面板边框应使用低透明度 token，不应出现 egui 默认不透明分隔线：{dark_lines:?}"
+    );
+}
+
+#[test]
+fn editor_renders_gray_reveal_markers_for_cursor_run() {
+    let mock = mock_with_two_notes();
+    {
+        let mut inner = mock.lock();
+        inner.open = Some(Box::new(|_| {
+            Ok((sample_doc("**bold** text"), BlockIdAllocator::new(5)))
+        }));
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend, &mut state);
+    });
+    let mut texts = Vec::new();
+    for clipped in &out.shapes {
+        collect_shape_texts_local(&clipped.shape, &mut texts);
+    }
+    out.drop_without_applying_deltas();
+    assert!(
+        texts.iter().any(|text| text.contains("**bold**")),
+        "光标在 bold run 内应显示灰色标记: {texts:?}"
+    );
+}
+
+fn collect_shape_texts_local(shape: &egui::Shape, out: &mut Vec<String>) {
+    match shape {
+        egui::Shape::Text(text) => out.push(text.galley.text().to_owned()),
+        egui::Shape::Vec(shapes) => {
+            for shape in shapes {
+                collect_shape_texts_local(shape, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn toggle_theme_method_updates_editor_text_colors() {
+    let mock = mock_with_two_notes();
+    {
+        let mut inner = mock.lock();
+        inner.open = Some(Box::new(|_| {
+            Ok((
+                {
+                    let mut doc = sample_doc("unique editor text");
+                    doc.meta.title = "测试笔记".to_owned();
+                    doc
+                },
+                BlockIdAllocator::new(5),
+            ))
+        }));
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+    let light = render_text_colors(&ctx, &backend, &mut state);
+    let light_color = light
+        .iter()
+        .find(|(text, _)| text == "unique editor text")
+        .map(|(_, color)| *color)
+        .expect("应渲染编辑区正文");
+    state.toggle_theme(&ctx);
+    let dark = render_text_colors(&ctx, &backend, &mut state);
+    let dark_color = dark
+        .iter()
+        .find(|(text, _)| text == "unique editor text")
+        .map(|(_, color)| *color)
+        .expect("应渲染编辑区正文");
+    assert_ne!(
+        light_color, dark_color,
+        "toggle_theme 后编辑区文字颜色应改变"
+    );
+}
+
+#[test]
+fn clicking_theme_button_toggles_theme_and_editor_colors() {
+    use crate::design::Theme;
+    let mock = mock_with_two_notes();
+    {
+        let mut inner = mock.lock();
+        inner.open = Some(Box::new(|_| {
+            Ok((
+                {
+                    let mut doc = sample_doc("unique editor text");
+                    doc.meta.title = "测试笔记".to_owned();
+                    doc
+                },
+                BlockIdAllocator::new(5),
+            ))
+        }));
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend, &mut state);
+    });
+    out.drop_without_applying_deltas();
+    let rect = state
+        .theme_button_rect
+        .expect("应记录主题按钮矩形（图标按钮无文本）");
+    let pos = rect.center();
+    let press = egui::RawInput {
+        events: vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+        ..Default::default()
+    };
+    let out = ctx.run_pass(press, |ctx| render(ctx, &backend, &mut state));
+    out.drop_without_applying_deltas();
+    let release = egui::RawInput {
+        events: vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+        ..Default::default()
+    };
+    let out = ctx.run_pass(release, |ctx| render(ctx, &backend, &mut state));
+    let mut release_colors = Vec::new();
+    for clipped in &out.shapes {
+        collect_text_colors(&clipped.shape, &mut release_colors);
+    }
+    out.drop_without_applying_deltas();
+    assert_eq!(state.theme, Theme::Dark, "点击主题按钮应切到暗色");
+    let dark_color = release_colors
+        .iter()
+        .find(|(text, _)| text == "unique editor text")
+        .map(|(_, color)| *color)
+        .expect("点击帧应渲染编辑区正文");
+    // 再渲染一帧读取编辑区文字颜色
+    let colors = render_text_colors(&ctx, &backend, &mut state);
+    let next_color = colors
+        .iter()
+        .find(|(text, _)| text == "unique editor text")
+        .map(|(_, color)| *color)
+        .expect("应渲染编辑区正文");
+    assert_eq!(dark_color, next_color, "点击帧与下一帧文字颜色应一致");
+    state.toggle_theme(&ctx);
+    let colors = render_text_colors(&ctx, &backend, &mut state);
+    let light_color = colors
+        .iter()
+        .find(|(text, _)| text == "unique editor text")
+        .map(|(_, color)| *color)
+        .expect("应渲染编辑区正文");
+    assert_ne!(dark_color, light_color, "按钮切换后编辑区文字颜色应改变");
+}
+
+#[test]
+fn theme_toggle_recolors_list_item_text_not_only_current_block() {
+    use crate::design::Theme;
+    let mock = mock_with_two_notes();
+    {
+        let mut inner = mock.lock();
+        inner.session = Some(SessionState {
+            theme: "dark".to_owned(),
+            active_note_path: Some(PathBuf::from("/vault/notes/a.md")),
+            ..SessionState::default()
+        });
+        inner.open = Some(Box::new(|_| {
+            let mut doc = sample_doc("placeholder");
+            doc.blocks = vec![
+                Block {
+                    id: BlockId(1),
+                    kind: BlockKind::ListItem {
+                        ordered: false,
+                        indent: 0,
+                        number: 0,
+                    },
+                    text: "inao".to_owned(),
+                },
+                Block {
+                    id: BlockId(2),
+                    kind: BlockKind::Heading(3),
+                    text: "*没有*".to_owned(),
+                },
+            ];
+            Ok((doc, BlockIdAllocator::new(5)))
+        }));
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    assert_eq!(state.theme, Theme::Dark);
+    state.editor.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(2),
+            offset: 2,
+        }),
+        selection: None,
+    });
+    let ctx = egui::Context::default();
+    let dark = render_text_colors(&ctx, &backend, &mut state);
+    let dark_color = dark
+        .iter()
+        .find(|(text, _)| text == "inao")
+        .map(|(_, color)| *color)
+        .expect("暗色应渲染列表文字");
+    state.toggle_theme(&ctx);
+    let light = render_text_colors(&ctx, &backend, &mut state);
+    let light_color = light
+        .iter()
+        .find(|(text, _)| text == "inao")
+        .map(|(_, color)| *color)
+        .expect("亮色应渲染列表文字");
+    assert_ne!(
+        dark_color, light_color,
+        "列表文字颜色应随主题变化，而不是只更新当前块"
+    );
+}
+
+#[test]
+fn search_box_focus_allows_ime() {
+    let host = host();
+    let backend: Arc<dyn Backend> = mock_with_two_notes();
+    let mut state = init(&backend, host.clone());
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend, &mut state);
+    });
+    out.drop_without_applying_deltas();
+    ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("karst_search")));
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend, &mut state);
+    });
+    out.drop_without_applying_deltas();
+    assert!(state.search_focused, "搜索框应持有焦点");
+    assert!(!state.editor.is_focused(), "编辑器不应抢占搜索框焦点");
+    assert_eq!(
+        *host.ime_allowed.lock().expect("锁可用"),
+        Some(true),
+        "搜索框聚焦时必须允许 IME，才能输入中文"
+    );
+}
+#[test]
+fn editing_heading_updates_sidebar_title_live() {
+    let mock = mock_with_two_notes();
+    {
+        let mut inner = mock.lock();
+        inner.note_list[0].title = "旧标题".to_owned();
+        inner.open = Some(Box::new(|_| {
+            let mut doc = sample_doc("");
+            doc.blocks = vec![Block {
+                id: BlockId(1),
+                kind: BlockKind::Heading(1),
+                text: "初始标题".to_owned(),
+            }];
+            Ok((doc, BlockIdAllocator::new(5)))
+        }));
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend, &mut state);
+    });
+    out.drop_without_applying_deltas();
+    assert_eq!(state.note_list[0].title, "初始标题");
+
+    let block = state.editor.document().blocks[0].id;
+    let len = state.editor.document().blocks[0].text.chars().count();
+    state
+        .editor
+        .apply_batch(vec![Command::InsertText {
+            at: Cursor { block, offset: len },
+            text: "改".to_owned(),
+        }])
+        .unwrap();
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend, &mut state);
+    });
+    let mut texts = Vec::new();
+    for clipped in &out.shapes {
+        collect_shape_texts_local(&clipped.shape, &mut texts);
+    }
+    out.drop_without_applying_deltas();
+    assert_eq!(state.note_list[0].title, "初始标题改");
+    assert!(
+        texts.iter().filter(|text| *text == "初始标题改").count() >= 2,
+        "编辑 H1 后顶栏与左侧列表都应显示新标题: {texts:?}"
+    );
+}
+
+#[test]
+fn untitled_note_uses_first_heading_as_title() {
+    let mock = mock_with_two_notes();
+    {
+        let mut inner = mock.lock();
+        inner.note_list[0].title.clear();
+        inner.open = Some(Box::new(|_| {
+            let mut doc = sample_doc("");
+            doc.blocks = vec![Block {
+                id: BlockId(1),
+                kind: BlockKind::Heading(1),
+                text: "Karst Markdown 编辑器设计规范".to_owned(),
+            }];
+            Ok((doc, BlockIdAllocator::new(5)))
+        }));
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend, &mut state);
+    });
+    let mut texts = Vec::new();
+    for clipped in &out.shapes {
+        collect_shape_texts_local(&clipped.shape, &mut texts);
+    }
+    out.drop_without_applying_deltas();
+    assert!(
+        texts
+            .iter()
+            .any(|text| text == "Karst Markdown 编辑器设计规范"),
+        "frontmatter title 缺失时顶栏/侧栏应使用首个 Heading: {texts:?}"
+    );
+}

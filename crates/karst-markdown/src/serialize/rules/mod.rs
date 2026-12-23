@@ -1,0 +1,26 @@
+//! 块级序列化规则：一种块类型一个模块，`block_markdown` 只负责调度。
+
+use karst_core::{Block, BlockKind};
+
+pub(crate) mod code_block;
+pub(crate) mod divider;
+pub(crate) mod heading;
+pub(crate) mod list;
+pub(crate) mod paragraph;
+pub(crate) mod quote;
+pub(crate) mod table;
+
+/// 单个块的 Markdown 文本（不含块尾换行）。
+pub(crate) fn block_markdown(block: &Block, list_number: Option<u64>) -> String {
+    match &block.kind {
+        BlockKind::Paragraph => paragraph::markdown(block),
+        BlockKind::Heading(level) => heading::markdown(block, *level),
+        BlockKind::ListItem {
+            ordered, indent, ..
+        } => list::markdown(block, *ordered, *indent, list_number),
+        BlockKind::CodeBlock { lang } => code_block::markdown(block, lang.as_deref()),
+        BlockKind::Quote => quote::markdown(block),
+        BlockKind::Divider => divider::markdown(),
+        BlockKind::Table => table::markdown(block),
+    }
+}

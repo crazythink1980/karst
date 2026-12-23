@@ -1,0 +1,129 @@
+//! `karst-ui`：单栏编辑界面、侧边栏、搜索、自动保存、冲突处理与界面状态。
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use karst_core::{EditorSelectionSnapshot, NoteId, NoteSummary, SearchHit};
+use karst_editor_egui::EditorView;
+use karst_editor_egui::WindowHost;
+
+use crate::backend::Intent;
+use crate::design::{DesignTokens, Theme};
+
+mod actions;
+mod format;
+mod init;
+mod persistence;
+mod render;
+mod shortcuts;
+mod sidebar;
+
+#[cfg(test)]
+mod tests;
+
+pub use init::{init, init_async};
+pub use render::render;
+
+/// MVP 单窗口固定 window-id（多窗口见 DESIGN.md §6.2 之后里程碑）。
+pub const WINDOW_ID: &str = "main";
+
+/// 搜索防抖时长（毫秒）
+pub const SEARCH_DEBOUNCE_MS: u64 = 300;
+/// 自动保存防抖时长
+pub const AUTO_SAVE_DEBOUNCE: Duration = Duration::from_millis(800);
+/// 自动保存失败后的重试退避
+pub const AUTO_SAVE_RETRY_DELAY: Duration = Duration::from_secs(5);
+/// 笔记列表行高
+const NOTE_ROW_HEIGHT: f32 = 48.0;
+/// 最近文档 EditorView 缓存容量（含撤销栈/滚动位置）
+const NOTE_CACHE_CAPACITY: usize = 4;
+
+/// 提示（M1 默认静默保存；保留给后续提示使用）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Toast {
+    pub message: String,
+    pub level: ToastLevel,
+    pub created_at: Instant,
+}
+
+/// Toast 级别（M2.5）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToastLevel {
+    Info,
+    Warn,
+    Error,
+}
+
+/// 外部修改未解决时的冲突状态。存在冲突时禁止自动保存、Ctrl+S、切换笔记与关闭 flush。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConflictState {
+    pub note_id: NoteId,
+    pub disk_path: PathBuf,
+    pub reason: String,
+    /// true 表示冲突来自外部删除；A 将关闭当前笔记而不是重载文件。
+    pub is_deleted: bool,
+}
+
+/// M2 界面状态（M1 字段 + 侧边栏/搜索/自动保存）。
+pub struct UiState {
+    pub editor: EditorView,
+    /// 当前主题（M2.5）
+    pub theme: Theme,
+    /// 当前主题派生的设计 token
+    pub tokens: DesignTokens,
+    /// 本帧已应用到 egui 的主题（用于切换检测）
+    applied_theme: Option<Theme>,
+    pub current_note_path: Option<PathBuf>,
+    pub current_note_id: Option<NoteId>,
+    pub error_message: Option<String>,
+    pub toast: Option<Toast>,
+    /// 当前笔记与磁盘版本的未解决冲突
+    pub conflict: Option<ConflictState>,
+    window_host: Arc<dyn WindowHost>,
+    dirty: bool,
+    /// 笔记列表（`init` 时 `list_notes`；`NoteList` 事件刷新）
+    pub note_list: Vec<NoteSummary>,
+    /// 侧边栏宽度（session 恢复初始值；每帧从 `SidePanel` 实际宽度更新）
+    pub sidebar_width: f32,
+    /// 搜索框内容
+    pub search_query: String,
+    /// 搜索结果；`None` 表示显示笔记列表
+    pub search_results: Option<Vec<SearchHit>>,
+    /// 下一个搜索请求 id（单调递增）
+    pub next_search_request_id: u64,
+    /// 当前等待中的搜索请求 id；过期结果直接丢弃
+    pub pending_search_request_id: Option<u64>,
+    /// 搜索防抖 deadline（帧检查）
+    pub search_deadline: Option<Instant>,
+    /// 搜索框本帧是否持有焦点（IME 允许状态需要，见 render 末尾）
+    pub search_focused: bool,
+    /// 顶栏主题按钮矩形（测试定位用）
+    theme_button_rect: Option<egui::Rect>,
+    /// 搜索框矩形（逻辑像素，供 IME 候选窗定位）
+    search_ime_rect: Option<egui::Rect>,
+    /// 标签筛选（运行期状态，不持久化）
+    pub tags_filter: Vec<String>,
+    /// 最后一次文档变更时刻（供 shell 的自动保存定时器读；`auto_save` 成功后清）
+    pub last_doc_changed: Option<Instant>,
+    /// 自动保存失败后的重试 deadline
+    pub auto_save_retry_at: Option<Instant>,
+    /// 最近一次后台 `submit` 记录（测试观察用）
+    pub(crate) submitted: Vec<Intent>,
+    /// 当前文档派生标题缓存（文档 revision + 标题）；避免每帧解析首个块。
+    derived_title_cache: Option<(u64, String)>,
+    /// 最近文档缓存（LRU，保留 EditorView 撤销栈/滚动位置与未保存标记）。
+    note_cache: Vec<(PathBuf, EditorView, bool)>,
+    /// 等待后台打开结果的请求。
+    pending_open: Option<PendingOpen>,
+    /// 后台打开请求 id（单调递增）。
+    next_open_request_id: u64,
+    /// 异步初始化时待笔记加载完成后恢复的光标/选区。
+    pending_restore_cursor: Option<EditorSelectionSnapshot>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PendingOpen {
+    request_id: u64,
+    path: PathBuf,
+}
