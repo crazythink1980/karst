@@ -13,6 +13,8 @@
 - `未实现`：只有设计，无代码。
 - `待验证`：设计依赖某个外部事实（crate 是否存在/版本/API/平台能力），实现前必须先确认。
 
+> **2026-12-25 复审**：新增 **M5.5 UI 补全与设计收口**（新建/删除/重命名笔记、标签与属性、设置等），并将“剪藏内容 AI 优化排版建议”纳入 M7 首个垂直场景。详见 [PROJECT-REVIEW-2026-12-25.md](PROJECT-REVIEW-2026-12-25.md) 与 [ROADMAP.md](ROADMAP.md)。
+
 > **当前状态（2026-12-24）**：M0–M2.5、M2.6 工程收敛、M3 前置整改、**M3a（任务列表 + Callout）**、**M3b（图片 + 附件）**、**M4 核心（高亮/上下标、脚注、引用式链接/自动链接、HTML 粘贴）** 与 **M5 编辑体验（数学降级、Wikilink 解析/跳转/补全、命令面板、导航与跨块选区/鼠标拖选/双击选词、孤儿附件清理、AiProposal 类型）** 已完成；9 个产品 crate 已实现（`karst-core`/`karst-markdown`/`karst-editor`/`karst-editor-egui`/`karst-vault`/`karst-index`/`karst-ui`/`karst-shell`/`karst-app`），`karst-clipper`/`karst-ai`/`karst-sync` 仍为空壳；另有基准工具 crate `karst-bench`。全工作区 **689 个测试**通过，`cargo fmt --all -- --check` 与 `cargo clippy --offline --workspace --all-targets -- -D warnings` 通过。
 >
 > 工程收敛包含：Markdown 解析/序列化抽离为 `karst-markdown`；单写线程、缓冲 journal、异步打开/保存、最近文档 LRU、`StartupGate`；视口懒布局与 O(n) 布局缓存更新；测试与生产代码分离；超大模块目录化；Markdown 扩展结构闭环（块/行内能力、解析与序列化规则、渲染分发、扩展清单）。M3 前置整改已完成：Git 基线 + CI 门禁、`karst-app` 模块拆分、UOS/Deepin 默认 glow + wgpu display_handle 注入、性能基准骨架与 [BENCH-BASELINE.md](BENCH-BASELINE.md)。M3a 已实现任务列表（`ListItem.checked`、checkbox 渲染/点击、`SetListItemChecked`）与 Callout（`Quote.callout` 5 种类型）；M3b 已实现 `BlockKind::Image { url, alt }`、行内 `InlineImage` 元数据、内容寻址附件（`store_attachment`，SHA-256）、本地 PNG/JPEG 纹理渲染/占位、拖放与剪贴板图片粘贴（剪贴板走 egui-winit `Event::PasteImage`；Linux Wayland 文件拖放由 `karst-shell` 的 `wayland_dnd` 桥接补齐；行内图片当前渲染 alt 文本 + 灰色揭示）。M4 核心已实现高亮 `==text==`、上标/下标、脚注定义块 `BlockKind::FootnoteDef` 与引用后处理、引用式链接后处理与定义行保留、自动链接/多反引号渲染测试，以及 HTML→Markdown 粘贴转换；M5 已实现数学块/行内数学降级显示、Wikilink 解析/渲染/点击跳转/`[[` 补全、`Ctrl/Cmd+P` 命令面板、Home/End、Ctrl/Cmd+A、Shift+方向键、跨块鼠标拖选/双击选词与跨块复制/删除、块级选区高亮、孤儿附件确认清理、`AiProposal` 纯类型、轻量代码块语法高亮与脚注点击跳转/返回；远程图片 opt-in/本地缓存、脚注定义前缀编辑、表格单元格编辑/基准场景等仍待后续。文档索引见 [README.md](README.md)；最新评审见 [PROJECT-REVIEW-2026-12.md](PROJECT-REVIEW-2026-12.md)，后续里程碑见 [ROADMAP.md](ROADMAP.md)；历史 M2/M2.5 报告已归档到 `docs/archive/`。
@@ -1259,9 +1261,9 @@ pub struct DiffHunk {
 
 | 快捷键（Ctrl/Cmd 同义） | 动作 | 归属 | 说明 |
 | --- | --- | --- | --- |
-| `Ctrl/Cmd + K` | 打开/关闭命令面板 | `karst-ui` | 浮层输入框接管键盘，`Esc` 关闭 |
+| `Ctrl/Cmd + P` | 打开/关闭命令面板 | `karst-ui` | M5 已实现；浮层输入框接管键盘，`Esc` 关闭（`Ctrl/Cmd+K` 保留给编辑器链接快捷键） |
 | `Ctrl/Cmd + S` | 立即保存当前笔记（触发一次自动保存流程） | `karst-ui` → `Backend` | 不等防抖；写盘 + 清 journal 按 §10.3 |
-| `Ctrl/Cmd + N` | 新建笔记并打开 | `karst-ui` → `Backend` | 新 NoteId；空 Paragraph 块 |
+| `Ctrl/Cmd + N` | 新建笔记并打开 | `karst-ui` → `Backend` | 计划 M5.5；新 NoteId、frontmatter 与空 Paragraph 块 |
 | `Ctrl/Cmd + \` | 切换侧边栏（笔记列表）显隐 | `karst-ui` | VS Code 风格；侧栏开合状态写 session（防抖 1s） |
 | `Ctrl/Cmd + Shift + \` | 切换右侧面板（AI/大纲）显隐 | `karst-ui` | 与侧边栏对称；开合状态写 session（防抖 1s） |
 | `Ctrl/Cmd + Z` | 撤销 | `karst-editor-egui::EditorView::undo` | 仅编辑区焦点；IME composing 期间不触发（§9.3） |

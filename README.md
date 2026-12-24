@@ -7,7 +7,7 @@ Karst 是一个本地优先的 Rust 桌面 Markdown 笔记应用：文件系统�
 - 9 个 crate 已实现：`karst-core`、`karst-markdown`、`karst-editor`、`karst-editor-egui`、`karst-vault`、`karst-index`、`karst-ui`、`karst-shell`、`karst-app`。
 - `karst-clipper`、`karst-ai`、`karst-sync` 为后续里程碑的预留空壳。
 - 全工作区 **689 个测试**通过；`scripts/ci.sh`（fmt/clippy/test）与 GitHub Actions 门禁已建立；性能基线见 [docs/BENCH-BASELINE.md](docs/BENCH-BASELINE.md)。
-- 已完成 M0–M2.5 功能、工程收敛（IO 异步化、渲染性能优化、模块拆分、测试分离、Markdown 扩展结构闭环）、M3 前置整改、M3a（任务列表 + Callout）、M3b（图片 + 附件）、M4 核心（高亮/上下标、脚注、引用式链接/自动链接、HTML 粘贴）与 M5 后续（数学/Wikilink、命令面板、跨块选区、孤儿附件清理、AiProposal 类型、轻量代码语法高亮、脚注跳转/返回）。后续计划见 [docs/ROADMAP.md](docs/ROADMAP.md)。
+- 已完成 M0–M2.5 功能、工程收敛（IO 异步化、渲染性能优化、模块拆分、测试分离、Markdown 扩展结构闭环）、M3 前置整改、M3a（任务列表 + Callout）、M3b（图片 + 附件）、M4 核心（高亮/上下标、脚注、引用式链接/自动链接、HTML 粘贴）与 M5 后续（数学/Wikilink、命令面板、跨块选区、孤儿附件清理、AiProposal 类型、轻量代码语法高亮、脚注跳转/返回）。后续计划见 [docs/ROADMAP.md](docs/ROADMAP.md)：**M5.5 将补齐新建/删除/重命名笔记、标签与属性、设置等 UI 产品闭环**；M7 AI 确认层首先落地“剪藏内容优化排版建议”。
 
 ## 快速开始
 
@@ -45,7 +45,8 @@ cargo bench --offline -p karst-bench --bench baseline
 从 [docs/README.md](docs/README.md) 开始阅读：
 
 - [设计文档](docs/DESIGN.md) — 架构、数据模型、命令模型、持久化与里程碑契约
-- [项目评审（2026-12）](docs/PROJECT-REVIEW-2026-12.md) — 最新整体评审与改进建议
+- [项目复审（2026-12-25）](docs/PROJECT-REVIEW-2026-12-25.md) — 最新整体评审：UI 补全、剪藏+AI 排版建议与里程碑调整
+- [项目评审（2026-12）](docs/PROJECT-REVIEW-2026-12.md) — 初次评审与历史整改记录
 - [路线图](docs/ROADMAP.md) — 新的里程碑计划
 - [UI 设计规范](docs/DESIGN-UI.md)
 - [Markdown 编辑器规范](docs/MARKDOWN-EDITOR-SPEC.md)

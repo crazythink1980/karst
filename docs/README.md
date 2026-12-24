@@ -7,8 +7,9 @@
 | 文档 | 作用 | 维护时机 |
 | --- | --- | --- |
 | [DESIGN.md](DESIGN.md) | 架构主文档：crate 边界、数据模型、命令模型、持久化、索引、线程/窗口设计 | 架构或契约变更时 |
-| [PROJECT-REVIEW-2026-12.md](PROJECT-REVIEW-2026-12.md) | 2026-12 整体评审：代码、性能、可扩展性、可维护性与风险 | 每次大阶段结束后 |
-| [ROADMAP.md](ROADMAP.md) | 新的里程碑计划与验收标准（M3a/M3b 已完成；取代旧文档中的 M3–M6 排期） | 里程碑调整时 |
+| [PROJECT-REVIEW-2026-12-25.md](PROJECT-REVIEW-2026-12-25.md) | 2026-12-25 复审：当前状态、UI 缺口、剪藏+AI 排版建议与里程碑调整 | 每次大阶段结束后 |
+| [PROJECT-REVIEW-2026-12.md](PROJECT-REVIEW-2026-12.md) | 2026-12 初次整体评审（历史基线，保留发现与整改记录） | 已归档性质，不再更新 |
+| [ROADMAP.md](ROADMAP.md) | 当前里程碑计划与验收标准（2026-12-25 复审版：新增 M5.5 UI 补全，M6/M7 含剪藏与 AI 排版建议；取代旧文档中的 M3–M6 排期） | 里程碑调整时 |
 | [BENCH-BASELINE.md](BENCH-BASELINE.md) | 性能基线（4 个场景）与回归对比方法 | 每次基准运行后 |
 | [DESIGN-UI.md](DESIGN-UI.md) | UI 设计规范：token、组件、主题、行内揭示 | UI 规范变更时 |
 | [MARKDOWN-EDITOR-SPEC.md](MARKDOWN-EDITOR-SPEC.md) | Markdown 语法矩阵、交互与渲染规范 | 接入新语法前 |
@@ -28,7 +29,7 @@
 
 历史报告中的测试数量、文件路径和结论只代表当时状态；例如 M2 报告中的 397–543 个测试已不代表当前门禁（当前为 689 个）。
 
-## 当前基线（2026-12-24）
+## 当前基线（2026-12-25 复审）
 
 - 已实现产品 crate（9）：`karst-core`、`karst-markdown`、`karst-editor`、`karst-editor-egui`、`karst-vault`、`karst-index`、`karst-ui`、`karst-shell`、`karst-app`；另有基准工具 crate `karst-bench`。
 - 空壳（3）：`karst-clipper`、`karst-ai`、`karst-sync`。
@@ -37,7 +38,7 @@
 - M3a 已完成：任务列表（`checked`、checkbox 交互、`SetListItemChecked`）与 Callout（5 种核心类型）。
 - M3b 已完成：独立图片块与行内图片 run、内容寻址附件（SHA-256）、本地 PNG/JPEG 纹理渲染与缺失/远程占位、拖放与剪贴板图片粘贴（剪贴板走 egui-winit `Event::PasteImage`；Wayland 拖放由 `karst-shell` 原生桥接补齐）；行内图片当前渲染 alt 文本 + 灰色揭示（行内位图绘制留待后续）。
 - M4 核心已完成：高亮 `==text==`（`Ctrl/Cmd+Shift+H`）、上标/下标、脚注定义块与脚注引用、引用式链接/自动链接/多反引号渲染、HTML→Markdown 粘贴转换（含系统 HTML 剪贴板读取）；`ParseOptions` 矩阵更新。远程图片 opt-in/本地缓存与脚注点击跳转待后续。
-- M5 进行中（仅剩表格单元格编辑与启动/滚动基准场景）：数学块/行内数学降级显示、Wikilink 解析/渲染/点击跳转/`[[` 自动补全、`Ctrl/Cmd+P` 命令面板、Home/End、Ctrl/Cmd+A、Shift+方向键、跨块鼠标拖选/双击选词与跨块复制/删除、块级选区高亮、孤儿附件确认清理、`AiProposal` 纯类型、轻量代码块语法高亮（自包含词法分析，替代离线不可用的 syntect）已完成；脚注引用点击跳转与 `Alt+Left` 返回也已实现。
+- M5 收尾（仅剩表格单元格编辑与启动/滚动基准场景）；M5.5 UI 补全与设计收口为新增计划（新建/删除/重命名笔记、标签与属性、设置、对话框与交互测试）；M6 剪藏桥与 M7 AI 确认层计划包含“先落盘、AI 异步给出剪藏排版建议、用户确认后应用”。数学块/行内数学降级显示、Wikilink 解析/渲染/点击跳转/`[[` 自动补全、`Ctrl/Cmd+P` 命令面板、Home/End、Ctrl/Cmd+A、Shift+方向键、跨块鼠标拖选/双击选词与跨块复制/删除、块级选区高亮、孤儿附件确认清理、`AiProposal` 纯类型、轻量代码块语法高亮（自包含词法分析，替代离线不可用的 syntect）已完成；脚注引用点击跳转与 `Alt+Left` 返回也已实现。
 
 ## 文档维护约定
 
