@@ -36,6 +36,8 @@ struct MockInner {
     defer_open: bool,
     vault_root: Option<PathBuf>,
     stored_attachments: Vec<(Vec<u8>, String)>,
+    orphan_attachments: Vec<PathBuf>,
+    deleted_attachments: Vec<PathBuf>,
 }
 
 struct MockBackend {
@@ -174,6 +176,17 @@ impl Backend for MockBackend {
             .stored_attachments
             .push((bytes.to_vec(), ext.to_owned()));
         Ok(PathBuf::from(format!("attachments/hash.{ext}")))
+    }
+    fn list_orphan_attachments(&self) -> Result<Vec<PathBuf>, UiError> {
+        let mut guard = self.lock();
+        guard.calls.push("list_orphan_attachments");
+        Ok(guard.orphan_attachments.clone())
+    }
+    fn delete_attachments(&self, paths: &[PathBuf]) -> Result<usize, UiError> {
+        let mut guard = self.lock();
+        guard.calls.push("delete_attachments");
+        guard.deleted_attachments.extend(paths.iter().cloned());
+        Ok(paths.len())
     }
 }
 
@@ -2547,4 +2560,153 @@ fn command_palette_opens_with_ctrl_p_and_runs_filtered_command() {
     out.drop_without_applying_deltas();
     assert_ne!(state.theme, before, "过滤后 Enter 应执行切换主题");
     assert!(!state.palette_open, "执行命令后应关闭命令面板");
+}
+
+#[test]
+fn open_wikilink_switches_to_matching_note_title() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state
+        .open_wikilink(&backend, "笔记乙")
+        .expect("应找到匹配标题的笔记");
+    assert_eq!(
+        state.current_note_path.as_deref(),
+        Some(Path::new("/vault/notes/b.md"))
+    );
+    assert!(state.open_wikilink(&backend, "不存在的笔记").is_err());
+}
+
+#[test]
+fn orphan_attachment_palette_command_scans_and_confirm_deletes() {
+    let mock = Arc::new(MockBackend::new());
+    {
+        let mut inner = mock.lock();
+        inner.vault_root = Some(PathBuf::from("/vault"));
+        inner.session = Some(SessionState {
+            active_note_path: Some(PathBuf::from("/vault/notes/a.md")),
+            ..SessionState::default()
+        });
+        inner.open = Some(Box::new(|_path: &Path| {
+            Ok((sample_doc(""), BlockIdAllocator::new(5)))
+        }));
+        inner.orphan_attachments = vec![
+            PathBuf::from("attachments/orphan1.png"),
+            PathBuf::from("attachments/orphan2.png"),
+        ];
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.palette_open = true;
+    state.palette_query = "孤儿".to_owned();
+    state.palette_selected = 0;
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert_eq!(
+        state.orphan_attachments.as_deref(),
+        Some(
+            [
+                PathBuf::from("attachments/orphan1.png"),
+                PathBuf::from("attachments/orphan2.png")
+            ]
+            .as_slice()
+        )
+    );
+    assert!(
+        mock.lock().calls.contains(&"list_orphan_attachments"),
+        "应调用后端扫描孤儿附件"
+    );
+
+    crate::state::attachments::confirm_orphan_cleanup(&backend, &mut state);
+    assert!(state.orphan_attachments.is_none());
+    assert_eq!(mock.lock().deleted_attachments.len(), 2);
+}
+
+#[test]
+fn wikilink_completion_popup_accepts_enter() {
+    let mock = Arc::new(MockBackend::new());
+    {
+        let mut inner = mock.lock();
+        inner.session = Some(SessionState {
+            active_note_path: Some(PathBuf::from("/vault/notes/a.md")),
+            ..SessionState::default()
+        });
+        inner.open = Some(Box::new(|_path: &Path| {
+            Ok((sample_doc("[[笔"), BlockIdAllocator::new(5)))
+        }));
+        inner.note_list = vec![
+            NoteSummary {
+                id: NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap(),
+                title: "笔记甲".to_owned(),
+                path: PathBuf::from("/vault/notes/a.md"),
+                updated: karst_core::parse_rfc3339_utc("2026-12-19T15:00:00Z").unwrap(),
+                tags: Vec::new(),
+            },
+            NoteSummary {
+                id: NoteId::parse("11111111111111111111111111111111").unwrap(),
+                title: "笔记乙".to_owned(),
+                path: PathBuf::from("/vault/notes/b.md"),
+                updated: karst_core::parse_rfc3339_utc("2026-12-19T14:00:00Z").unwrap(),
+                tags: Vec::new(),
+            },
+        ];
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend, &mut state);
+    });
+    out.drop_without_applying_deltas();
+    ctx.memory_mut(|m| m.request_focus(egui::Id::unique("karst_editor")));
+    let out = ctx.run_pass(
+        egui::RawInput {
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    state.editor.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(1),
+            offset: 3,
+        }),
+        selection: None,
+    });
+    state.refresh_wikilink_suggestions();
+    assert_eq!(state.wikilink_suggestions, vec!["笔记乙"]);
+    assert!(state.wikilink_popup_open);
+
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert_eq!(state.editor.document().blocks[0].text, "[[笔记乙]]");
+    assert!(!state.wikilink_popup_open);
 }

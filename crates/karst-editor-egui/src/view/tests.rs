@@ -2466,3 +2466,50 @@ fn home_end_shift_arrows_and_ctrl_a_selection() {
     assert_eq!(v.document().blocks[0].text, "");
     assert!(v.cursor().selection.is_none());
 }
+
+#[test]
+fn word_range_and_wikilink_target_helpers() {
+    assert_eq!(super::hit_test::word_range_at("hello world", 2), (0, 5));
+    assert_eq!(super::hit_test::word_range_at("hello world", 5), (0, 5));
+    assert_eq!(super::hit_test::word_range_at("汉字 test", 1), (0, 2));
+    let block = Block {
+        id: BlockId(1),
+        kind: BlockKind::Paragraph,
+        text: "see [[Note Name|Display]] end".to_owned(),
+    };
+    let offset = block.text.find("Display").unwrap() + 2;
+    assert_eq!(
+        super::hit_test::wikilink_target_at(&block, offset).as_deref(),
+        Some("Note Name")
+    );
+    let block = Block {
+        id: BlockId(2),
+        kind: BlockKind::Paragraph,
+        text: "[[Page]]".to_owned(),
+    };
+    assert_eq!(
+        super::hit_test::wikilink_target_at(&block, 3).as_deref(),
+        Some("Page")
+    );
+}
+
+#[test]
+fn complete_wikilink_replaces_open_query_and_moves_cursor() {
+    let mut v = view(vec![para(1, "hi [[No")]);
+    v.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(1),
+            offset: 7,
+        }),
+        selection: None,
+    });
+    assert!(v.complete_wikilink("Note"));
+    assert_eq!(v.document().blocks[0].text, "hi [[Note]]");
+    assert_eq!(
+        v.cursor().cursor,
+        Some(Cursor {
+            block: BlockId(1),
+            offset: 11
+        })
+    );
+}

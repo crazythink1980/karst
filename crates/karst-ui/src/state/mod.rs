@@ -12,6 +12,7 @@ use crate::backend::Intent;
 use crate::design::{DesignTokens, Theme};
 
 mod actions;
+mod attachments;
 mod format;
 mod init;
 mod palette;
@@ -19,6 +20,7 @@ mod persistence;
 mod render;
 mod shortcuts;
 mod sidebar;
+mod wikilink;
 
 #[cfg(test)]
 mod tests;
@@ -128,6 +130,12 @@ pub struct UiState {
     pub(crate) palette_query: String,
     pub(crate) palette_selected: usize,
     palette_needs_focus: bool,
+    /// 待确认删除的孤儿附件（相对 vault 路径）；`None` 表示无弹窗。
+    pub(crate) orphan_attachments: Option<Vec<PathBuf>>,
+    /// Wikilink 补全候选（M5）。
+    pub(crate) wikilink_suggestions: Vec<String>,
+    pub(crate) wikilink_selected: usize,
+    pub(crate) wikilink_popup_open: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

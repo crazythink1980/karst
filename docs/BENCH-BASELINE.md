@@ -148,3 +148,5 @@ M5 第一批（数学降级、Wikilink、命令面板、Home/End/Ctrl+A/Shift+�
 | 搜索 <3 字符 | 2.96 ms | 2.24 ms | 3.10 ms | 3.15 ms | 同上 |
 
 已做优化：`block_cmark_options` 不再启用 `ENABLE_MATH`/`ENABLE_WIKILINKS`（行内语法只需在渲染路径解析，块解析保留源码即可），避免 10k 块块级解析阶段增加扫描。后续需在稳定负载下（或 CI 固定 runner）复测 M5 基准，并补充启动耗时/滚动重排场景。
+
+> M5 后续（跨块鼠标拖选/双击选词、Wikilink 补全跳转、孤儿附件清理、AiProposal 类型）不改变上述 4 个基线场景的代码路径；未重新记录数值。

@@ -1,6 +1,6 @@
 //! 可见块绘制、选区/光标/preedit 与交互。
 
-use karst_core::{BlockId, BlockKind, EditorSelectionSnapshot, Selection};
+use karst_core::{BlockId, BlockKind, Cursor, EditorSelectionSnapshot, Selection};
 use karst_editor::{LayoutCache, Viewport};
 
 use crate::measurer::layout_galley;
@@ -97,18 +97,72 @@ impl EditorView {
                         active_before,
                         ui.ctx(),
                     ) {
-                        if !clicked_is_active {
-                            // 点击非当前块：激活该块（下一次布局后显示源码），不做拖选。
+                        if response.double_clicked() {
+                            // 双击选词（同一块内）。
+                            if let Some(block) = self.block_by_id(c.block) {
+                                let (lo, hi) =
+                                    super::hit_test::word_range_at(&block.text, c.offset);
+                                if lo < hi {
+                                    let anchor = Cursor {
+                                        block: c.block,
+                                        offset: lo,
+                                    };
+                                    let focus = Cursor {
+                                        block: c.block,
+                                        offset: hi,
+                                    };
+                                    let snapshot = EditorSelectionSnapshot {
+                                        cursor: Some(focus),
+                                        selection: Some(Selection { anchor, focus }),
+                                    };
+                                    if self.session.cursor() != &snapshot {
+                                        self.session.set_cursor(snapshot);
+                                        output.cursor_moved = true;
+                                    }
+                                }
+                            }
                             self.pointer_anchor = None;
                             self.pointer_gesture_consumed = true;
-                            self.table_edit_source = clicked_is_table.then_some(c.block);
+                        } else if response.dragged()
+                            && let Some(anchor) = self.pointer_anchor
+                        {
+                            // 跨块拖选：允许焦点块与 anchor 不同（渲染态命中已映射回源码偏移）。
+                            let selection = if anchor == c {
+                                None
+                            } else {
+                                Some(Selection { anchor, focus: c })
+                            };
                             let snapshot = EditorSelectionSnapshot {
                                 cursor: Some(c),
-                                selection: None,
+                                selection,
                             };
                             if self.session.cursor() != &snapshot {
                                 self.session.set_cursor(snapshot);
                                 output.cursor_moved = true;
+                            }
+                        } else if !clicked_is_active {
+                            // 点击非当前块：Wikilink 跳转或激活该块（下次布局显示源码）。
+                            let wikilink = if response.clicked() {
+                                self.block_by_id(c.block).and_then(|block| {
+                                    super::hit_test::wikilink_target_at(block, c.offset)
+                                })
+                            } else {
+                                None
+                            };
+                            self.pointer_anchor = None;
+                            self.pointer_gesture_consumed = true;
+                            if let Some(target) = wikilink {
+                                self.wikilink_request = Some(target);
+                            } else {
+                                self.table_edit_source = clicked_is_table.then_some(c.block);
+                                let snapshot = EditorSelectionSnapshot {
+                                    cursor: Some(c),
+                                    selection: None,
+                                };
+                                if self.session.cursor() != &snapshot {
+                                    self.session.set_cursor(snapshot);
+                                    output.cursor_moved = true;
+                                }
                             }
                         } else if self.pointer_anchor.is_none() || response.clicked() {
                             if !self.is_table_block(c.block) {
@@ -118,23 +172,6 @@ impl EditorView {
                             let snapshot = EditorSelectionSnapshot {
                                 cursor: Some(c),
                                 selection: None,
-                            };
-                            if self.session.cursor() != &snapshot {
-                                self.session.set_cursor(snapshot);
-                                output.cursor_moved = true;
-                            }
-                        } else if response.dragged()
-                            && let Some(anchor) = self.pointer_anchor
-                            && anchor.block == c.block
-                        {
-                            let selection = if anchor == c {
-                                None
-                            } else {
-                                Some(Selection { anchor, focus: c })
-                            };
-                            let snapshot = EditorSelectionSnapshot {
-                                cursor: Some(c),
-                                selection,
                             };
                             if self.session.cursor() != &snapshot {
                                 self.session.set_cursor(snapshot);
@@ -292,9 +329,13 @@ impl EditorView {
         }
 
         // 光标 + IME preedit + 候选框锚点
-        if self.focused
-            && let Some(caret) = self.caret_rect(&snapshot, content_rect, text_left, ui.ctx())
-        {
+        let caret_rect = if self.focused {
+            self.caret_rect(&snapshot, content_rect, text_left, ui.ctx())
+        } else {
+            None
+        };
+        self.last_caret_rect = caret_rect;
+        if let Some(caret) = caret_rect {
             if scroll_to_cursor {
                 // 键盘输入/回车后立即跟随，避免编辑时先动画滚动、光标短暂不可见。
                 ui.scroll_to_rect_animation(caret, None, egui::style::ScrollAnimation::none());

@@ -97,6 +97,10 @@ pub struct EditorView {
     attachment_root: Option<PathBuf>,
     /// 图片 URL → 解码纹理/失败状态缓存。
     image_cache: HashMap<String, image::ImageState>,
+    /// 点击非当前块中的 Wikilink 时暂存的跳转目标（由 karst-ui 取走并切换笔记）。
+    wikilink_request: Option<String>,
+    /// 上一次绘制时的光标屏幕矩形（供命令面板/Wikilink 补全弹窗定位）。
+    last_caret_rect: Option<egui::Rect>,
     /// 正在以源码方式编辑的表格块。
     ///
     /// 表格默认渲染为网格；只有用户点击表格、按 Enter 或开始输入时才进入源码编辑，
@@ -144,6 +148,8 @@ impl EditorView {
             cached_list_markers: HashMap::new(),
             attachment_root: None,
             image_cache: HashMap::new(),
+            wikilink_request: None,
+            last_caret_rect: None,
             table_edit_source: None,
         }
     }
@@ -237,6 +243,16 @@ impl EditorView {
     /// 下一帧请求编辑区键盘焦点（M2.5：主题按钮等不打断写作）。
     pub fn request_focus(&mut self) {
         self.request_initial_focus = true;
+    }
+
+    /// 取走本帧点击 Wikilink 产生的跳转目标（`karst-ui` 负责按标题切换笔记）。
+    pub fn take_wikilink_request(&mut self) -> Option<String> {
+        self.wikilink_request.take()
+    }
+
+    /// 上一次绘制时的光标屏幕矩形（用于弹窗定位）。
+    pub fn caret_screen_rect(&self) -> Option<egui::Rect> {
+        self.last_caret_rect
     }
 
     pub fn render_style(&self) -> &RenderStyle {

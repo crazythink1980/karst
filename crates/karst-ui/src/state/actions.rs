@@ -595,6 +595,35 @@ impl UiState {
         self.search_deadline = None;
     }
 
+    /// 刷新 Wikilink 补全候选（render 开头调用；测试可直接调用）。
+    pub(crate) fn refresh_wikilink_suggestions(&mut self) {
+        super::wikilink::refresh_wikilink_suggestions(self);
+    }
+
+    /// 按标题打开 Wikilink 指向的笔记（M5）；未找到返回错误。
+    pub fn open_wikilink(
+        &mut self,
+        backend: &Arc<dyn Backend>,
+        target: &str,
+    ) -> Result<(), UiError> {
+        let target = target.trim();
+        if target.is_empty() {
+            return Err(UiError::new("Wikilink 目标为空"));
+        }
+        let path = self
+            .note_list
+            .iter()
+            .find(|note| {
+                note.title.trim().eq_ignore_ascii_case(target)
+                    || note.id.as_str().eq_ignore_ascii_case(target)
+            })
+            .map(|note| note.path.clone());
+        let Some(path) = path else {
+            return Err(UiError::new(format!("未找到笔记：{target}")));
+        };
+        self.switch_note(backend, path)
+    }
+
     /// 切换到另一篇笔记：先异步保存当前（若 dirty），命中缓存立即切换，否则后台加载。
     pub fn switch_note(
         &mut self,

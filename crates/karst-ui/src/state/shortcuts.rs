@@ -10,6 +10,7 @@ use super::{Toast, ToastLevel, UiState};
 
 pub(crate) fn handle_shortcuts(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
     super::palette::handle_palette_shortcut(ctx, backend, state);
+    super::wikilink::handle_wikilink_shortcut(ctx, state);
     let redo_shift = ctx.input_mut(|i| {
         i.consume_key(
             Modifiers {

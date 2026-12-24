@@ -22,6 +22,7 @@ enum ConflictAction {
 
 /// 渲染一帧：快捷键 → 搜索防抖 → 后台事件 → 侧边栏 + 中央面板 → journal → 浮层。
 pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
+    state.refresh_wikilink_suggestions();
     handle_shortcuts(ctx, backend, state);
 
     // 搜索防抖（帧检查，不额外定时器）
@@ -74,6 +75,7 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
 
     let mut conflict_action: Option<ConflictAction> = None;
     let mut topbar_save = false;
+    let mut wikilink_target: Option<String> = None;
     let now = Instant::now();
     ctx.root_ui(|ui| {
         // 先铺满主题画布背景：面板分隔线/子像素缝隙不再透出窗口透明黑底。
@@ -252,6 +254,9 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
                 if out.doc_changed {
                     state.mark_content_changed();
                 }
+                if let Some(target) = state.editor.take_wikilink_request() {
+                    wikilink_target = Some(target);
+                }
             });
 
         // Toast（右下角，3 秒淡出）
@@ -262,7 +267,15 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
         }
     });
 
+    if let Some(target) = wikilink_target
+        && let Err(e) = state.open_wikilink(backend, &target)
+    {
+        state.error_message = Some(e.to_string());
+    }
+
+    super::attachments::render_orphan_cleanup(ctx, backend, state);
     super::palette::render_palette(ctx, backend, state);
+    super::wikilink::render_wikilink_popup(ctx, state);
 
     // IME 允许状态必须覆盖所有文本输入控件：编辑器或搜索框任一持有焦点。
     let ime_allowed = state.editor.is_focused() || state.search_focused || state.palette_open;

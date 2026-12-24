@@ -16,7 +16,7 @@
 | `superscript` | 完整支持 | `^text^` 解析 + `InlineStyle::SUPERSCRIPT` 渲染（M4） |
 | `subscript` | 完整支持 | `~text~` 解析 + `InlineStyle::SUBSCRIPT` 渲染（M4；`~~` 仍为删除线） |
 | `math` | 完整支持 | 行内 `$...$` → `InlineRunKind::Math` 降级显示；块级 `$$...$$` → `BlockKind::MathBlock`；解析/序列化/渲染（M5 不做公式排版） |
-| `wikilinks` | 完整支持 | `[[页面]]` / `[[页面|显示]]` → `InlineRunKind::WikiLink`（LINK 样式 + 标记元数据）；自动补全/点击跳转待后续 |
+| `wikilinks` | 完整支持 | `[[页面]]` / `[[页面|显示]]` → `InlineRunKind::WikiLink`（LINK 样式 + 标记元数据）；M5 已实现 `[[` 自动补全与点击跳转（按标题切换笔记） |
 | `callouts` | 完整支持 | `Quote { callout }` 5 种核心类型 + 解析/序列化 + 类型色背景/边框/图标（M3a 已实现） |
 | 引用式链接/自动链接/多反引号（标准 Markdown，非 `ParseOptions` 开关） | 渲染已支持 | 引用式 `[text][ref]`/`[text][]` 后处理为 LINK run，引用定义行保留为 Paragraph；`<https://...>` 与多反引号行内代码由 pulldown-cmark 解析并渲染（M4） |
 | 图片（标准 Markdown，非 `ParseOptions` 开关） | 块级完整 / 行内降级 | 独立图片 → `BlockKind::Image { url, alt }` + 本地 PNG/JPEG 纹理/占位；混排 → `InlineRunKind::Image` + `InlineImage { url, alt }`（当前渲染 alt 文本 + 灰色揭示）；附件 SHA-256 内容寻址（M3b 已实现） |

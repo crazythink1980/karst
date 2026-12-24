@@ -7,12 +7,12 @@
 //! 不读写文件、不依赖任何 GUI 框架或异步运行时。
 //! M0 Step 2 已实现：类型、trait 定义、`fnv1a64` 与内容哈希、BlockId 内容匹配算法
 //! （§7.5）、`Frontmatter` + `yaml_bridge`、`NoteId` 生成/解析、`KarstError`。
-//! 未实现：`AiProposal` 确认层类型（M4 引入）。
 
 // 重新导出 serde_json：下游（如 karst-editor）通过 `karst_core::serde_json` 访问
 // `Command::SetMeta` 的 `Value` 类型，无需各自声明 serde_json 依赖（DESIGN.md §4.1 依赖边）。
 pub use serde_json;
 
+pub mod ai;
 pub mod block;
 pub mod command;
 pub mod cursor;
@@ -28,6 +28,7 @@ pub mod search;
 pub mod session;
 pub mod yaml_bridge;
 
+pub use ai::{AiProposal, AiSource, DiffHunk, DiffOp, ProposalId};
 pub use block::{Block, BlockKind, CalloutKind, content_hash, kind_tag};
 pub use command::{Command, CommandEffect, InlineKind};
 pub use cursor::{Cursor, EditorSelectionSnapshot, Selection};

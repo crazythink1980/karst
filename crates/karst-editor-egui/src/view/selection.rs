@@ -100,6 +100,55 @@ impl EditorView {
         changed
     }
 
+    /// 把当前块光标前的 `[[查询` 替换为 `[[title]]`（Wikilink 补全）；返回是否变更。
+    pub fn complete_wikilink(&mut self, title: &str) -> bool {
+        let Some(cursor) = self.current_cursor() else {
+            return false;
+        };
+        let Some(block) = self.block_by_id(cursor.block) else {
+            return false;
+        };
+        let chars: Vec<char> = block.text.chars().collect();
+        let offset = cursor.offset.min(chars.len());
+        let before: String = chars[..offset].iter().collect();
+        let Some(open) = before.rfind("[[") else {
+            return false;
+        };
+        let start = before[..open].chars().count();
+        let new_text = format!("[[{title}]]");
+        let commands = vec![
+            Command::DeleteRange {
+                start: Cursor {
+                    block: cursor.block,
+                    offset: start,
+                },
+                end: Cursor {
+                    block: cursor.block,
+                    offset,
+                },
+            },
+            Command::InsertText {
+                at: Cursor {
+                    block: cursor.block,
+                    offset: start,
+                },
+                text: new_text.clone(),
+            },
+        ];
+        let changed = self.apply_and_report(commands);
+        if changed {
+            let end = start + new_text.chars().count();
+            self.session.set_cursor(EditorSelectionSnapshot {
+                cursor: Some(Cursor {
+                    block: cursor.block,
+                    offset: end,
+                }),
+                selection: None,
+            });
+        }
+        changed
+    }
+
     /// 选中全文（Ctrl/Cmd+A）：anchor 首块偏移 0，focus 末块末尾。
     pub(crate) fn select_all(&mut self) -> bool {
         let blocks = &self.session.document().blocks;

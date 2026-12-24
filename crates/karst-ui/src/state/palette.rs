@@ -18,6 +18,7 @@ enum PaletteAction {
     ToggleTheme,
     Undo,
     Redo,
+    CleanOrphans,
     OpenNote(PathBuf),
 }
 
@@ -36,6 +37,11 @@ fn palette_entries(state: &UiState) -> Vec<PaletteEntry> {
         ("切换主题", "切换亮色/暗色主题", PaletteAction::ToggleTheme),
         ("撤销", "撤销上一步编辑", PaletteAction::Undo),
         ("重做", "重做上一步编辑", PaletteAction::Redo),
+        (
+            "清理孤儿附件",
+            "扫描未被笔记引用的附件并手动确认删除",
+            PaletteAction::CleanOrphans,
+        ),
     ];
     for (label, hint, action) in commands {
         if matches(label) || matches(hint) {
@@ -150,6 +156,7 @@ fn run_palette_action(
             Ok(_) => {}
             Err(e) => state.error_message = Some(format!("重做失败：{e}")),
         },
+        PaletteAction::CleanOrphans => super::attachments::start_orphan_cleanup(backend, state),
         PaletteAction::OpenNote(path) => {
             if let Err(e) = state.switch_note(backend, path) {
                 state.error_message = Some(format!("打开笔记失败：{e}"));

@@ -190,4 +190,14 @@ pub trait Backend: Send + Sync {
     fn store_attachment(&self, _bytes: &[u8], _ext: &str) -> Result<PathBuf, UiError> {
         Err(UiError::new("当前后端不支持附件存储"))
     }
+
+    /// 列出未被任何已保存笔记引用的附件（相对 vault 路径）；默认无附件。
+    fn list_orphan_attachments(&self) -> Result<Vec<PathBuf>, UiError> {
+        Ok(Vec::new())
+    }
+
+    /// 删除指定附件（仅接受 `attachments/<file>` 相对路径）；返回实际删除数量。
+    fn delete_attachments(&self, _paths: &[PathBuf]) -> Result<usize, UiError> {
+        Err(UiError::new("当前后端不支持附件清理"))
+    }
 }

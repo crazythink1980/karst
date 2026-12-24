@@ -135,6 +135,10 @@ pub fn init(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) -> UiS
         palette_query: String::new(),
         palette_selected: 0,
         palette_needs_focus: false,
+        orphan_attachments: None,
+        wikilink_suggestions: Vec::new(),
+        wikilink_selected: 0,
+        wikilink_popup_open: false,
     }
 }
 
@@ -230,6 +234,10 @@ pub fn init_async(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) 
         palette_query: String::new(),
         palette_selected: 0,
         palette_needs_focus: false,
+        orphan_attachments: None,
+        wikilink_suggestions: Vec::new(),
+        wikilink_selected: 0,
+        wikilink_popup_open: false,
     };
     match pending_open {
         Some(pending) if target_path.is_some() => backend.submit(Intent::OpenNote {

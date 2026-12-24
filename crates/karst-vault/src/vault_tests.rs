@@ -279,3 +279,47 @@ fn store_attachment_sanitizes_extension() {
     let rel = vault.store_attachment(b"y", "").unwrap();
     assert!(rel.file_name().unwrap().to_string_lossy().ends_with(".bin"));
 }
+
+#[test]
+fn orphan_attachments_detects_unreferenced_and_deletes_only_valid_paths() {
+    let tmp = TempDir::new("vault-orphans");
+    let vault = Vault::open(tmp.path().to_path_buf()).unwrap();
+    let fm = fm_with("note", "2026-12-19T15:00:00Z");
+    let referenced = vault.store_attachment(b"used", "png").unwrap();
+    let orphan = vault.store_attachment(b"orphan", "png").unwrap();
+    let referenced_name = referenced
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let note = vault.note_path(&fm.id);
+    vault
+        .write_note(
+            &note,
+            &fm,
+            &[Block {
+                id: BlockId(0),
+                kind: BlockKind::Image {
+                    url: referenced.to_string_lossy().replace('\\', "/"),
+                    alt: "图".to_owned(),
+                },
+                text: format!("![图]({})", referenced.to_string_lossy().replace('\\', "/")),
+            }],
+        )
+        .unwrap();
+    let orphans = vault.orphan_attachments().unwrap();
+    assert_eq!(orphans, vec![orphan.clone()]);
+    assert!(vault.root().join(&referenced).is_file());
+    assert!(referenced_name.ends_with(".png"));
+
+    let deleted = vault
+        .delete_attachments(&[
+            orphan.clone(),
+            std::path::PathBuf::from("notes/evil.md"),
+            std::path::PathBuf::from("attachments/../notes/evil.md"),
+        ])
+        .unwrap();
+    assert_eq!(deleted, 1);
+    assert!(!vault.root().join(&orphan).is_file());
+    assert!(vault.root().join(&referenced).is_file());
+}

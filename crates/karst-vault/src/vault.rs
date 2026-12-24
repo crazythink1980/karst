@@ -97,6 +97,74 @@ impl Vault {
         Ok(rel)
     }
 
+    /// 列出未被任何笔记（`notes/*.md` 源文本）引用的附件，返回相对 vault 的
+    /// `attachments/<file>` 路径（按路径排序）。
+    pub fn orphan_attachments(&self) -> Result<Vec<PathBuf>, VaultError> {
+        let mut note_texts: Vec<String> = Vec::new();
+        let notes_dir = self.notes_dir();
+        match fs::read_dir(&notes_dir) {
+            Ok(rd) => {
+                for entry in rd {
+                    let entry = entry.map_err(|e| io_err(&notes_dir, e))?;
+                    let path = entry.path();
+                    if path.extension().and_then(|ext| ext.to_str()) != Some("md") {
+                        continue;
+                    }
+                    if let Ok(text) = fs::read_to_string(&path) {
+                        note_texts.push(text);
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(io_err(&notes_dir, e)),
+        }
+        let attachments_dir = self.attachments_dir();
+        let mut orphans = Vec::new();
+        match fs::read_dir(&attachments_dir) {
+            Ok(rd) => {
+                for entry in rd {
+                    let entry = entry.map_err(|e| io_err(&attachments_dir, e))?;
+                    let path = entry.path();
+                    if !path.is_file() {
+                        continue;
+                    }
+                    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                        continue;
+                    };
+                    if !note_texts.iter().any(|text| text.contains(name)) {
+                        orphans.push(PathBuf::from("attachments").join(name));
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(io_err(&attachments_dir, e)),
+        }
+        orphans.sort();
+        Ok(orphans)
+    }
+
+    /// 删除指定的附件（只接受 `attachments/<file>` 相对路径）；返回实际删除数量。
+    pub fn delete_attachments(&self, rel_paths: &[PathBuf]) -> Result<usize, VaultError> {
+        let mut deleted = 0usize;
+        for rel in rel_paths {
+            let mut components = rel.components();
+            let valid = matches!(
+                components.next(),
+                Some(std::path::Component::Normal(first)) if first == "attachments"
+            ) && matches!(components.next(), Some(std::path::Component::Normal(_)))
+                && components.next().is_none();
+            if !valid {
+                continue;
+            }
+            let full = self.root.join(rel);
+            if full.is_file() {
+                fs::remove_file(&full).map_err(|e| io_err(&full, e))?;
+                deleted += 1;
+            }
+        }
+        Ok(deleted)
+    }
+
     /// 读取一篇笔记：Markdown → `(Frontmatter, Vec<Block>)`。
     /// 解析出的块 `id` 是占位 `BlockId(0)`（调用方用 `match_block_ids` 重写）。
     pub fn read_note(&self, path: &Path) -> Result<(Frontmatter, Vec<Block>), VaultError> {

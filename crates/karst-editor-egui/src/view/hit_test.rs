@@ -76,3 +76,54 @@ impl EditorView {
         Some((cursor, is_active))
     }
 }
+
+/// 光标/点击位置所在的“词”范围（字母/数字/下划线/连字符/CJK 连续段）。
+pub(crate) fn word_range_at(text: &str, offset: usize) -> (usize, usize) {
+    let chars: Vec<char> = text.chars().collect();
+    let len = chars.len();
+    let offset = offset.min(len);
+    let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
+    let mut start = offset;
+    let mut end = offset;
+    if offset < len && is_word(chars[offset]) {
+        while start > 0 && is_word(chars[start - 1]) {
+            start -= 1;
+        }
+        while end < len && is_word(chars[end]) {
+            end += 1;
+        }
+    } else if offset > 0 && is_word(chars[offset - 1]) {
+        start = offset - 1;
+        while start > 0 && is_word(chars[start - 1]) {
+            start -= 1;
+        }
+        end = offset;
+        while end < len && is_word(chars[end]) {
+            end += 1;
+        }
+    }
+    (start, end)
+}
+
+/// 若 `offset` 落在某个 Wikilink run 内，返回其目标笔记名（`[[目标|显示]]` 取「目标」）。
+pub(crate) fn wikilink_target_at(block: &karst_core::Block, offset: usize) -> Option<String> {
+    use karst_markdown::{InlineRunKind, parse_inline};
+    let runs = parse_inline(&block.text);
+    let run = runs.iter().find(|run| {
+        run.kind == InlineRunKind::WikiLink
+            && offset >= run.source_start
+            && offset <= run.source_end
+    })?;
+    let chars: Vec<char> = block.text.chars().collect();
+    let open = (0..run.source_start.saturating_sub(1))
+        .rev()
+        .find(|i| chars[*i] == '[' && chars[*i + 1] == '[')?;
+    let label_start = open + 2;
+    let label_end = (label_start..run.source_start)
+        .find(|i| chars[*i] == '|')
+        .unwrap_or(run.source_end)
+        .min(chars.len());
+    let target: String = chars[label_start..label_end].iter().collect();
+    let target = target.trim();
+    (!target.is_empty()).then(|| target.to_owned())
+}
