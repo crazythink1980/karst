@@ -403,10 +403,18 @@ impl EditorView {
             return None;
         }
         let cursor = self.current_cursor()?;
+        let selection_active = self.session.cursor().selection.is_some();
         if self.is_table_block(cursor.block) {
+            // 拖选经过表格时不进入源码编辑，避免布局切换导致选区焦点来回跳动。
+            if selection_active {
+                return None;
+            }
             return (self.table_edit_source == Some(cursor.block)).then_some(cursor.block);
         }
         let block = self.block_by_id(cursor.block)?;
+        if selection_active && block.kind.is_image() {
+            return None;
+        }
         match &block.kind {
             // 代码块/分隔线保留源码模式；行内块一律渲染 + 灰色揭示（M2.5 Bear 规则）。
             kind if kind.is_source_render() => Some(cursor.block),
@@ -442,6 +450,10 @@ impl EditorView {
 
     /// 光标离开表格或表格不再是表格时，退出表格源码编辑状态。
     pub(crate) fn sync_table_edit_mode(&mut self) {
+        if self.session.cursor().selection.is_some() {
+            self.table_edit_source = None;
+            return;
+        }
         if let Some(id) = self.table_edit_source {
             let cursor_block = self.current_cursor().map(|c| c.block);
             if cursor_block != Some(id) || !self.is_table_block(id) {

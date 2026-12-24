@@ -2605,3 +2605,170 @@ fn mouse_drag_crosses_blocks() {
     );
     assert!(v.selected_text().is_some());
 }
+
+#[test]
+fn dragging_over_image_and_table_keeps_render_mode_stable() {
+    let mut v = view(vec![
+        para(1, "before"),
+        image_block(2, "attachments/missing.png", "图"),
+        Block {
+            id: BlockId(3),
+            kind: BlockKind::Table,
+            text: "| A | B |\n|---|---|\n| 1 | 2 |".to_owned(),
+        },
+        para(4, "after"),
+    ]);
+    let ctx = egui::Context::default();
+    let screen_rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 400.0));
+    let _ = frame_texts(&ctx, &mut v, screen_rect);
+    let top2 = v.layout_cache.block_top(BlockId(2)).unwrap();
+    let top3 = v.layout_cache.block_top(BlockId(3)).unwrap();
+    let start = pos2(40.0, 8.0);
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        screen_rect,
+        vec![
+            egui::Event::PointerMoved(start),
+            egui::Event::PointerButton {
+                pos: start,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    let image_pos = pos2(60.0, top2 + 12.0);
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        screen_rect,
+        vec![egui::Event::PointerMoved(image_pos)],
+    );
+    for _ in 0..3 {
+        run_editor_frame(
+            &ctx,
+            &mut v,
+            screen_rect,
+            vec![egui::Event::PointerMoved(image_pos)],
+        );
+        assert_eq!(
+            v.cursor().cursor.map(|c| c.block),
+            Some(BlockId(2)),
+            "拖到图片块时焦点应稳定在图片块"
+        );
+        assert_eq!(
+            v.cursor().selection.as_ref().map(|s| s.focus.block),
+            Some(BlockId(2))
+        );
+        assert!(
+            v.layout_cache
+                .block_layout(BlockId(2))
+                .is_some_and(|layout| layout.lines.is_empty()),
+            "拖选经过图片块时不应切换为源码布局"
+        );
+        assert_eq!(v.source_block_id(), None);
+    }
+
+    let table_pos = pos2(60.0, top3 + 10.0);
+    for _ in 0..3 {
+        run_editor_frame(
+            &ctx,
+            &mut v,
+            screen_rect,
+            vec![egui::Event::PointerMoved(table_pos)],
+        );
+        assert_eq!(
+            v.cursor().cursor.map(|c| c.block),
+            Some(BlockId(3)),
+            "拖到表格时焦点应稳定在表格块"
+        );
+        assert_eq!(v.table_edit_source, None);
+        assert_eq!(v.source_block_id(), None);
+    }
+}
+
+#[test]
+fn selected_text_serializes_blocks_as_markdown_source() {
+    let blocks = vec![
+        Block {
+            id: BlockId(1),
+            kind: BlockKind::Heading(1),
+            text: "Title".to_owned(),
+        },
+        para(2, "para"),
+        list_item(3, false, 0, 0, "one"),
+        list_item(4, false, 0, 0, "two"),
+        Block {
+            id: BlockId(5),
+            kind: BlockKind::CodeBlock {
+                lang: Some("rust".to_owned()),
+            },
+            text: "fn main() {}".to_owned(),
+        },
+        Block {
+            id: BlockId(6),
+            kind: BlockKind::Quote {
+                callout: Some(CalloutKind::Note),
+            },
+            text: "note line".to_owned(),
+        },
+        Block {
+            id: BlockId(7),
+            kind: BlockKind::Table,
+            text: "| a | b |\n|---|---|\n| 1 | 2 |".to_owned(),
+        },
+        image_block(8, "attachments/a.png", "图"),
+        Block {
+            id: BlockId(9),
+            kind: BlockKind::Divider,
+            text: String::new(),
+        },
+        Block {
+            id: BlockId(10),
+            kind: BlockKind::FootnoteDef {
+                label: "1".to_owned(),
+            },
+            text: "footnote text".to_owned(),
+        },
+    ];
+    let mut v = view(blocks);
+    assert!(v.select_all());
+    let copied = v.selected_text().expect("全选应可复制");
+    assert!(copied.contains("# Title"), "copied={copied}");
+    assert!(copied.contains("- one\n- two"), "copied={copied}");
+    assert!(
+        copied.contains("```rust\nfn main() {}\n```"),
+        "copied={copied}"
+    );
+    assert!(copied.contains("> [!NOTE]\n> note line"), "copied={copied}");
+    assert!(
+        copied.contains("| a | b |\n|---|---|\n| 1 | 2 |"),
+        "copied={copied}"
+    );
+    assert!(
+        copied.contains("![图](attachments/a.png)"),
+        "copied={copied}"
+    );
+    assert!(copied.contains("---"), "copied={copied}");
+    assert!(copied.contains("[^1]: footnote text"), "copied={copied}");
+
+    // 单块全选同样输出 Markdown 源码（标题带 #）。
+    v.set_cursor(karst_core::EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(1),
+            offset: 5,
+        }),
+        selection: Some(Selection {
+            anchor: Cursor {
+                block: BlockId(1),
+                offset: 0,
+            },
+            focus: Cursor {
+                block: BlockId(1),
+                offset: 5,
+            },
+        }),
+    });
+    assert_eq!(v.selected_text().as_deref(), Some("# Title"));
+}

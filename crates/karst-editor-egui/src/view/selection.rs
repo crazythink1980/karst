@@ -7,54 +7,47 @@ use super::EditorView;
 
 impl EditorView {
     /// 当前选区文本（同块或跨块）；空选区返回 `None`。
+    ///
+    /// 完整选中的块会按 Markdown 序列化（标题 `#`、列表 marker、代码围栏、引用 `>`、
+    /// 任务项、Callout、脚注定义、表格/图片源码等），部分选中的边缘块保留源码切片。
     pub(crate) fn selected_text(&self) -> Option<String> {
         let selection = self.session.cursor().selection.as_ref()?;
         let (start, end) = ordered_selection(self.session.document(), selection)?;
+        if start == end {
+            return None;
+        }
         let blocks = &self.session.document().blocks;
         let si = blocks.iter().position(|b| b.id == start.block)?;
         let ei = blocks.iter().position(|b| b.id == end.block)?;
-        if si == ei {
-            let block = &blocks[si];
-            let len = block.text.chars().count();
-            let lo = start.offset.min(len);
-            let hi = end.offset.min(len);
-            if lo >= hi {
-                return None;
-            }
-            return Some(block.text.chars().skip(lo).take(hi - lo).collect());
-        }
         let mut parts: Vec<(BlockKind, String)> = Vec::new();
-        for block in &blocks[si..=ei] {
-            if block.kind.is_divider() {
-                continue;
-            }
+        for (idx, block) in blocks.iter().enumerate().take(ei + 1).skip(si) {
             let chars: Vec<char> = block.text.chars().collect();
             let len = chars.len();
-            let lo = if block.id == start.block {
-                start.offset.min(len)
-            } else {
-                0
-            };
-            let hi = if block.id == end.block {
-                end.offset.min(len)
-            } else {
-                len
-            };
-            let segment: String = chars[lo..hi].iter().collect();
-            if segment.is_empty() {
+            let lo = if idx == si { start.offset.min(len) } else { 0 };
+            let hi = if idx == ei { end.offset.min(len) } else { len };
+            if lo > hi {
                 continue;
             }
-            parts.push((block.kind.clone(), segment));
+            let full = lo == 0 && hi == len;
+            let part = if full {
+                markdown_for_block(block)
+            } else {
+                chars[lo..hi].iter().collect()
+            };
+            if part.is_empty() {
+                continue;
+            }
+            parts.push((block.kind.clone(), part));
         }
         let mut out = String::new();
         let mut prev_kind: Option<BlockKind> = None;
-        for (kind, segment) in parts {
+        for (kind, part) in parts {
             if !out.is_empty() {
                 let both_list =
                     prev_kind.as_ref().is_some_and(BlockKind::is_list_item) && kind.is_list_item();
                 out.push_str(if both_list { "\n" } else { "\n\n" });
             }
-            out.push_str(&segment);
+            out.push_str(&part);
             prev_kind = Some(kind);
         }
         if out.is_empty() { None } else { Some(out) }
@@ -548,4 +541,16 @@ fn ordered_selection(
     } else {
         Some((selection.focus, selection.anchor))
     }
+}
+
+/// 单个块的 Markdown 源码（不含 frontmatter；去掉 `serialize_body` 追加的末尾换行）。
+fn markdown_for_block(block: &Block) -> String {
+    let mut out = karst_markdown::serialize_body(std::slice::from_ref(block));
+    if out.ends_with('\n') {
+        out.pop();
+    }
+    if out == karst_markdown::EMPTY_PARAGRAPH_MARKER {
+        out.clear();
+    }
+    out
 }

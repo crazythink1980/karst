@@ -100,8 +100,8 @@ impl EditorView {
                         let inline_text = self
                             .block_by_id(c.block)
                             .is_some_and(|block| block.kind.is_text_container());
-                        if response.double_clicked() {
-                            // 双击选词（同一块内）。
+                        if response.double_clicked() && inline_text {
+                            // 双击选词（行内文本块）。
                             if let Some(block) = self.block_by_id(c.block) {
                                 let (lo, hi) =
                                     super::hit_test::word_range_at(&block.text, c.offset);
@@ -130,13 +130,39 @@ impl EditorView {
                             && let Some(anchor) = self.pointer_anchor
                         {
                             // 跨块拖选：允许焦点块与 anchor 不同（渲染态命中已映射回源码偏移）。
-                            let selection = if anchor == c {
+                            // 经过图片/表格/代码块等非行内文本块时，按拖动方向吸附到块首/块尾，
+                            // 不改变块自身的渲染/编辑模式，避免高度变化导致来回切换激活。
+                            let mut focus = c;
+                            if let Some(block) = self.block_by_id(c.block)
+                                && !block.kind.is_text_container()
+                            {
+                                let blocks = &self.session.document().blocks;
+                                let anchor_idx = blocks
+                                    .iter()
+                                    .position(|b| b.id == anchor.block)
+                                    .unwrap_or(0);
+                                let target_idx = blocks
+                                    .iter()
+                                    .position(|b| b.id == c.block)
+                                    .unwrap_or(anchor_idx);
+                                if target_idx != anchor_idx {
+                                    focus = Cursor {
+                                        block: c.block,
+                                        offset: if target_idx > anchor_idx {
+                                            block.text.chars().count()
+                                        } else {
+                                            0
+                                        },
+                                    };
+                                }
+                            }
+                            let selection = if anchor == focus {
                                 None
                             } else {
-                                Some(Selection { anchor, focus: c })
+                                Some(Selection { anchor, focus })
                             };
                             let snapshot = EditorSelectionSnapshot {
-                                cursor: Some(c),
+                                cursor: Some(focus),
                                 selection,
                             };
                             if self.session.cursor() != &snapshot {
