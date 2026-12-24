@@ -15,6 +15,8 @@ mod actions;
 mod attachments;
 mod format;
 mod init;
+mod notes;
+mod notes_ui;
 mod palette;
 mod persistence;
 mod render;
@@ -136,6 +138,16 @@ pub struct UiState {
     pub(crate) wikilink_suggestions: Vec<String>,
     pub(crate) wikilink_selected: usize,
     pub(crate) wikilink_popup_open: bool,
+    /// M5.5：待确认删除的笔记路径。
+    pub(crate) confirm_delete_note: Option<PathBuf>,
+    /// M5.5：当前笔记属性弹窗（title/tags/source_url）。
+    pub(crate) properties_open: bool,
+    pub(crate) properties_needs_focus: bool,
+    pub(crate) properties_title: String,
+    pub(crate) properties_tags: String,
+    pub(crate) properties_source_url: String,
+    /// M5.5：设置弹窗。
+    pub(crate) settings_open: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

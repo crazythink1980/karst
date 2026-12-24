@@ -28,7 +28,7 @@
 
 **M3b（图片 + 附件）已完成（2026-12-24）**：`BlockKind::Image { url, alt }` 与行内 `InlineRunKind::Image`/`InlineImage`、内容寻址 `store_attachment`（SHA-256）、本地 PNG/JPEG 纹理渲染、缺失/远程占位、拖放与剪贴板图片粘贴均已落地；剪贴板使用 egui-winit 的 `Event::PasteImage`，Linux Wayland 拖放由 `karst-shell` 原生 `wl_data_device` 桥接补齐；基准对比见 `BENCH-BASELINE.md`。
 
-当前门禁：**691 个测试全绿**；`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --all-targets -- -D warnings`、基准可运行。系统基线：见 `docs/BENCH-BASELINE.md`。
+当前门禁：**698 个测试全绿**；`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --all-targets -- -D warnings`、基准可运行。系统基线：见 `docs/BENCH-BASELINE.md`。
 
 **优先级调整说明**：原设计把剪藏桥放在 M3、AI 放在 M4；考虑到 Markdown 扩展结构刚刚闭环且编辑器是当前核心使用路径，新计划先完成 Markdown/编辑体验（M3a/M3b–M5），再进入 UI 产品闭环、剪藏桥、AI、平台与同步（M5.5、M6–M9）。**当前 UI 缺少新建/删除/重命名笔记、标签编辑、属性/设置等基本产品能力，因此 UI 补全（M5.5）必须先于剪藏桥。**
 
@@ -42,7 +42,7 @@
 | **M3b** ✅ 已完成 | Markdown 扩展 I-b | 图片与附件（行内/块级、粘贴/拖放、内容寻址附件） | M3a 验证过的规则/渲染链路 |
 | **M4** 🔶 核心完成 | Markdown 扩展 II | 脚注、高亮/上下标、链接增强、HTML 粘贴、远程图片开关 | M3a/M3b |
 | **M5** ✅ 已完成（表格单元格编辑 + 启动/滚动基准） | 编辑体验与性能 | 数学降级、语法高亮、表格单元格编辑、跨块选区、Wikilink、命令面板、孤儿附件清理 | M3/M4 语法模型 |
-| **M5.5** 🆕 计划 | UI 补全与设计收口 | 新建/删除/重命名笔记、标签与属性编辑、设置/帮助、侧栏与顶栏操作、对话框与键盘导航、UI 交互回归测试 | M5 收尾；现有 `Backend`/`UiState` |
+| **M5.5** 🔶 核心完成（标签 chips/自动补全与更多 UI 交互测试待后续） | UI 补全与设计收口 | 新建/删除/重命名笔记、标签与属性编辑、设置/帮助、侧栏与顶栏操作、对话框与键盘导航、UI 交互回归测试 | M5 收尾；现有 `Backend`/`UiState` |
 | **M6** | 剪藏桥 | axum、端口协商、token、Joplin 剪藏子集、确定性 HTML→Markdown、命令通道、AI 建议入队钩子 | M5.5；`Backend` API 分组；依赖边界确认 |
 | **M7** | AI 确认层（含剪藏排版建议） | `AiProposal`/diff 卡片、确认式写入、语义检索、模型适配与降级；**剪藏内容优化排版建议** | M6 剪藏事件、`karst-core` 提案类型、M5.5 UI 组件 |
 | **M8** | 平台收口 | Wayland 销毁重建/token、托盘、Windows、无托盘环境 | 先做托盘依赖探测；渲染回退已在 M3 前置完成 |
@@ -169,7 +169,7 @@
 
 **风险**：表格单元格编辑会冲击现有“单块源码 + 网格渲染”双模式，需控制状态机复杂度；跨块选区影响输入/IME/剪切板多个路径，应分步交付。
 
-**进展（2026-12-24）**：编辑体验已完成——数学块 `BlockKind::MathBlock` 与行内数学降级显示；Wikilink `[[页面]]` / `[[页面|显示]]` 解析/渲染/点击跳转（按标题打开笔记）与 `[[` 自动补全弹窗（Enter/Tab 接受、Esc 关闭）；`Ctrl/Cmd+P` 命令面板（保存/切换主题/撤销/重做/打开笔记/清理孤儿附件）；Home/End、Ctrl/Cmd+A、Shift+左右/上下方向键选区扩展、跨块鼠标拖选（含修复行内块按下事件被激活分支吞掉的问题；拖选经过图片/表格/源码块时吸附边界且不切换其渲染/编辑模式）、双击选词、跨块选区绘制/复制/删除（复制完整块按 Markdown 序列化：标题/列表 marker/代码围栏/引用/任务项/脚注/表格图片源码；图片/表格/代码块/数学块/分隔线选中时绘制淡 accent 底色 + accent 边框）；孤儿附件扫描 → 确认弹窗 → 手动删除（`Vault::orphan_attachments`/`delete_attachments` + Backend + 命令面板）；`AiProposal`/`DiffHunk`/`AiSource`/`ProposalId`/`DiffOp` 纯类型已预置在 `karst-core`；`ParseOptions` 的 `math`/`wikilinks` 已移入 `FULLY_SUPPORTED`。测试 691 个全绿，基准见 `BENCH-BASELINE.md`。
+**进展（2026-12-24）**：编辑体验已完成——数学块 `BlockKind::MathBlock` 与行内数学降级显示；Wikilink `[[页面]]` / `[[页面|显示]]` 解析/渲染/点击跳转（按标题打开笔记）与 `[[` 自动补全弹窗（Enter/Tab 接受、Esc 关闭）；`Ctrl/Cmd+P` 命令面板（保存/切换主题/撤销/重做/打开笔记/清理孤儿附件）；Home/End、Ctrl/Cmd+A、Shift+左右/上下方向键选区扩展、跨块鼠标拖选（含修复行内块按下事件被激活分支吞掉的问题；拖选经过图片/表格/源码块时吸附边界且不切换其渲染/编辑模式）、双击选词、跨块选区绘制/复制/删除（复制完整块按 Markdown 序列化：标题/列表 marker/代码围栏/引用/任务项/脚注/表格图片源码；图片/表格/代码块/数学块/分隔线选中时绘制淡 accent 底色 + accent 边框）；孤儿附件扫描 → 确认弹窗 → 手动删除（`Vault::orphan_attachments`/`delete_attachments` + Backend + 命令面板）；`AiProposal`/`DiffHunk`/`AiSource`/`ProposalId`/`DiffOp` 纯类型已预置在 `karst-core`；`ParseOptions` 的 `math`/`wikilinks` 已移入 `FULLY_SUPPORTED`。测试 698 个全绿，基准见 `BENCH-BASELINE.md`。
 **后续补充（2026-12-24）**：代码块语法高亮已用自包含轻量词法分析实现（Rust/Python/JS/TS/JSON/Shell/C-like/通用；注释/字符串/数字/关键字着色，离线无 `syntect` 依赖）；脚注引用点击跳转定义块与 `Alt+Left` 返回已实现；图片/表格/代码块/数学块/分隔线增加块级选区高亮；上下标增强（关闭显式 line_height 让 valign 生效并缩小字号）；中英文混排链接改由渲染层按行统一自绘下划线；修复滚动后 checkbox 命中坐标重复加偏移；Callout 改实心圆徽标图标并加大文本偏移；带显示文本的 Wikilink 在按下时捕获目标，避免揭示标记改变布局导致松手命中失效；Callout/引用多行编辑：Enter 插入换行、空尾行 Enter 退出为普通段落、行首 Backspace 合并上一行；列表/任务列表空项 Enter 退出（顶层转 Paragraph，嵌套回退上一级并沿用父级列表类型，命令 `ExitBlock` 走撤销/journal；M5 收尾收敛：`block_policy` 集中行边界/拆块类型/块首退格/列表父级回退策略，`ExitBlock` 统一列表与引用/Callout 退出，`AppliedRecord` 记录实际分配 BlockId 数以保证撤销/重做分配器一致；修复有序列表多级嵌套保存后重开丢失层级（序列化按父级列表标记实际宽度累计缩进：有序按编号位数+2、无序/任务按 2））。
 **M5 收尾（2026-12-25）**：表格单元格内联编辑（点击单元格进入单行编辑、Enter 提交、Esc 取消、点击外部提交；保留整表源码回退；提交走 `DeleteRange+InsertText` 批次并支持撤销）与启动/滚动重排基准场景已完成，基准记录见 `BENCH-BASELINE.md`。**M5 已完成**。
 **移入编辑器打磨 backlog**：M4 遗留的远程图片 opt-in/本地缓存、脚注定义前缀编辑（`[^label]: `），以及行内图片位图、GIF/WebP、大图后台解码；这些不再阻塞产品 UI 与剪藏/AI 里程碑。
@@ -178,7 +178,7 @@
 
 ---
 
-## M5.5 — UI 补全与设计收口（🆕 2026-12-25 复审新增）
+## M5.5 — UI 补全与设计收口（🆕 2026-12-25 复审新增，核心已完成）
 
 **目标**：把当前“能打开、能写、能保存”的最小外壳补齐为可日常使用的桌面笔记应用；不新增 Markdown 语法。
 
@@ -199,6 +199,9 @@
 - 删除：确认/取消、当前/非当前笔记、移入 trash、索引/列表一致；重启不复活。
 - 键盘/鼠标交互与弹窗焦点测试通过；Fedora Wayland 手工 smoke 通过；全量 fmt/clippy/test 通过。
 - 文档同步：`DESIGN-UI.md`、`ROADMAP.md`、验收记录。
+
+**进展（2026-12-25）**：核心产品闭环已完成——`Backend::create_note/delete_note`（App 实现：新建笔记写入 vault/index/journal state；删除移入 `.karst/trash/` 并清理索引/journal）；`UiState` 提供 `create_note`/`delete_note`/属性编辑（`SetMeta` 命令批次，可撤销）；侧栏“新建笔记”按钮、笔记行右键菜单（打开/属性/删除）、顶栏“更多”菜单（新建/属性/删除/设置/主题/保存）、`Ctrl/Cmd+N` 与命令面板动作；属性弹窗（title/tags/source_url，标签逗号分隔归一化）、删除确认弹窗、设置弹窗（主题/笔记数/vault 路径/快捷键与 M6/M7 占位）。测试：UI 新建/删除/属性/标签归一化/快捷键，App 新建/删除 trash 测试；全量 698 测试通过。
+**仍待后续（M5.5 细节）**：标签 chips 与自动补全（当前为逗号分隔文本输入）、更完整的 egui 指针/键盘交互测试、窄窗口与焦点细节打磨、设置页更多配置项。
 
 **风险**：当前笔记脏编辑与新建/删除/切换的交互；外部 watcher 与自身写入冲突；frontmatter 变更与撤销/搜索索引一致性；删除误操作（必须确认并保留 trash）。
 

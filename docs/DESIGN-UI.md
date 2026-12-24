@@ -3,10 +3,10 @@
 | 项 | 内容 |
 | --- | --- |
 | 文档版本 | v1.4（2026-12-25 复审：新增 M5.5 UI 补全计划） |
-| 适用阶段 | M2.5 已实现；M5.5 UI 补全与设计收口为计划中 |
+| 适用阶段 | M2.5 已实现；M5.5 UI 补全与设计收口核心已实现 |
 | 设计语言 | Layered 毛玻璃（半透明叠加 + 细边框，不做真实背景模糊） |
 | 定位 | 内容区实色高对比；导航层/浮层可用半透明层次；克制、暖中性色 |
-| 实现状态 | M2.5.2 已实现：`karst-ui::design`（token/Theme）、`karst-ui::widgets`（核心组件）、`karst-ui::icons`（矢量图标）、编辑器 `RenderStyle`/`RevealState`/800px 阅读列；M5.5 计划补齐笔记生命周期、标签/属性、设置与对话框组件（见 §11） |
+| 实现状态 | M2.5.2 已实现：`karst-ui::design`（token/Theme）、`karst-ui::widgets`（核心组件）、`karst-ui::icons`（矢量图标）、编辑器 `RenderStyle`/`RevealState`/800px 阅读列；M5.5 核心已实现笔记生命周期、属性弹窗、删除确认与设置弹窗（见 §11） |
 | 可复用规则 | UI/交互与 egui wgpu→glow 回退的跨项目规则见 [REUSABLE-RULES.md](REUSABLE-RULES.md) |
 
 ---

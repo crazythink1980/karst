@@ -16,6 +16,12 @@ use super::{NOTE_ROW_HEIGHT, SEARCH_DEBOUNCE_MS, UiState};
 /// 侧边栏：搜索框 → 标签 chips → 笔记列表/搜索结果。
 pub(crate) fn render_sidebar(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, state: &mut UiState) {
     let tokens = state.tokens.clone();
+    if widgets::button(ui, &tokens, "新建笔记", widgets::ButtonVariant::Primary).clicked() {
+        if let Err(e) = state.create_note(backend) {
+            state.error_message = Some(format!("新建笔记失败：{e}"));
+        }
+    }
+    ui.add_space(tokens.spacing.sm);
     let resp = widgets::text_edit(ui, &tokens, &mut state.search_query, "搜索...");
     state.search_focused = resp.has_focus();
     state.search_ime_rect = Some(resp.rect);
@@ -90,6 +96,8 @@ pub(crate) fn render_note_list(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, st
     }
 
     let mut to_open: Option<PathBuf> = None;
+    let mut to_delete: Option<PathBuf> = None;
+    let mut open_properties = false;
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show_rows(ui, NOTE_ROW_HEIGHT, total, |ui, range| {
@@ -106,6 +114,21 @@ pub(crate) fn render_note_list(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, st
                 };
                 let ctx = ui.ctx().clone();
                 let resp = note_row(ui, &ctx, &state.tokens, &title, &time, is_current);
+                let note_path = note.path.clone();
+                resp.context_menu(|ui| {
+                    if !is_current && ui.button("打开").clicked() {
+                        to_open = Some(note_path.clone());
+                        ui.close();
+                    }
+                    if is_current && ui.button("属性 / 重命名").clicked() {
+                        open_properties = true;
+                        ui.close();
+                    }
+                    if ui.button("删除").clicked() {
+                        to_delete = Some(note_path.clone());
+                        ui.close();
+                    }
+                });
                 if resp.clicked() && !is_current {
                     to_open = Some(note.path.clone());
                 }
@@ -116,6 +139,12 @@ pub(crate) fn render_note_list(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, st
         if let Err(e) = state.switch_note(backend, path) {
             state.error_message = Some(format!("切换笔记失败：{e}"));
         }
+    }
+    if open_properties {
+        state.open_note_properties();
+    }
+    if let Some(path) = to_delete {
+        state.begin_delete_note(path);
     }
 }
 

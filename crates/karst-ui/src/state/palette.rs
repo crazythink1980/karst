@@ -14,6 +14,10 @@ use super::{Toast, ToastLevel, UiState};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum PaletteAction {
+    NewNote,
+    NoteProperties,
+    DeleteNote,
+    Settings,
     Save,
     ToggleTheme,
     Undo,
@@ -33,6 +37,18 @@ fn palette_entries(state: &UiState) -> Vec<PaletteEntry> {
     let matches = |text: &str| query.is_empty() || text.to_lowercase().contains(&query);
     let mut entries = Vec::new();
     let commands = [
+        ("新建笔记", "创建一篇空笔记并打开", PaletteAction::NewNote),
+        (
+            "笔记属性",
+            "编辑标题、标签与来源 URL",
+            PaletteAction::NoteProperties,
+        ),
+        (
+            "删除笔记",
+            "把当前笔记移入垃圾箱（需确认）",
+            PaletteAction::DeleteNote,
+        ),
+        ("设置", "打开设置与快捷键说明", PaletteAction::Settings),
         ("保存", "保存当前笔记", PaletteAction::Save),
         ("切换主题", "切换亮色/暗色主题", PaletteAction::ToggleTheme),
         ("撤销", "撤销上一步编辑", PaletteAction::Undo),
@@ -129,6 +145,20 @@ fn run_palette_action(
     action: PaletteAction,
 ) {
     match action {
+        PaletteAction::NewNote => {
+            if let Err(e) = state.create_note(backend) {
+                state.error_message = Some(format!("新建笔记失败：{e}"));
+            }
+        }
+        PaletteAction::NoteProperties => state.open_note_properties(),
+        PaletteAction::DeleteNote => {
+            if let Some(path) = state.current_note_path.clone() {
+                state.begin_delete_note(path);
+            }
+        }
+        PaletteAction::Settings => {
+            state.settings_open = true;
+        }
         PaletteAction::Save => match save_current_note(backend, state) {
             Ok(()) => {
                 state.dirty = false;

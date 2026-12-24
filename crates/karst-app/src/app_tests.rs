@@ -857,3 +857,33 @@ fn created_note_with_frontmatter_is_indexed_and_reported() {
     )));
     assert_eq!(index.lock().unwrap().note_old_blocks(&id).unwrap().len(), 1);
 }
+
+#[test]
+fn create_note_returns_document_and_indexes_it() {
+    let (_tmp, app) = setup();
+    let (path, doc, mut alloc) = app.create_note().unwrap();
+    assert!(path.is_file());
+    assert_eq!(doc.blocks.len(), 1);
+    assert_eq!(doc.blocks[0].kind, BlockKind::Paragraph);
+    assert_eq!(doc.blocks[0].text, "");
+    let id = doc.meta.id.clone();
+    let old_blocks = app.index.lock().unwrap().note_old_blocks(&id).unwrap();
+    assert_eq!(old_blocks.len(), 1, "新笔记应写入索引");
+    assert_eq!(alloc.alloc(), BlockId(2));
+    assert!(app.list_notes().unwrap().iter().any(|n| n.id == id));
+}
+
+#[test]
+fn delete_note_moves_file_to_trash_and_clears_index() {
+    let (_tmp, app) = setup();
+    let (path, doc, _) = app.create_note().unwrap();
+    let id = doc.meta.id.clone();
+    app.delete_note(&path).unwrap();
+    assert!(!path.exists(), "原笔记应被移走");
+    let trash = app.vault.root().join(".karst").join("trash");
+    let entries: Vec<_> = std::fs::read_dir(&trash).unwrap().collect();
+    assert_eq!(entries.len(), 1, "应有一份 trash 备份");
+    let old_blocks = app.index.lock().unwrap().note_old_blocks(&id).unwrap();
+    assert!(old_blocks.is_empty(), "索引应移除该笔记");
+    assert!(app.list_notes().unwrap().is_empty());
+}

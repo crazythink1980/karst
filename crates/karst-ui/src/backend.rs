@@ -108,6 +108,18 @@ pub trait Backend: Send + Sync {
     /// 若一篇都没有则新建空笔记（`Frontmatter::new()` + 空 `Paragraph`）写入并返回其路径。
     fn first_or_create_note_path(&self) -> Result<PathBuf, UiError>;
 
+    /// 新建一篇空笔记（M5.5）：创建 `notes/<NoteId>.md`、更新索引与 journal state，
+    /// 返回路径、文档与 BlockId 分配器。默认实现返回不支持错误，便于测试替身后端。
+    fn create_note(&self) -> Result<(PathBuf, Document, BlockIdAllocator), UiError> {
+        Err(UiError::new("当前后端不支持新建笔记"))
+    }
+
+    /// 删除笔记（M5.5）：移入 `.karst/trash/`（不永久删除）并清理索引/journal；
+    /// 默认实现返回不支持错误。
+    fn delete_note(&self, _path: &Path) -> Result<(), UiError> {
+        Err(UiError::new("当前后端不支持删除笔记"))
+    }
+
     /// 同步列出笔记摘要（M2：`init` 里调一次；列表不大可接受）。
     fn list_notes(&self) -> Result<Vec<NoteSummary>, UiError>;
 

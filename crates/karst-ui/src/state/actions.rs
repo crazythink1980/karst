@@ -123,7 +123,12 @@ impl UiState {
         ctx.request_repaint();
     }
 
-    fn install_note(&mut self, path: PathBuf, document: Document, block_ids: BlockIdAllocator) {
+    pub(super) fn install_note(
+        &mut self,
+        path: PathBuf,
+        document: Document,
+        block_ids: BlockIdAllocator,
+    ) {
         let note_id = document.meta.id.clone();
         let mut editor = EditorView::new(document, block_ids, design::editor_style(&self.tokens));
         editor.set_render_style(design::render_style(&self.tokens));
@@ -160,7 +165,7 @@ impl UiState {
         editor
     }
 
-    fn push_current_to_cache(&mut self) {
+    pub(super) fn push_current_to_cache(&mut self) {
         let Some(path) = self.current_note_path.clone() else {
             return;
         };
@@ -183,7 +188,7 @@ impl UiState {
         Some((editor, dirty))
     }
 
-    fn invalidate_cached_note(&mut self, path: &std::path::Path) {
+    pub(super) fn invalidate_cached_note(&mut self, path: &std::path::Path) {
         self.note_cache.retain(|(cached, _, _)| cached != path);
     }
 
@@ -203,7 +208,7 @@ impl UiState {
         self.auto_save_retry_at = None;
     }
 
-    fn install_empty_editor(&mut self) {
+    pub(super) fn install_empty_editor(&mut self) {
         self.editor = self.empty_editor();
         self.current_note_path = None;
         self.current_note_id = None;
@@ -588,7 +593,7 @@ impl UiState {
         backend.submit(intent);
     }
 
-    fn clear_search(&mut self) {
+    pub(super) fn clear_search(&mut self) {
         self.search_query.clear();
         self.search_results = None;
         self.pending_search_request_id = None;

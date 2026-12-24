@@ -42,6 +42,14 @@ pub(crate) fn handle_shortcuts(ctx: &Context, backend: &Arc<dyn Backend>, state:
         }
     }
 
+    let new_note = ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::N));
+    if new_note {
+        match state.create_note(backend) {
+            Ok(()) => {}
+            Err(e) => state.error_message = Some(format!("新建笔记失败：{e}")),
+        }
+    }
+
     let save = ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S));
     if save {
         match save_current_note(backend, state) {

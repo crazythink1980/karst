@@ -75,6 +75,10 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
 
     let mut conflict_action: Option<ConflictAction> = None;
     let mut topbar_save = false;
+    let mut topbar_new_note = false;
+    let mut topbar_properties = false;
+    let mut topbar_delete = false;
+    let mut topbar_settings = false;
     let mut wikilink_target: Option<String> = None;
     let now = Instant::now();
     ctx.root_ui(|ui| {
@@ -135,6 +139,23 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
                             topbar_bg,
                         );
                         egui::Popup::menu(&more).show(|ui| {
+                            if ui.button("新建笔记").clicked() {
+                                topbar_new_note = true;
+                                ui.close();
+                            }
+                            if ui.button("笔记属性").clicked() {
+                                topbar_properties = true;
+                                ui.close();
+                            }
+                            if ui.button("删除当前笔记").clicked() {
+                                topbar_delete = true;
+                                ui.close();
+                            }
+                            if ui.button("设置").clicked() {
+                                topbar_settings = true;
+                                ui.close();
+                            }
+                            ui.separator();
                             if ui.button("切换主题").clicked() {
                                 state.toggle_theme(ui.ctx());
                                 ui.close();
@@ -272,14 +293,34 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
     {
         state.error_message = Some(e.to_string());
     }
+    if topbar_new_note {
+        if let Err(e) = state.create_note(backend) {
+            state.error_message = Some(format!("新建笔记失败：{e}"));
+        }
+    }
+    if topbar_properties {
+        state.open_note_properties();
+    }
+    if topbar_delete && let Some(path) = state.current_note_path.clone() {
+        state.begin_delete_note(path);
+    }
+    if topbar_settings {
+        state.settings_open = true;
+    }
 
+    super::notes_ui::render_note_properties(ctx, state);
+    super::notes_ui::render_delete_confirm(ctx, backend, state);
+    super::notes_ui::render_settings(ctx, state);
     super::attachments::render_orphan_cleanup(ctx, backend, state);
     super::palette::render_palette(ctx, backend, state);
     super::wikilink::render_wikilink_popup(ctx, state);
 
     // IME 允许状态必须覆盖所有文本输入控件：编辑器或搜索框任一持有焦点。
-    let ime_allowed =
-        state.editor.has_text_input_focus() || state.search_focused || state.palette_open;
+    let ime_allowed = state.editor.has_text_input_focus()
+        || state.search_focused
+        || state.palette_open
+        || state.properties_open
+        || state.settings_open;
     state.window_host.set_ime_allowed(ime_allowed);
     if state.search_focused
         && let Some(rect) = state.search_ime_rect

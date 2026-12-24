@@ -38,6 +38,8 @@ struct MockInner {
     stored_attachments: Vec<(Vec<u8>, String)>,
     orphan_attachments: Vec<PathBuf>,
     deleted_attachments: Vec<PathBuf>,
+    create_result: Option<(PathBuf, Document, BlockIdAllocator)>,
+    deleted_notes: Vec<PathBuf>,
 }
 
 struct MockBackend {
@@ -77,6 +79,28 @@ impl Backend for MockBackend {
     fn list_notes(&self) -> Result<Vec<NoteSummary>, UiError> {
         self.lock().calls.push("list_notes");
         Ok(self.lock().note_list.clone())
+    }
+    fn create_note(&self) -> Result<(PathBuf, Document, BlockIdAllocator), UiError> {
+        let mut guard = self.lock();
+        guard.calls.push("create_note");
+        let Some((path, document, alloc)) = guard.create_result.clone() else {
+            return Err(UiError::new("未配置 create_note"));
+        };
+        guard.note_list.push(NoteSummary {
+            id: document.meta.id.clone(),
+            title: document.meta.title.clone(),
+            path: path.clone(),
+            updated: document.meta.updated,
+            tags: document.meta.tags.clone(),
+        });
+        Ok((path, document, alloc))
+    }
+    fn delete_note(&self, path: &Path) -> Result<(), UiError> {
+        let mut guard = self.lock();
+        guard.calls.push("delete_note");
+        guard.deleted_notes.push(path.to_path_buf());
+        guard.note_list.retain(|note| note.path != path);
+        Ok(())
     }
     fn load_session(&self, _window_id: &str) -> Result<Option<SessionState>, UiError> {
         self.lock().calls.push("load_session");
@@ -2709,4 +2733,141 @@ fn wikilink_completion_popup_accepts_enter() {
     out.drop_without_applying_deltas();
     assert_eq!(state.editor.document().blocks[0].text, "[[笔记乙]]");
     assert!(!state.wikilink_popup_open);
+}
+
+#[test]
+fn create_note_installs_document_and_refreshes_list() {
+    let mock = mock_with_two_notes();
+    let new_id = NoteId::parse("22222222222222222222222222222222").unwrap();
+    let new_doc = Document {
+        meta: Frontmatter {
+            id: new_id.clone(),
+            title: "新笔记".to_owned(),
+            updated: karst_core::parse_rfc3339_utc("2026-12-25T01:00:00Z").unwrap(),
+            ..Frontmatter::default()
+        },
+        blocks: vec![Block {
+            id: BlockId(7),
+            kind: BlockKind::Paragraph,
+            text: String::new(),
+        }],
+    };
+    mock.lock().create_result = Some((
+        PathBuf::from("/vault/notes/new.md"),
+        new_doc,
+        BlockIdAllocator::new(8),
+    ));
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.create_note(&backend).unwrap();
+    assert_eq!(
+        state.current_note_path.as_deref(),
+        Some(Path::new("/vault/notes/new.md"))
+    );
+    assert_eq!(state.editor.document().id(), &new_id);
+    assert!(state.note_list.iter().any(|note| note.title == "新笔记"));
+    assert!(!state.dirty);
+    assert_eq!(state.error_message, None);
+}
+
+#[test]
+fn delete_current_note_switches_to_remaining_note() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state
+        .delete_note(&backend, Path::new("/vault/notes/a.md"))
+        .unwrap();
+    assert_eq!(
+        mock.lock().deleted_notes,
+        vec![PathBuf::from("/vault/notes/a.md")]
+    );
+    assert!(
+        state
+            .note_list
+            .iter()
+            .all(|note| note.path != Path::new("/vault/notes/a.md"))
+    );
+    assert_eq!(
+        state.current_note_path.as_deref(),
+        Some(Path::new("/vault/notes/b.md"))
+    );
+    assert!(state.confirm_delete_note.is_none());
+}
+
+#[test]
+fn save_note_properties_applies_set_meta_commands() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state
+        .save_note_properties("新标题", "#rust, 设计, rust, ", "https://example.com")
+        .unwrap();
+    let meta = &state.editor.document().meta;
+    assert_eq!(meta.title, "新标题");
+    assert_eq!(meta.tags, vec!["rust".to_owned(), "设计".to_owned()]);
+    assert_eq!(meta.source_url.as_deref(), Some("https://example.com"));
+    assert!(state.dirty);
+    assert_eq!(
+        state
+            .note_list
+            .iter()
+            .find(|note| note.path == Path::new("/vault/notes/a.md"))
+            .map(|note| note.title.as_str()),
+        Some("新标题")
+    );
+}
+
+#[test]
+fn normalize_tags_trims_dedupes_and_strips_hash() {
+    assert_eq!(
+        super::notes::normalize_tags("#rust, 设计, rust,,  #karst "),
+        vec!["rust".to_owned(), "设计".to_owned(), "karst".to_owned()]
+    );
+}
+
+#[test]
+fn ctrl_n_creates_new_note_through_shortcut() {
+    let mock = mock_with_two_notes();
+    let new_id = NoteId::parse("33333333333333333333333333333333").unwrap();
+    let new_doc = Document {
+        meta: Frontmatter {
+            id: new_id.clone(),
+            title: "快捷键新建".to_owned(),
+            ..Frontmatter::default()
+        },
+        blocks: vec![Block {
+            id: BlockId(21),
+            kind: BlockKind::Paragraph,
+            text: String::new(),
+        }],
+    };
+    mock.lock().create_result = Some((
+        PathBuf::from("/vault/notes/shortcut.md"),
+        new_doc,
+        BlockIdAllocator::new(22),
+    ));
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: Key::N,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::COMMAND,
+            }],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert_eq!(
+        state.current_note_path.as_deref(),
+        Some(Path::new("/vault/notes/shortcut.md"))
+    );
+    assert_eq!(state.editor.document().id(), &new_id);
 }

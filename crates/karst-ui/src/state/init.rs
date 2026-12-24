@@ -139,6 +139,13 @@ pub fn init(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) -> UiS
         wikilink_suggestions: Vec::new(),
         wikilink_selected: 0,
         wikilink_popup_open: false,
+        confirm_delete_note: None,
+        properties_open: false,
+        properties_needs_focus: false,
+        properties_title: String::new(),
+        properties_tags: String::new(),
+        properties_source_url: String::new(),
+        settings_open: false,
     }
 }
 
@@ -238,6 +245,13 @@ pub fn init_async(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) 
         wikilink_suggestions: Vec::new(),
         wikilink_selected: 0,
         wikilink_popup_open: false,
+        confirm_delete_note: None,
+        properties_open: false,
+        properties_needs_focus: false,
+        properties_title: String::new(),
+        properties_tags: String::new(),
+        properties_source_url: String::new(),
+        settings_open: false,
     };
     match pending_open {
         Some(pending) if target_path.is_some() => backend.submit(Intent::OpenNote {
