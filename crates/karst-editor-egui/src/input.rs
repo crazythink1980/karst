@@ -39,7 +39,7 @@ pub fn inline_format_shortcut(event: &Event) -> Option<karst_core::InlineKind> {
     if modifiers.alt || !modifiers.command {
         return None;
     }
-    let cmd = !modifiers.shift || *key == egui::Key::X;
+    let cmd = !modifiers.shift || matches!(key, egui::Key::X | egui::Key::H);
     if !cmd {
         return None;
     }
@@ -49,6 +49,7 @@ pub fn inline_format_shortcut(event: &Event) -> Option<karst_core::InlineKind> {
         (egui::Key::E, false) => Some(karst_core::InlineKind::Code),
         (egui::Key::K, false) => Some(karst_core::InlineKind::Link),
         (egui::Key::X, true) => Some(karst_core::InlineKind::Strikethrough),
+        (egui::Key::H, true) => Some(karst_core::InlineKind::Highlight),
         _ => None,
     }
 }

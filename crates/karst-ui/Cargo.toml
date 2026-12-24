@@ -12,7 +12,8 @@ karst-markdown.workspace = true
 karst-editor.workspace = true
 karst-editor-egui.workspace = true
 egui.workspace = true
-# M3b：剪贴板图片粘贴（egui-winit 的 Event::PasteImage 提供 ColorImage；这里做 PNG 编码）
+# M3b/M4：剪贴板图片/HTML 处理（egui-winit 提供 PasteImage；这里读取 HTML 并做 PNG 编码）
 image.workspace = true
+arboard.workspace = true
 # M2：侧边栏相对时间标签
 chrono.workspace = true

@@ -136,6 +136,7 @@ fn toggle_inline_marker(
         InlineKind::Italic => "*",
         InlineKind::Code => "`",
         InlineKind::Strikethrough => "~~",
+        InlineKind::Highlight => "==",
         InlineKind::Link => unreachable!("link 走 toggle_link"),
     };
     let marker_chars: Vec<char> = marker.chars().collect();

@@ -396,7 +396,8 @@ fn compute_block_layout(
         | BlockKind::ListItem { .. }
         | BlockKind::Quote { .. }
         | BlockKind::Table
-        | BlockKind::Image { .. } => (style.font_size, style.line_height, false),
+        | BlockKind::Image { .. }
+        | BlockKind::FootnoteDef { .. } => (style.font_size, style.line_height, false),
         // 分隔线没有文本行，只占一个块间距
         BlockKind::Divider => {
             return BlockLayout {

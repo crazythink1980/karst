@@ -13,9 +13,15 @@ pub struct ParseOptions {
     pub tables: bool,
     /// 删除线（行内解析 + 渲染）：已完整支持。
     pub strikethrough: bool,
+    /// 高亮（`==text==`；M4 行内解析 + 渲染 + 快捷键）：已完整支持。
+    pub highlight: bool,
+    /// 上标（`^text^`；M4 行内解析 + 渲染）：已完整支持。
+    pub superscript: bool,
+    /// 下标（`~text~`；M4 行内解析 + 渲染）：已完整支持。
+    pub subscript: bool,
     /// 任务列表（`- [ ]` / `- [x]`；块级 ListItem.checked + 渲染/勾选交互）：已完整支持。
     pub task_lists: bool,
-    /// 脚注：仅透传到 pulldown-cmark，模型/序列化/渲染尚未接入，预留。
+    /// 脚注（`[^label]` + 定义块；M4 已完整支持）。
     pub footnotes: bool,
     /// 数学公式：仅透传到 pulldown-cmark，模型/渲染尚未接入，预留。
     pub math: bool,
@@ -30,8 +36,11 @@ impl Default for ParseOptions {
         Self {
             tables: true,
             strikethrough: true,
+            highlight: true,
+            superscript: true,
+            subscript: true,
             task_lists: true,
-            footnotes: false,
+            footnotes: true,
             math: false,
             wikilinks: false,
             callouts: true,
@@ -41,12 +50,20 @@ impl Default for ParseOptions {
 
 impl ParseOptions {
     /// 已端到端支持的扩展（解析 → 模型 → 渲染/序列化）。
-    pub const FULLY_SUPPORTED: &'static [&'static str] =
-        &["tables", "strikethrough", "task_lists", "callouts"];
+    pub const FULLY_SUPPORTED: &'static [&'static str] = &[
+        "tables",
+        "strikethrough",
+        "highlight",
+        "superscript",
+        "subscript",
+        "task_lists",
+        "footnotes",
+        "callouts",
+    ];
     /// 仅部分链路已接入的扩展。
     pub const PARTIAL: &'static [&'static str] = &[];
     /// 仅透传解析器开关、尚未接入模型/渲染/序列化的预留扩展。
-    pub const RESERVED: &'static [&'static str] = &["footnotes", "math", "wikilinks"];
+    pub const RESERVED: &'static [&'static str] = &["math", "wikilinks"];
 
     pub(crate) fn block_cmark_options(&self) -> Options {
         let mut options = Options::empty();
@@ -75,6 +92,12 @@ impl ParseOptions {
         let mut options = Options::empty();
         if self.strikethrough {
             options.insert(Options::ENABLE_STRIKETHROUGH);
+        }
+        if self.superscript {
+            options.insert(Options::ENABLE_SUPERSCRIPT);
+        }
+        if self.subscript {
+            options.insert(Options::ENABLE_SUBSCRIPT);
         }
         if self.task_lists {
             options.insert(Options::ENABLE_TASKLISTS);

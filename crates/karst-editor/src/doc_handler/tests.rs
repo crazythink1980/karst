@@ -2053,6 +2053,28 @@ mod allocator_sync_tests {
         .unwrap();
         assert_eq!(h.document().blocks[0].text, "~~`abc`~~");
     }
+
+    #[test]
+    fn toggle_inline_format_highlight() {
+        let mut h = toggle_handler(vec![para(1, "abc")]);
+        h.set_cursor(EditorSelectionSnapshot {
+            cursor: Some(cur(1, 3)),
+            selection: Some(karst_core::Selection {
+                anchor: cur(1, 0),
+                focus: cur(1, 3),
+            }),
+        });
+        h.apply(&Command::ToggleInlineFormat {
+            kind: InlineKind::Highlight,
+        })
+        .unwrap();
+        assert_eq!(h.document().blocks[0].text, "==abc==");
+        h.apply(&Command::ToggleInlineFormat {
+            kind: InlineKind::Highlight,
+        })
+        .unwrap();
+        assert_eq!(h.document().blocks[0].text, "abc");
+    }
 }
 
 // ---------- 任务列表（M3a） ----------

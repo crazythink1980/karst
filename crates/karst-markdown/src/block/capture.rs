@@ -50,7 +50,8 @@ pub(crate) fn feed_inline(acc: &mut TextAcc, event: &Event<'_>, range: &Range<us
         | Event::Code(_)
         | Event::InlineMath(_)
         | Event::DisplayMath(_)
-        | Event::InlineHtml(_) => {
+        | Event::InlineHtml(_)
+        | Event::FootnoteReference(_) => {
             if acc.inline_skip == 0
                 && let Some(slice) = body.get(range.clone())
             {

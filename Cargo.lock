@@ -1284,6 +1284,7 @@ version = "0.1.0"
 name = "karst-ui"
 version = "0.1.0"
 dependencies = [
+ "arboard",
  "chrono",
  "egui",
  "image",

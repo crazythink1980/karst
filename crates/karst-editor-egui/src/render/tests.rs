@@ -57,3 +57,11 @@ mod reading_column_tests {
         assert_eq!(column_left(0.0, 600.0, narrow), H_PADDING);
     }
 }
+
+#[test]
+fn reveal_highlight_maps_to_highlight_kind() {
+    let block = para("a ==hi== b");
+    let state = RevealState::compute(&block, 5);
+    assert_eq!(state.reveal_kind, Some(InlineKind::Highlight));
+    assert_eq!(state.inline_reveal, Some((4, 6)));
+}

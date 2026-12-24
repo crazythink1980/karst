@@ -168,3 +168,43 @@ fn remote_image_parses_as_image_block_without_network() {
         }
     );
 }
+
+#[test]
+fn footnote_definition_and_reference_parse() {
+    let blocks = parse_fragment("正文[^1]\n\n[^1]: 注释内容\n");
+    assert_eq!(blocks.len(), 2, "blocks={blocks:?}");
+    assert_eq!(blocks[0].kind, BlockKind::Paragraph);
+    assert_eq!(blocks[0].text, "正文[^1]");
+    assert_eq!(
+        blocks[1].kind,
+        BlockKind::FootnoteDef {
+            label: "1".to_owned()
+        }
+    );
+    assert_eq!(blocks[1].text, "注释内容");
+}
+
+#[test]
+fn footnotes_can_be_disabled_by_options() {
+    let options = ParseOptions {
+        footnotes: false,
+        ..ParseOptions::default()
+    };
+    let blocks = parse_fragment_with("正文[^1]\n\n[^1]: 注释\n", &options);
+    assert!(
+        blocks
+            .iter()
+            .all(|block| !matches!(block.kind, BlockKind::FootnoteDef { .. }))
+    );
+    assert!(blocks.iter().any(|block| block.text.contains("[^1]")));
+}
+
+#[test]
+fn reference_link_definition_is_preserved_as_paragraph() {
+    let blocks = parse_fragment("[text][ref]\n\n[ref]: https://example.com\n");
+    assert_eq!(blocks.len(), 2, "blocks={blocks:?}");
+    assert_eq!(blocks[0].kind, BlockKind::Paragraph);
+    assert_eq!(blocks[0].text, "[text][ref]");
+    assert_eq!(blocks[1].kind, BlockKind::Paragraph);
+    assert_eq!(blocks[1].text, "[ref]: https://example.com");
+}

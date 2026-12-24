@@ -18,8 +18,25 @@ pub(crate) fn parse_body(body: &str, options: &ParseOptions) -> Vec<Block> {
     let mut in_code: Option<CodeAcc> = None;
     let mut table_skip = false;
     let mut quote_depth = 0usize;
+    let mut in_footnote: Option<(String, crate::block::state::TextAcc)> = None;
 
     for (event, range) in Parser::new_ext(body, options.block_cmark_options()).into_offset_iter() {
+        // 脚注定义：独立于普通块捕获正文（支持段落/软硬换行），结束生成 FootnoteDef。
+        if let Some((_, acc)) = in_footnote.as_mut() {
+            match event {
+                Event::End(TagEnd::FootnoteDefinition) => {
+                    let (label, acc) = in_footnote.take().expect("脚注捕获状态存在");
+                    blocks.push(Block {
+                        id: BlockId(0),
+                        kind: BlockKind::FootnoteDef { label },
+                        text: finish_text(&acc.text),
+                    });
+                }
+                Event::Start(Tag::Paragraph) | Event::End(TagEnd::Paragraph) => {}
+                other => feed_inline(acc, &other, &range, body),
+            }
+            continue;
+        }
         // 引用块：在 Start(BlockQuote) 时用源切片一次性生成 Quote 文本，之后跳过内部事件
         if quote_depth > 0 {
             match event {
@@ -93,6 +110,11 @@ pub(crate) fn parse_body(body: &str, options: &ParseOptions) -> Vec<Block> {
                     });
                 }
                 table_skip = true;
+            }
+            Event::Start(Tag::FootnoteDefinition(label)) => {
+                if open_items.is_empty() {
+                    in_footnote = Some((label.into_string(), rules::footnote::new_footnote_acc()));
+                }
             }
             Event::Start(Tag::Paragraph) => {
                 if open_items.is_empty() {
@@ -254,6 +276,15 @@ pub(crate) fn parse_body(body: &str, options: &ParseOptions) -> Vec<Block> {
                 }
             }
         }
+    }
+
+    // 保留被 pulldown-cmark 消费的引用式链接定义行（避免保存时丢失）。
+    for raw in rules::link_ref::collect_reference_definitions(body) {
+        blocks.push(Block {
+            id: BlockId(0),
+            kind: BlockKind::Paragraph,
+            text: raw,
+        });
     }
 
     // 文档不变量 1：blocks 非空（空正文 → 一个空 Paragraph）

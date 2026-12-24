@@ -5,8 +5,11 @@ fn default_options_preserve_existing_behavior() {
     let options = ParseOptions::default();
     assert!(options.tables);
     assert!(options.strikethrough);
+    assert!(options.highlight);
+    assert!(options.superscript);
+    assert!(options.subscript);
     assert!(options.task_lists);
-    assert!(!options.footnotes);
+    assert!(options.footnotes);
     assert!(!options.math);
     assert!(!options.wikilinks);
     assert!(options.callouts);
@@ -16,8 +19,17 @@ fn default_options_preserve_existing_behavior() {
 fn options_declare_supported_partial_and_reserved_matrix() {
     assert_eq!(
         ParseOptions::FULLY_SUPPORTED,
-        &["tables", "strikethrough", "task_lists", "callouts"]
+        &[
+            "tables",
+            "strikethrough",
+            "highlight",
+            "superscript",
+            "subscript",
+            "task_lists",
+            "footnotes",
+            "callouts",
+        ]
     );
     assert!(ParseOptions::PARTIAL.is_empty());
-    assert_eq!(ParseOptions::RESERVED, &["footnotes", "math", "wikilinks"]);
+    assert_eq!(ParseOptions::RESERVED, &["math", "wikilinks"]);
 }

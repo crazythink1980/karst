@@ -333,6 +333,42 @@ impl UiState {
         }
     }
 
+    /// HTML 剪贴板粘贴：若剪贴板同时提供 `text/html`，把本帧 `Event::Paste` 的文本
+    /// 替换为保守转换后的 Markdown；读取失败或转换结果为空时保留原纯文本。
+    pub(crate) fn handle_html_paste(&mut self, ctx: &Context) {
+        if !self.editor.is_focused() {
+            return;
+        }
+        let has_paste = ctx.input(|input| {
+            input
+                .events
+                .iter()
+                .any(|event| matches!(event, egui::Event::Paste(_)))
+        });
+        if !has_paste {
+            return;
+        }
+        let Some(html) = clipboard_html() else {
+            return;
+        };
+        self.apply_html_paste(ctx, &html);
+    }
+
+    /// 把当前帧的 `Event::Paste` 文本替换为 HTML 转换后的 Markdown（供测试直接调用）。
+    pub(crate) fn apply_html_paste(&mut self, ctx: &Context, html: &str) {
+        let converted = karst_markdown::html_to_markdown(html);
+        if converted.trim().is_empty() {
+            return;
+        }
+        ctx.input_mut(|input| {
+            for event in &mut input.events {
+                if let egui::Event::Paste(text) = event {
+                    *text = converted.clone();
+                }
+            }
+        });
+    }
+
     pub(crate) fn mark_content_changed(&mut self) {
         self.dirty = true;
         self.last_doc_changed = Some(Instant::now());
@@ -677,4 +713,17 @@ fn escape_markdown_label(label: &str) -> String {
         .replace('[', "\\[")
         .replace(']', "\\]")
         .replace(['\n', '\r'], " ")
+}
+
+/// 读取系统剪贴板的 HTML 表示；单元测试中不访问真实剪贴板，避免环境依赖。
+fn clipboard_html() -> Option<String> {
+    #[cfg(test)]
+    {
+        None
+    }
+    #[cfg(not(test))]
+    {
+        let mut clipboard = arboard::Clipboard::new().ok()?;
+        clipboard.get().html().ok()
+    }
 }

@@ -728,3 +728,38 @@ fn image_block_roundtrip() {
     assert_eq!(blocks[1].kind, BlockKind::Paragraph);
     assert_roundtrip(&fm, &blocks);
 }
+
+#[test]
+fn footnote_definition_roundtrip() {
+    let fm = sample_fm();
+    let blocks = parse_body_with_head("正文[^1]\n\n[^1]: 注释内容\n");
+    assert_eq!(
+        blocks[1].kind,
+        BlockKind::FootnoteDef {
+            label: "1".to_owned()
+        }
+    );
+    assert_eq!(blocks[1].text, "注释内容");
+    assert_roundtrip(&fm, &blocks);
+}
+
+#[test]
+fn footnote_multiline_definition_roundtrip() {
+    let fm = sample_fm();
+    let blocks = [b(
+        BlockKind::FootnoteDef {
+            label: "a".to_owned(),
+        },
+        "line one\nline two",
+    )];
+    assert_roundtrip(&fm, &blocks);
+}
+
+#[test]
+fn reference_link_definition_roundtrip() {
+    let fm = sample_fm();
+    let blocks = parse_body_with_head("[text][ref]\n\n[ref]: https://example.com\n");
+    assert_eq!(blocks.len(), 2);
+    assert_eq!(blocks[1].text, "[ref]: https://example.com");
+    assert_roundtrip(&fm, &blocks);
+}

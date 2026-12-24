@@ -5,7 +5,10 @@ use pulldown_cmark::{Event, Parser};
 use crate::inline::run::{INLINE_GUARD, INLINE_GUARD_CHARS, InlineBuilder, char_range};
 use crate::options::ParseOptions;
 
+mod footnote_ref;
+mod highlight;
 pub mod markers;
+mod reference;
 mod run;
 mod table;
 #[cfg(test)]
@@ -48,6 +51,13 @@ pub fn parse_inline_with(text: &str, options: &ParseOptions) -> Vec<InlineRun> {
         run.source_start = run.source_start.saturating_sub(INLINE_GUARD_CHARS);
         run.source_end = run.source_end.saturating_sub(INLINE_GUARD_CHARS);
     }
+    if options.highlight {
+        highlight::apply_highlights(&mut builder.runs);
+    }
+    if options.footnotes {
+        footnote_ref::apply_footnote_refs(&mut builder.runs);
+    }
+    reference::apply_reference_links(&mut builder.runs);
     markers::attach_marker_info(&mut builder.runs, text);
     builder.runs
 }

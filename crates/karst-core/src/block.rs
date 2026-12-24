@@ -91,6 +91,8 @@ pub enum BlockKind {
     ///
     /// `text` 保留原始 Markdown 图片源码（如 `![alt](attachments/x.png)`），便于源码编辑与往返。
     Image { url: String, alt: String },
+    /// 脚注定义（`[^label]: 内容`；M4）：`text` 为定义正文（可多行）。
+    FootnoteDef { label: String },
 }
 
 #[derive(Deserialize)]
@@ -120,6 +122,11 @@ struct ImagePayload {
     url: String,
     #[serde(default)]
     alt: String,
+}
+
+#[derive(Deserialize)]
+struct FootnoteDefPayload {
+    label: String,
 }
 
 impl<'de> Deserialize<'de> for BlockKind {
@@ -200,6 +207,13 @@ impl<'de> Deserialize<'de> for BlockKind {
                             alt: payload.alt,
                         })
                     }
+                    "FootnoteDef" => {
+                        let payload: FootnoteDefPayload =
+                            serde_json::from_value(value).map_err(de::Error::custom)?;
+                        Ok(BlockKind::FootnoteDef {
+                            label: payload.label,
+                        })
+                    }
                     other => Err(de::Error::custom(format!("未知 BlockKind 变体：{other}"))),
                 }
             }
@@ -214,7 +228,11 @@ impl BlockKind {
     pub fn allows_newline(&self) -> bool {
         matches!(
             self,
-            Self::Paragraph | Self::CodeBlock { .. } | Self::Quote { .. } | Self::Table
+            Self::Paragraph
+                | Self::CodeBlock { .. }
+                | Self::Quote { .. }
+                | Self::Table
+                | Self::FootnoteDef { .. }
         )
     }
 
@@ -222,7 +240,11 @@ impl BlockKind {
     pub fn is_text_container(&self) -> bool {
         matches!(
             self,
-            Self::Paragraph | Self::Heading(_) | Self::ListItem { .. } | Self::Quote { .. }
+            Self::Paragraph
+                | Self::Heading(_)
+                | Self::ListItem { .. }
+                | Self::Quote { .. }
+                | Self::FootnoteDef { .. }
         )
     }
 
@@ -283,6 +305,11 @@ impl BlockKind {
         matches!(self, Self::Image { .. })
     }
 
+    /// 是否为脚注定义块。
+    pub fn is_footnote_def(&self) -> bool {
+        matches!(self, Self::FootnoteDef { .. })
+    }
+
     /// 是否始终以源码布局/绘制显示（代码块、分隔线与图片）。
     ///
     /// 图片在非当前块时由渲染层按纹理/占位绘制；光标进入后显示原始 Markdown 源码。
@@ -304,7 +331,7 @@ pub struct Block {
     pub text: String,
 }
 
-/// 块类型标签（一字节）：Paragraph=0, Heading=1, ListItem=2, CodeBlock=3, Quote=4, Divider=5, Table=6, Image=7。
+/// 块类型标签（一字节）：Paragraph=0, Heading=1, ListItem=2, CodeBlock=3, Quote=4, Divider=5, Table=6, Image=7, FootnoteDef=8。
 pub fn kind_tag(kind: &BlockKind) -> u8 {
     match kind {
         BlockKind::Paragraph => 0,
@@ -315,6 +342,7 @@ pub fn kind_tag(kind: &BlockKind) -> u8 {
         BlockKind::Divider => 5,
         BlockKind::Table => 6,
         BlockKind::Image { .. } => 7,
+        BlockKind::FootnoteDef { .. } => 8,
     }
 }
 
@@ -333,6 +361,7 @@ pub fn kind_tag(kind: &BlockKind) -> u8 {
 /// | `Divider` | `[5]` |
 /// | `Table` | `[6]` |
 /// | `Image { url, alt }` | `[7, url 的 UTF-8 字节..., 0, alt 的 UTF-8 字节..., 0]` |
+/// | `FootnoteDef { label }` | `[8, label 的 UTF-8 字节..., 0]` |
 ///
 /// 之后直接拼接 `text.as_bytes()`。
 pub fn content_hash(block: &Block) -> u64 {
@@ -387,6 +416,10 @@ fn encode_kind_prefix(kind: &BlockKind, out: &mut Vec<u8>) {
             out.extend_from_slice(url.as_bytes());
             out.push(0);
             out.extend_from_slice(alt.as_bytes());
+            out.push(0);
+        }
+        BlockKind::FootnoteDef { label } => {
+            out.extend_from_slice(label.as_bytes());
             out.push(0);
         }
     }

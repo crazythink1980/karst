@@ -54,7 +54,8 @@ pub(crate) fn validate_block_shape(block: &Block) -> Result<(), KarstError> {
         BlockKind::Paragraph
         | BlockKind::CodeBlock { .. }
         | BlockKind::Quote { .. }
-        | BlockKind::Table => {}
+        | BlockKind::Table
+        | BlockKind::FootnoteDef { .. } => {}
         BlockKind::Image { .. } => {
             if block.text.contains('\n') {
                 return Err(KarstError::InvalidCommand {

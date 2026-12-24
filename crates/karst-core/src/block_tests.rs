@@ -170,6 +170,9 @@ fn block_kind_capabilities_match_structural_rules() {
         BlockKind::CodeBlock { lang: None },
         BlockKind::Quote { callout: None },
         BlockKind::Table,
+        BlockKind::FootnoteDef {
+            label: "1".to_owned(),
+        },
     ];
     let newline_denied = [
         BlockKind::Heading(1),
@@ -299,4 +302,22 @@ fn image_block_serde_and_hash_include_url_and_alt() {
     );
     assert_ne!(content_hash(&a), content_hash(&b));
     assert_ne!(content_hash(&a), content_hash(&c));
+}
+
+#[test]
+fn footnote_def_serde_and_hash_include_label() {
+    let kind = BlockKind::FootnoteDef {
+        label: "note".to_owned(),
+    };
+    let json = serde_json::to_string(&kind).unwrap();
+    let back: BlockKind = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, kind);
+    let a = block(kind.clone(), "content");
+    let b = block(
+        BlockKind::FootnoteDef {
+            label: "other".to_owned(),
+        },
+        "content",
+    );
+    assert_ne!(content_hash(&a), content_hash(&b));
 }

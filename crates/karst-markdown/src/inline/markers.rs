@@ -8,7 +8,10 @@ use super::run::{InlineRun, InlineRunKind, InlineStyle, MarkerInfo, MarkerSpan};
 /// 为一批 run 计算并写入标记元数据（解析阶段调用）。
 pub(super) fn attach_marker_info(runs: &mut [InlineRun], source: &str) {
     for run in runs.iter_mut() {
-        if run.is_reveal_marker() || (run.style.is_empty() && run.kind != InlineRunKind::Image) {
+        if run.is_reveal_marker()
+            || (run.style.is_empty()
+                && !matches!(run.kind, InlineRunKind::Image | InlineRunKind::FootnoteRef))
+        {
             continue;
         }
         if let Some(info) = marker_info_for_run(run, source) {
@@ -30,6 +33,19 @@ fn marker_info_for_run(run: &InlineRun, source: &str) -> Option<MarkerInfo> {
     let chars: Vec<char> = source.chars().collect();
     let start = run.source_start.min(chars.len());
     let end = run.source_end.min(chars.len());
+    if run.kind == InlineRunKind::FootnoteRef {
+        if start + 2 <= end
+            && chars[start] == '['
+            && chars[start + 1] == '^'
+            && chars[end - 1] == ']'
+        {
+            return Some(MarkerInfo {
+                before: span("[^".to_owned(), start, start + 2),
+                after: span("]".to_owned(), end - 1, end),
+            });
+        }
+        return None;
+    }
     if run.kind == InlineRunKind::Image && start + 2 <= end {
         // 用源码中的 `](` 定位 alt 结束位置，避免 alt 内含行内格式时字符数不一致。
         let alt_end = chars[start + 2..end]
@@ -52,6 +68,41 @@ fn marker_info_for_run(run: &InlineRun, source: &str) -> Option<MarkerInfo> {
         return Some(MarkerInfo {
             before: span("`".to_owned(), start - 1, start),
             after: span("`".to_owned(), end, end + 1),
+        });
+    }
+    if run.has_style(InlineStyle::HIGHLIGHT)
+        && start >= 2
+        && end + 2 <= chars.len()
+        && chars[start - 2] == '='
+        && chars[start - 1] == '='
+        && chars[end] == '='
+        && chars[end + 1] == '='
+    {
+        return Some(MarkerInfo {
+            before: span("==".to_owned(), start - 2, start),
+            after: span("==".to_owned(), end, end + 2),
+        });
+    }
+    if run.has_style(InlineStyle::SUPERSCRIPT)
+        && start > 0
+        && end < chars.len()
+        && chars[start - 1] == '^'
+        && chars[end] == '^'
+    {
+        return Some(MarkerInfo {
+            before: span("^".to_owned(), start - 1, start),
+            after: span("^".to_owned(), end, end + 1),
+        });
+    }
+    if run.has_style(InlineStyle::SUBSCRIPT)
+        && start > 0
+        && end < chars.len()
+        && chars[start - 1] == '~'
+        && chars[end] == '~'
+    {
+        return Some(MarkerInfo {
+            before: span("~".to_owned(), start - 1, start),
+            after: span("~".to_owned(), end, end + 1),
         });
     }
     if run.has_style(InlineStyle::STRIKE)

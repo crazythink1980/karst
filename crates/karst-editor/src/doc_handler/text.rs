@@ -218,6 +218,8 @@ impl DocHandler {
             BlockKind::Quote { callout: Some(_) } => BlockKind::Paragraph,
             // 图片块回车产生普通段落，避免继续生成图片块。
             BlockKind::Image { .. } => BlockKind::Paragraph,
+            // 脚注定义回车产生普通段落（正文续写）。
+            BlockKind::FootnoteDef { .. } => BlockKind::Paragraph,
             other => other.clone(),
         };
         let right_text = {

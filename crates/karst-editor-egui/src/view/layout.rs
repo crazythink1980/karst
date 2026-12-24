@@ -212,7 +212,8 @@ impl EditorView {
             BlockKind::Paragraph
             | BlockKind::ListItem { .. }
             | BlockKind::Quote { .. }
-            | BlockKind::Table => (style.font_size, style.line_height, 0.0, 0.62),
+            | BlockKind::Table
+            | BlockKind::FootnoteDef { .. } => (style.font_size, style.line_height, 0.0, 0.62),
             // 图片高度取决于实际纹理/占位，视口外先按 3 行估算；进入视口后精确测量。
             BlockKind::Image { .. } => return style.line_height * 3.0 + gap,
             BlockKind::Divider => return style.paragraph_gap,

@@ -26,7 +26,7 @@
 
 **M3b（图片 + 附件）已完成（2026-12-24）**：`BlockKind::Image { url, alt }` 与行内 `InlineRunKind::Image`/`InlineImage`、内容寻址 `store_attachment`（SHA-256）、本地 PNG/JPEG 纹理渲染、缺失/远程占位、拖放与剪贴板图片粘贴均已落地；剪贴板使用 egui-winit 的 `Event::PasteImage`，Linux Wayland 拖放由 `karst-shell` 原生 `wl_data_device` 桥接补齐；基准对比见 `BENCH-BASELINE.md`。
 
-当前门禁：**619 个测试全绿**；`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --all-targets -- -D warnings`、基准可运行。系统基线：见 `docs/BENCH-BASELINE.md`。
+当前门禁：**641 个测试全绿**；`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --all-targets -- -D warnings`、基准可运行。系统基线：见 `docs/BENCH-BASELINE.md`。
 
 **优先级调整说明**：原设计把剪藏桥放在 M3、AI 放在 M4；考虑到 Markdown 扩展结构刚刚闭环且编辑器是当前核心使用路径，新计划先完成 Markdown/编辑体验（M3a/M3b–M5），再进入剪藏桥、AI、平台与同步（M6–M9）。如产品优先级改变，可将 M6 剪藏桥整体前移。
 
@@ -38,7 +38,7 @@
 | --- | --- | --- | --- |
 | **M3a** ✅ 已完成 | Markdown 扩展 I-a | 任务列表 E2E、Callout（5 种核心类型） | M2.6 扩展结构、M3 前置整改 |
 | **M3b** ✅ 已完成 | Markdown 扩展 I-b | 图片与附件（行内/块级、粘贴/拖放、内容寻址附件） | M3a 验证过的规则/渲染链路 |
-| **M4** | Markdown 扩展 II | 脚注、高亮/上下标、链接增强、HTML 粘贴、远程图片开关 | M3a/M3b |
+| **M4** 🔶 核心完成 | Markdown 扩展 II | 脚注、高亮/上下标、链接增强、HTML 粘贴、远程图片开关 | M3a/M3b |
 | **M5** | 编辑体验与性能 | 数学降级、语法高亮、表格单元格编辑、跨块选区、Wikilink、命令面板、孤儿附件清理 | M3/M4 语法模型 |
 | **M6** | 剪藏桥 | axum、端口协商、token、Joplin 剪藏子集、命令通道 | M2.6 IO/Backend；app 拆分已完成 |
 | **M7** | AI 确认层 | `AiProposal`/diff 卡片、确认式写入、语义检索、模型适配与降级 | `karst-core` 提案类型（M5/M6 期间可先补纯类型） |
@@ -137,6 +137,9 @@
 - 粘贴 HTML/Markdown 不丢失不可识别内容。
 
 **风险**：HTML/远程图片涉及安全与隐私边界（默认关闭、仅本地/显式 opt-in）；脚注引用需要与块级跳转/光标规则协调。
+
+**进展（2026-12-24）**：核心语法已完成——脚注定义块 `BlockKind::FootnoteDef` + 行内 `FootnoteRef`（后处理确保单块渲染也能识别）、`==text==` 高亮后处理与 `Ctrl/Cmd+Shift+H`、上标/下标（pulldown-cmark 选项）、引用式链接后处理 + 引用定义行保留为 Paragraph、自动链接/多反引号行内代码渲染测试、HTML→Markdown 保守转换（`karst-markdown::html_to_markdown`）与 `karst-ui` 读取系统 HTML 剪贴板；`ParseOptions` 将 footnotes/highlight/superscript/subscript 移入 `FULLY_SUPPORTED`。测试 641 个全绿，基准见 `BENCH-BASELINE.md`。
+**仍待后续**：远程图片 opt-in 与本地缓存（当前离线依赖中没有 HTTP/TLS 客户端，远程图片保持默认关闭占位）；脚注引用点击跳转/回退及脚注定义源码编辑显示 `[^label]: ` 前缀（当前仅编辑正文内容）。
 
 ---
 

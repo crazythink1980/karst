@@ -2456,3 +2456,44 @@ fn clipboard_image_paste_event_stores_attachment_and_inserts_image_block() {
     );
     assert!(state.dirty);
 }
+
+#[test]
+fn html_paste_replaces_paste_event_with_markdown() {
+    let backend = Arc::new(MockBackend::new());
+    {
+        let mut inner = backend.lock();
+        inner.vault_root = Some(PathBuf::from("/vault"));
+        inner.session = Some(SessionState {
+            active_note_path: Some(PathBuf::from("/vault/notes/a.md")),
+            ..SessionState::default()
+        });
+        inner.open = Some(Box::new(|_path: &Path| {
+            Ok((sample_doc(""), BlockIdAllocator::new(5)))
+        }));
+    }
+    let backend_trait: Arc<dyn Backend> = backend.clone();
+    let mut state = init(&backend_trait, host());
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend_trait, &mut state);
+    });
+    out.drop_without_applying_deltas();
+    ctx.memory_mut(|m| m.request_focus(egui::Id::unique("karst_editor")));
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![egui::Event::Paste("plain".to_owned())],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| {
+            state.apply_html_paste(ctx, "<p>Hello <strong>bold</strong></p>");
+            let replaced = ctx.input(|input| {
+                input.events.iter().any(
+                    |event| matches!(event, egui::Event::Paste(text) if text.contains("**bold**")),
+                )
+            });
+            assert!(replaced, "Paste 事件应被替换为 Markdown");
+        },
+    );
+    out.drop_without_applying_deltas();
+}

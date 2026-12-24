@@ -476,3 +476,15 @@ fn block_allows_newline_helper() {
         ""
     )));
 }
+
+#[test]
+fn ctrl_shift_h_maps_to_highlight_shortcut() {
+    assert_eq!(
+        inline_format_shortcut(&key_with(Key::H, Modifiers::COMMAND | Modifiers::SHIFT)),
+        Some(karst_core::InlineKind::Highlight)
+    );
+    assert_eq!(
+        inline_format_shortcut(&key_with(Key::X, Modifiers::COMMAND | Modifiers::SHIFT)),
+        Some(karst_core::InlineKind::Strikethrough)
+    );
+}

@@ -68,6 +68,7 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
     }
 
     state.sync_current_note_title();
+    state.handle_html_paste(ctx);
     state.handle_clipboard_image_paste(ctx, backend);
     state.handle_dropped_files(ctx, backend);
 

@@ -14,6 +14,8 @@ pub enum InlineKind {
     Code,
     Link,
     Strikethrough,
+    /// 高亮（`==text==`；M4）
+    Highlight,
 }
 
 /// 对 `Document` 的唯一合法写操作描述（与 DESIGN.md §8.1 一致）。

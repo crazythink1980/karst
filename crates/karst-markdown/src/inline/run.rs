@@ -281,6 +281,15 @@ impl InlineBuilder {
             Event::End(TagEnd::Subscript) => self.subscript = self.subscript.saturating_sub(1),
             Event::Start(Tag::Link { .. }) => self.link += 1,
             Event::End(TagEnd::Link) => self.link = self.link.saturating_sub(1),
+            Event::FootnoteReference(label) => {
+                self.push(
+                    label.into_string(),
+                    InlineStyle::empty(),
+                    InlineRunKind::FootnoteRef,
+                    source_start,
+                    source_end,
+                );
+            }
             Event::Text(value) => {
                 let style = self.current_style();
                 self.push(

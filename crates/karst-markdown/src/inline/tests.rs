@@ -286,3 +286,106 @@ fn empty_alt_image_uses_placeholder_display_text() {
     assert_eq!(runs[0].image.as_ref().unwrap().alt, "");
     assert_eq!(runs[0].text, "image");
 }
+
+#[test]
+fn highlight_splits_runs_and_keeps_styles() {
+    let runs = parse_inline("a ==hi== b");
+    let display: String = runs.iter().map(|r| r.text.as_str()).collect();
+    assert_eq!(display, "a hi b");
+    let highlighted = runs
+        .iter()
+        .find(|run| run.has_style(InlineStyle::HIGHLIGHT))
+        .expect("应解析出高亮 run");
+    assert_eq!(highlighted.text, "hi");
+    let info = highlighted
+        .marker
+        .as_ref()
+        .expect("高亮 run 应带标记元数据");
+    assert_eq!(info.before.text, "==");
+    assert_eq!(info.after.text, "==");
+
+    let runs = parse_inline("==**bold**==");
+    let bold = runs
+        .iter()
+        .find(|run| run.has_style(InlineStyle::BOLD))
+        .expect("粗体 run 应存在");
+    assert!(bold.has_style(InlineStyle::HIGHLIGHT));
+}
+
+#[test]
+fn highlight_can_be_disabled_by_options() {
+    let options = ParseOptions {
+        highlight: false,
+        ..ParseOptions::default()
+    };
+    let runs = parse_inline_with("==hi==", &options);
+    let display: String = runs.iter().map(|r| r.text.as_str()).collect();
+    assert_eq!(display, "==hi==");
+    assert!(!runs.iter().any(|r| r.has_style(InlineStyle::HIGHLIGHT)));
+}
+
+#[test]
+fn superscript_and_subscript_parse_with_markers() {
+    let runs = parse_inline("x ^2^ H ~2~ O");
+    let sup = runs
+        .iter()
+        .find(|run| run.has_style(InlineStyle::SUPERSCRIPT))
+        .expect("应解析出上标");
+    assert_eq!(sup.text, "2");
+    assert_eq!(sup.marker.as_ref().unwrap().before.text, "^");
+    let sub = runs
+        .iter()
+        .find(|run| run.has_style(InlineStyle::SUBSCRIPT))
+        .expect("应解析出下标");
+    assert_eq!(sub.text, "2");
+    assert_eq!(sub.marker.as_ref().unwrap().before.text, "~");
+
+    let options = ParseOptions {
+        superscript: false,
+        subscript: false,
+        ..ParseOptions::default()
+    };
+    let runs = parse_inline_with("x ^2^", &options);
+    assert!(!runs.iter().any(|r| r.has_style(InlineStyle::SUPERSCRIPT)));
+}
+
+#[test]
+fn footnote_reference_parses_as_superscript_kind() {
+    let runs = parse_inline("text[^1]");
+    let note = runs
+        .iter()
+        .find(|run| run.kind == InlineRunKind::FootnoteRef)
+        .expect("应解析出脚注引用");
+    assert_eq!(note.text, "1");
+    let info = note.marker.as_ref().expect("脚注引用应带标记元数据");
+    assert_eq!(info.before.text, "[^");
+    assert_eq!(info.after.text, "]");
+}
+
+#[test]
+fn reference_link_parses_with_link_style_and_markers() {
+    let runs = parse_inline("see [text][ref] end");
+    let link = runs
+        .iter()
+        .find(|run| run.has_style(InlineStyle::LINK))
+        .expect("引用式链接应渲染为链接");
+    assert_eq!(link.text, "text");
+    let info = link.marker.as_ref().expect("引用式链接应带标记元数据");
+    assert_eq!(info.before.text, "[");
+    assert_eq!(info.after.text, "][ref]");
+}
+
+#[test]
+fn autolink_and_multibacktick_code_parse() {
+    let runs = parse_inline("<https://example.com>");
+    assert!(
+        runs.iter()
+            .any(|run| run.has_style(InlineStyle::LINK) && run.text == "https://example.com")
+    );
+    let runs = parse_inline("``a ` b``");
+    let code = runs
+        .iter()
+        .find(|run| run.has_style(InlineStyle::CODE))
+        .expect("多反引号行内代码应解析");
+    assert_eq!(code.text, "a ` b");
+}

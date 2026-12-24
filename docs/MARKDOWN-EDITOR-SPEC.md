@@ -2,8 +2,8 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 文档版本 | v1.2（2026-12 M3b 图片/附件实现） |
-| 适用阶段 | M2.5、M3a、M3b 已实现；后续语法扩展按 ROADMAP.md 的 M4–M5 接入 |
+| 文档版本 | v1.3（2026-12 M4 核心语法实现） |
+| 适用阶段 | M2.5、M3a、M3b 与 M4 核心已实现；远程图片 opt-in/脚注跳转与 M5 待后续 |
 | 基线 | CommonMark + GFM；扩展语法必须可降级 |
 | 真相源 | `.md` 文件；块模型与 `InlineRun` 是解析产物，不是独立格式 |
 
@@ -37,7 +37,7 @@
 | 分隔线 | 块 | `---` / `***` | ✅ 已实现 | — |
 | 表格（GFM） | 块 | `\| a \| b \|` | ✅ 已实现（网格 + 源码编辑） | 单元格编辑 M5 |
 | 数学块 | 块 | `$$ ... $$` | ❌ 未实现 | **M5**（降级显示） |
-| 脚注定义 | 块 | `[^1]: 内容` | ❌ 未实现 | **M4** |
+| 脚注定义 | 块 | `[^1]: 内容` | ✅ 已实现（M4：`BlockKind::FootnoteDef`，正文内容/定义保留；点击跳转待后续） | — |
 | HTML 块 | 块 | `<div>...</div>` | ⚠ 降级 Paragraph | 后续决策 |
 | Frontmatter | 块（元数据） | YAML | ✅ 已实现 | — |
 | 粗体 | 行内 | `**text**` / `__text__` | ✅ 渲染 + 灰色揭示 | — |
@@ -45,20 +45,20 @@
 | 粗斜体 | 行内 | `***text***` | ✅ 渲染 + 灰色揭示 | — |
 | 删除线 | 行内 | `~~text~~` | ✅ 渲染 + 灰色揭示 | — |
 | 行内代码 | 行内 | `` `code` `` | ✅ 渲染（圆角背景）+ 灰色揭示 | — |
-| 高亮 | 行内 | `==text==` | ❌ 未实现 | **M4** |
+| 高亮 | 行内 | `==text==` | ✅ 已实现（M4：`InlineStyle::HIGHLIGHT` + 快捷键） | — |
 | 链接 | 行内 | `[text](url)` | ✅ 渲染 + 灰色揭示（点击未实现） | — |
-| 自动链接 | 行内 | `<https://...>` | ❌ 未实现 | M4 |
+| 自动链接 | 行内 | `<https://...>` | ✅ 已实现（M4：LINK 样式 + 灰色揭示） | — |
 | 图片（行内） | 行内 | `![alt](url)` 与文字混排 | ✅ 已实现（M3b：Image run + alt 文本渲染/揭示；位图绘制待后续） | — |
 | 图片（独立块） | 块 | 单独一行 `![alt](url)` | ✅ 已实现（M3b：本地 PNG/JPEG 纹理 + 占位降级） | — |
-| 引用式链接 | 行内 | `[text][ref]` | ❌ 未实现 | M4 |
-| 脚注引用 | 行内 | `[^1]` | ❌ 未实现 | **M4** |
+| 引用式链接 | 行内 | `[text][ref]` | ✅ 已实现（M4：后处理为 LINK run；引用定义行保留为 Paragraph；点击未实现） | — |
+| 脚注引用 | 行内 | `[^1]` | ✅ 已实现（M4：`InlineRunKind::FootnoteRef` 上标链接；点击跳转待后续） | — |
 | 行内数学 | 行内 | `$...$` | ❌ 未实现 | **M5**（降级显示） |
 | 转义序列 | 行内 | `\*` `\\` | ✅ 解析支持 | — |
 | 硬换行 | 行内 | 行尾两空格 / `\` | ✅ 解析 + 渲染 | — |
-| 上标/下标 | 行内 | `^2` / `~2~` | ❌ 未实现 | M4（可选） |
+| 上标/下标 | 行内 | `^text^` / `~text~` | ✅ 已实现（M4：`SUPERSCRIPT`/`SUBSCRIPT`；delimiter 需边界） | — |
 | 行内 HTML | 行内 | `<span>` | ⚠ 降级为文本 | M6 决策 |
 | Wikilink | 行内 | `[[页面]]` | ❌ 未实现 | M5（已决策支持） |
-| 多反引号行内代码 | 行内 | `` ``code with ` `` `` | ✅ pulldown-cmark 天然支持 | 渲染层 M4 暴露 |
+| 多反引号行内代码 | 行内 | `` ``code with ` `` `` | ✅ 已实现（M4：解析 + 渲染验证） | — |
 
 图例：✅ 已实现、⚠ 部分实现、❌ 未实现。
 
@@ -132,11 +132,13 @@
 - **渲染**：**M5 降级显示**——源码 + 淡背景 + `∑` 图标，不做公式排版。公式排版作为独立 ADR（`pathfinder` 自绘 vs WebView vs 放弃）。
 - **编辑**：光标进入显示 `$$` 源码。
 
-### 3.11 脚注定义（M4）
+### 3.11 脚注定义（M4 核心已实现）
 
-- **数据模型**：`BlockKind::FootnoteDef { label: String }`；`text` 为内容。
-- **渲染**：文档末尾脚注区 + 上标数字；正文 `[^label]` 渲染为上标链接。
-- **编辑**：光标进入显示 `[^label]: ` 源码。
+- **数据模型**：`BlockKind::FootnoteDef { label: String }`；`text` 为定义正文（可多行，不含 `[^label]: ` 前缀）。
+- **解析/序列化**：pulldown-cmark `ENABLE_FOOTNOTES` 解析；序列化输出 `[^label]: 首行` + 续行缩进 4 空格；往返测试覆盖单行/多行。
+- **渲染**：非当前块按行内 Markdown 渲染正文；正文 `[^label]` 通过行内后处理渲染为上标链接（`InlineRunKind::FootnoteRef`）。
+- **编辑**：光标进入显示定义正文源码（当前不显示 `[^label]: ` 前缀；光标/标签编辑体验留待后续）。
+- **待后续**：脚注引用点击跳转/回退、文档末尾脚注区聚合展示。
 
 ### 3.12 HTML 块（M6 决策）
 
@@ -203,7 +205,7 @@ pub struct InlineRun {
 
 - **渲染**：`accent` 颜色 + 下划线；点击 → 外部打开（`WindowHost` 加 `open_url`）。
 - **快捷键**：`Ctrl/Cmd+K` 插入/编辑链接（M2.5-C）。
-- **引用式**：M4。
+- **引用式（M4）**：`[text][ref]` / `[text][]` 由行内后处理产出 LINK 样式 run，并保留标记元数据；引用定义行 `[ref]: url` 在块解析时保留为 Paragraph，避免保存时丢数据；自动链接 `<https://...>` 与多反引号行内代码由 pulldown-cmark 解析并渲染。
 
 ### 4.7 图片（M3b 已实现）
 
@@ -213,7 +215,7 @@ pub struct InlineRun {
   - 与文字混排 → `InlineRunKind::Image` + `InlineImage { url, alt }`（`InlineRun` 元数据，`text` 为 alt 展示文本）。
 - **渲染（M3b 当前实现）**：
   - 块级本地图片：`image` crate 解码（启用 PNG/JPEG）→ `ctx.load_texture`；按 URL 缓存 `TextureHandle`；宽度自适应容器（不超过原图宽度），高度按宽高比；解码在首次进入视口布局时同步完成。
-  - 块级占位：缺失附件 / 未配置附件根目录 / 远程 URL / 解码失败均绘制占位卡片（alt + 状态文案）；远程 URL 默认不下载（M4 再做 opt-in）。
+  - 块级占位：缺失附件 / 未配置附件根目录 / 远程 URL / 解码失败均绘制占位卡片（alt + 状态文案）；远程 URL 默认不下载（opt-in 与本地缓存待后续：当前离线依赖无 HTTP/TLS 客户端）。
   - 行内图片：当前渲染 alt 文本（链接色 + 下划线）+ 光标进入时灰色揭示 `![` / `](url)`；行内位图绘制留待后续。
   - 当前图片块：光标进入时显示 `![alt](url)` 源码，离开恢复图片/占位渲染。
 - **粘贴图片**：egui-winit 在剪贴板无文本、只有图片时生成 `Event::PasteImage(ColorImage)`（内部使用 `arboard::get_image`）；`karst-ui` 把 `ColorImage` 转为 RGBA8 → PNG → `attachments/<sha256>.png` → 插入图片语法。
@@ -221,26 +223,29 @@ pub struct InlineRun {
 - **附件**：SHA-256 内容寻址（`attachments/<sha256>.<ext>`）；扩展名清洗、去重、原子写；不自动删除（孤儿清理工具 M5）。
 - **限制/后续**：GIF/WebP 未启用；大图后台解码、悬停预览/点击外部打开未实现；行内位图渲染待后续；Wayland 拖放依赖源应用提供 `text/uri-list`（文件管理器通常支持）。
 
-### 4.8 高亮（M4）
+### 4.8 高亮（M4 已实现）
 
 - **输入**：`==text==`。
-- **渲染**：背景 `#FFF3A3`（亮）/ `#5C4A1A`（暗）；`text.primary`。
-- **灰色揭示**：`==` 灰色。
-- **快捷键**：`Ctrl/Cmd+Shift+H`（M4）。
+- **解析**：行内后处理（`inline/highlight.rs`）按源码 `==` 配对，跳过代码/公式/图片等 run；支持与粗体/斜体样式叠加。
+- **渲染**：背景 `highlight_bg`（亮/暗主题 token）；`text.primary`。
+- **灰色揭示**：`==` 灰色；`RevealState` 返回 `InlineKind::Highlight`。
+- **快捷键**：`Ctrl/Cmd+Shift+H`（`Command::ToggleInlineFormat`，支持选区/词）。
 
 ### 4.9 行内数学（M5）
 
 - **输入**：`$...$`。
 - **渲染**：M5 降级显示（源码 + 淡背景 + `∑` 图标）。
 
-### 4.10 脚注引用（M4）
+### 4.10 脚注引用（M4 核心已实现）
 
 - **输入**：`[^label]`。
-- **渲染**：上标数字（按文档顺序）；点击 → 跳转脚注定义。
+- **解析/渲染**：行内后处理（`inline/footnote_ref.rs`）将 `[^label]` 产出为 `InlineRunKind::FootnoteRef`（上标、链接色），标记元数据为 `[^`/`]`；不要求整篇解析时存在定义表。
+- **待后续**：按文档顺序编号、点击跳转脚注定义/回退。
 
-### 4.11 自动链接（M4）
+### 4.11 自动链接（M4 已实现）
 
-- **输入**：`<https://...>`；渲染同链接，text 为 URL 本身。
+- **输入**：`<https://...>`；pulldown-cmark 解析为 LINK run，渲染同链接，text 为 URL 本身。
+- **引用式链接**：见 §4.6；引用定义行保留为 Paragraph。
 
 ### 4.12 转义与硬换行
 
@@ -258,7 +263,7 @@ pub struct InlineRun {
 
 ### 5.1 `BlockKind` 扩展
 
-> 说明：M3a 已实现 `ListItem.checked` 与 `Quote { callout }`；M3b 已实现 `Image { url, alt }` 与行内 `InlineImage` 元数据；其余新块类型（MathBlock/FootnoteDef）仍按本清单在 M4/M5 接入。新增字段/变体时按 `MARKDOWN-EXTENSIONS.md` 同步更新能力方法、哈希编码、解析/序列化规则与渲染分发。
+> 说明：M3a 已实现 `ListItem.checked` 与 `Quote { callout }`；M3b 已实现 `Image { url, alt }` 与行内 `InlineImage` 元数据；其余新块类型（MathBlock）仍按本清单在 M5 接入。新增字段/变体时按 `MARKDOWN-EXTENSIONS.md` 同步更新能力方法、哈希编码、解析/序列化规则与渲染分发。
 
 ```rust
 pub enum BlockKind {
@@ -327,7 +332,7 @@ pub enum CalloutKind { Note, Tip, Warning, Important, Caution }
 | `Ctrl/Cmd+E` | 切换行内代码 | **M2.5** |
 | `Ctrl/Cmd+K` | 插入/编辑链接 | **M2.5** |
 | `Ctrl/Cmd+Shift+X` | 切换删除线 | **M2.5** |
-| `Ctrl/Cmd+Shift+H` | 切换高亮 | M4 |
+| `Ctrl/Cmd+Shift+H` | 切换高亮 | ✅ M4 |
 | `Ctrl/Cmd+Shift+Enter` | 切换任务项勾选 | M3 |
 | `Ctrl/Cmd+Z/Y/Shift+Z` | 撤销/重做 | ✅ |
 | `Ctrl/Cmd+S` | 保存 | ✅ |
@@ -346,7 +351,7 @@ pub enum CalloutKind { Note, Tip, Warning, Important, Caution }
 - Markdown 源粘贴：已实现（解析为块，单批次）。
 - 复制为 Markdown：已实现（选区源文）。
 - 图片粘贴：M3。
-- HTML 粘贴 → Markdown：M4。
+- HTML 粘贴 → Markdown：M4 核心已实现——`karst-markdown::html_to_markdown` 保守转换常见富文本标签（标题/段落/粗体/斜体/代码/链接/图片/列表/引用/分隔线/换行；未知标签剥离标签保留文本，`script`/`style` 内容丢弃）；`karst-ui` 在粘贴事件时读取系统 `text/html` 剪贴板并替换 `Event::Paste` 文本，读取失败或转换结果为空时保留纯文本。
 
 ### 6.5 拖放
 

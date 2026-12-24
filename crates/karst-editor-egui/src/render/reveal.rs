@@ -31,6 +31,8 @@ impl RevealState {
                 )
             {
                 Some(InlineKind::Link)
+            } else if run.has_style(InlineStyle::HIGHLIGHT) {
+                Some(InlineKind::Highlight)
             } else if run.has_style(InlineStyle::STRIKE) {
                 Some(InlineKind::Strikethrough)
             } else if run.has_style(InlineStyle::BOLD) {
