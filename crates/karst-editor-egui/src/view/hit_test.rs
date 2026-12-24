@@ -127,3 +127,17 @@ pub(crate) fn wikilink_target_at(block: &karst_core::Block, offset: usize) -> Op
     let target = target.trim();
     (!target.is_empty()).then(|| target.to_owned())
 }
+
+/// 若 `offset` 落在某个脚注引用 run 内，返回其 label。
+pub(crate) fn footnote_label_at(block: &karst_core::Block, offset: usize) -> Option<String> {
+    use karst_markdown::{InlineRunKind, parse_inline};
+    let runs = parse_inline(&block.text);
+    runs.iter()
+        .find(|run| {
+            run.kind == InlineRunKind::FootnoteRef
+                && offset >= run.source_start
+                && offset <= run.source_end
+        })
+        .map(|run| run.text.trim().to_owned())
+        .filter(|label| !label.is_empty())
+}

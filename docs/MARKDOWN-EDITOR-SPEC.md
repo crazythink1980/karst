@@ -2,8 +2,8 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 文档版本 | v1.5（2026-12 M5 编辑体验收尾） |
-| 适用阶段 | M2.5、M3a、M3b、M4 核心与 M5 编辑体验已实现；远程图片 opt-in/脚注跳转、语法高亮与表格单元格编辑待后续 |
+| 文档版本 | v1.6（2026-12 M5 语法高亮/脚注跳转收尾） |
+| 适用阶段 | M2.5、M3a、M3b、M4 核心与 M5 编辑体验已实现；远程图片 opt-in、脚注定义前缀编辑与表格单元格编辑待后续 |
 | 基线 | CommonMark + GFM；扩展语法必须可降级 |
 | 真相源 | `.md` 文件；块模型与 `InlineRun` 是解析产物，不是独立格式 |
 
@@ -97,7 +97,7 @@
 ### 3.5 代码块（Fenced）
 
 - **数据模型**：`BlockKind::CodeBlock { lang: Option<String> }`；`text` 可含 `\n`。
-- **渲染**：`code_bg` 背景，`radius-md`，等宽 `mono_size`，内边距 `space-3`。语法高亮 M5（`syntect` + `LayoutJob` 分段着色，按 `lang` 选语法）。
+- **渲染**：`code_bg` 背景，`radius-md`，等宽 `mono_size`，内边距 `space-3`。M5 已实现轻量语法高亮（`render/code_highlight.rs`：注释/字符串/数字/关键字着色，支持 Rust/Python/JS/TS/JSON/Shell/C-like，未知语言走通用规则；离线不引入 `syntect`）。
 - **编辑**：光标进入显示源码（含围栏）；Enter 插入 `\n`；退出方式：末尾两次 Enter 后第二次生成空 Paragraph。
 
 ### 3.6 引用（Blockquote）
@@ -243,7 +243,8 @@ pub struct InlineRun {
 
 - **输入**：`[^label]`。
 - **解析/渲染**：行内后处理（`inline/footnote_ref.rs`）将 `[^label]` 产出为 `InlineRunKind::FootnoteRef`（上标、链接色），标记元数据为 `[^`/`]`；不要求整篇解析时存在定义表。
-- **待后续**：按文档顺序编号、点击跳转脚注定义/回退。
+- **跳转（M4/M5）**：点击非当前块中的脚注引用跳转到匹配 label 的 `FootnoteDef` 块（`jump_to_footnote`，滚动跟随光标）；`Alt+Left` 通过返回栈回到来源位置。
+- **待后续**：按文档顺序编号、脚注定义源码编辑显示 `[^label]: ` 前缀。
 
 ### 4.11 自动链接（M4 已实现）
 
@@ -432,7 +433,7 @@ pub struct RenderStyle {
 - **Task checkbox**（M3）：`Painter` 手绘 14×14px + 点击区域 20×20px；不用 `egui::Checkbox`（在文本内布局不便）。
 - **Callout**（M3）：在 Quote 渲染基础上按 `callout` 换边框色 + 背景 + 图标。
 - **数学**（M5）：M5 只做降级显示；公式排版独立 ADR。
-- **语法高亮**（M5）：`syntect` + `LayoutJob` 分段着色；按 `CodeBlock.lang` 选语法；按块缓存 `LayoutJob`。
+- **语法高亮**（M5 已实现轻量版）：`render/code_highlight.rs` 词法分析 + `LayoutJob` 分段着色；按 `CodeBlock.lang` 选语言配置；`syntect` 因离线依赖不可用暂未引入（后续可替换/增强）。
 - **附件**（M3b 已实现）：`karst-vault::store_attachment`（SHA-256、去重、原子写）；剪贴板图片来自 egui-winit `Event::PasteImage`（`ColorImage`）+ PNG 编码；拖放文件经 `Backend::store_attachment` 写入（Wayland 由 `wayland_dnd` 桥接）；孤儿清理 M5。
 
 ---
@@ -447,7 +448,7 @@ pub struct RenderStyle {
 |---|---|---|---|
 | **MD-1** | 图片块级 vs 行内 | **混合**：独立一行 → `BlockKind::Image`；混排 → 行内 `Image` run | Obsidian |
 | **MD-2** | 数学渲染 | **M5 降级显示源码**；公式排版独立 ADR | 无直接参照（Rust 生态限制） |
-| **MD-3** | 语法高亮 | **`syntect`**（M5） | Typora（CodeMirror） |
+| **MD-3** | 语法高亮 | 原决策 `syntect`（M5）；当前离线环境改用自包含轻量词法高亮（后续可替换为 `syntect`） | Typora（CodeMirror） |
 | **MD-4** | 远程图片 | **默认关闭**，设置页 opt-in（M4） | Obsidian + 隐私立场 |
 | **MD-5** | Wikilink | **M5 支持**（`[[` + 自动补全） | Obsidian / Bear |
 | **MD-6** | HTML 块 | **降级 Paragraph**；M6 决定是否有限渲染 | Notion 的反面（不剥离） |

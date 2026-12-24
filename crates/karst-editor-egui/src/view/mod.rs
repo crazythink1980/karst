@@ -101,6 +101,10 @@ pub struct EditorView {
     wikilink_request: Option<String>,
     /// 上一次绘制时的光标屏幕矩形（供命令面板/Wikilink 补全弹窗定位）。
     last_caret_rect: Option<egui::Rect>,
+    /// 脚注跳转后的返回栈（Alt+Left 返回来源位置）。
+    navigation_back: Vec<Cursor>,
+    /// 下一次绘制后滚动到光标（脚注跳转等程序性光标移动用）。
+    pending_scroll_to_cursor: bool,
     /// 正在以源码方式编辑的表格块。
     ///
     /// 表格默认渲染为网格；只有用户点击表格、按 Enter 或开始输入时才进入源码编辑，
@@ -150,6 +154,8 @@ impl EditorView {
             image_cache: HashMap::new(),
             wikilink_request: None,
             last_caret_rect: None,
+            navigation_back: Vec::new(),
+            pending_scroll_to_cursor: false,
             table_edit_source: None,
         }
     }
@@ -253,6 +259,50 @@ impl EditorView {
     /// 上一次绘制时的光标屏幕矩形（用于弹窗定位）。
     pub fn caret_screen_rect(&self) -> Option<egui::Rect> {
         self.last_caret_rect
+    }
+
+    /// 跳转到匹配 label 的脚注定义块；返回是否找到（来源位置压入返回栈）。
+    pub(crate) fn jump_to_footnote(&mut self, label: &str) -> bool {
+        let Some(target) = self.session.document().blocks.iter().find_map(|block| {
+            matches!(&block.kind, BlockKind::FootnoteDef { label: l } if l == label)
+                .then_some(block.id)
+        }) else {
+            return false;
+        };
+        let origin = self.current_cursor();
+        if let Some(origin) = origin {
+            self.navigation_back.push(origin);
+        }
+        let snapshot = EditorSelectionSnapshot {
+            cursor: Some(Cursor {
+                block: target,
+                offset: 0,
+            }),
+            selection: None,
+        };
+        if self.session.cursor() == &snapshot {
+            return true;
+        }
+        self.session.set_cursor(snapshot);
+        self.pending_scroll_to_cursor = true;
+        true
+    }
+
+    /// 返回上一个跳转位置（Alt+Left）；返回是否发生移动。
+    pub(crate) fn navigate_back(&mut self) -> bool {
+        let Some(origin) = self.navigation_back.pop() else {
+            return false;
+        };
+        let snapshot = EditorSelectionSnapshot {
+            cursor: Some(origin),
+            selection: None,
+        };
+        if self.session.cursor() == &snapshot {
+            return false;
+        }
+        self.session.set_cursor(snapshot);
+        self.pending_scroll_to_cursor = true;
+        true
     }
 
     pub fn render_style(&self) -> &RenderStyle {

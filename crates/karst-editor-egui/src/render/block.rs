@@ -6,6 +6,7 @@ use karst_editor::{BlockLayout, Style};
 
 use crate::measurer::layout_galley;
 
+use super::code_highlight::highlighted_code_galley;
 use super::{
     CalloutPalette, RenderColors, callout_colors, font_and_line_height, paint_callout_chrome,
     paint_task_checkbox, task_checkbox_rect, text_offset_x,
@@ -43,8 +44,31 @@ pub(crate) fn paint_block(
                 Stroke::new(1.0, colors.divider),
             );
         }
-        BlockKind::CodeBlock { .. } | BlockKind::Table | BlockKind::MathBlock => {
-            // 源码底色；字体由 font_and_line_height 决定（代码块等宽，表格正文比例字体）
+        BlockKind::CodeBlock { lang } => {
+            let bg = Rect::from_min_size(
+                pos,
+                egui::vec2(total_w, layout.height.max(style.line_height)),
+            );
+            painter.rect_filled(bg, colors.code_radius, colors.code_bg);
+            if !block.text.is_empty() {
+                let (font_id, line_height) = font_and_line_height(block, style);
+                let galley = highlighted_code_galley(
+                    ctx,
+                    &block.text,
+                    lang.as_deref(),
+                    font_id,
+                    line_height,
+                    avail_w,
+                    colors.text,
+                    colors.accent,
+                    colors.warning,
+                    colors.text_secondary,
+                );
+                painter.galley(text_pos, galley, colors.text);
+            }
+        }
+        BlockKind::Table | BlockKind::MathBlock => {
+            // 源码底色；表格正文比例字体，数学块等宽字体
             let bg = Rect::from_min_size(
                 pos,
                 egui::vec2(total_w, layout.height.max(style.line_height)),

@@ -173,11 +173,18 @@ impl EditorView {
                             // 行内渲染块（Paragraph/Heading/ListItem/Quote/FootnoteDef）：
                             // 按下即记录选区 anchor，拖动由上面的分支扩展；不切换源码模式。
                             if response.clicked() {
+                                let footnote = self.block_by_id(c.block).and_then(|block| {
+                                    super::hit_test::footnote_label_at(block, c.offset)
+                                });
                                 let wikilink = self.block_by_id(c.block).and_then(|block| {
                                     super::hit_test::wikilink_target_at(block, c.offset)
                                 });
                                 self.pointer_anchor = None;
-                                if let Some(target) = wikilink {
+                                if let Some(label) = footnote
+                                    && self.jump_to_footnote(&label)
+                                {
+                                    output.cursor_moved = true;
+                                } else if let Some(target) = wikilink {
                                     self.wikilink_request = Some(target);
                                 } else {
                                     let snapshot = EditorSelectionSnapshot {
@@ -295,6 +302,7 @@ impl EditorView {
                     &self.style,
                     render::RenderColors {
                         text: self.render_style.text_primary,
+                        text_secondary: self.render_style.text_secondary,
                         code_bg: self.render_style.code_bg,
                         quote: self.render_style.accent,
                         divider: self.render_style.border_subtle,
@@ -342,6 +350,7 @@ impl EditorView {
                     &self.style,
                     render::RenderColors {
                         text: self.render_style.text_primary,
+                        text_secondary: self.render_style.text_secondary,
                         code_bg: self.render_style.code_bg,
                         quote: self.render_style.accent,
                         divider: self.render_style.border_subtle,

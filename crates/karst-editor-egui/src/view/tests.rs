@@ -2842,3 +2842,53 @@ fn selecting_image_or_table_draws_block_highlight() {
         "选中表格块应绘制 accent_weak 高亮底色: {fills:?}"
     );
 }
+
+#[test]
+fn footnote_click_helper_and_jump_back() {
+    let block = Block {
+        id: BlockId(1),
+        kind: BlockKind::Paragraph,
+        text: "text[^note] more".to_owned(),
+    };
+    let offset = block.text.find("note").unwrap() + 1;
+    assert_eq!(
+        super::hit_test::footnote_label_at(&block, offset).as_deref(),
+        Some("note")
+    );
+    assert_eq!(super::hit_test::footnote_label_at(&block, 0), None);
+
+    let mut v = view(vec![
+        para(1, "text[^note]"),
+        Block {
+            id: BlockId(2),
+            kind: BlockKind::FootnoteDef {
+                label: "note".to_owned(),
+            },
+            text: "definition body".to_owned(),
+        },
+    ]);
+    v.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(1),
+            offset: 8,
+        }),
+        selection: None,
+    });
+    assert!(v.jump_to_footnote("note"));
+    assert_eq!(
+        v.cursor().cursor,
+        Some(Cursor {
+            block: BlockId(2),
+            offset: 0
+        })
+    );
+    assert!(v.navigate_back());
+    assert_eq!(
+        v.cursor().cursor,
+        Some(Cursor {
+            block: BlockId(1),
+            offset: 8
+        })
+    );
+    assert!(!v.jump_to_footnote("missing"));
+}

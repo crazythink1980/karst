@@ -13,6 +13,7 @@ use karst_editor::Style;
 
 mod block;
 mod callout;
+mod code_highlight;
 mod preedit;
 mod reveal;
 mod selection;
@@ -32,6 +33,7 @@ pub(crate) use task::{paint_task_checkbox, task_checkbox_hit_rect, task_checkbox
 #[derive(Clone, Copy)]
 pub(crate) struct RenderColors {
     pub text: Color32,
+    pub text_secondary: Color32,
     pub code_bg: Color32,
     pub quote: Color32,
     pub divider: Color32,

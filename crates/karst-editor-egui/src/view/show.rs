@@ -302,6 +302,22 @@ impl EditorView {
                         continue;
                     }
                 }
+                // M4/M5：Alt+Left 返回上一次脚注跳转位置。
+                if let egui::Event::Key {
+                    key: egui::Key::ArrowLeft,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } = event
+                    && modifiers.alt
+                    && !modifiers.command
+                    && !modifiers.shift
+                {
+                    if self.navigate_back() {
+                        output.cursor_moved = true;
+                    }
+                    continue;
+                }
                 // 带修饰键的按键（Ctrl/Cmd/Alt/Shift 组合）交给 karst-ui 的快捷键层；
                 // 其余修饰键组合在编辑器内忽略。
                 if let egui::Event::Key { modifiers, .. } = event
@@ -452,7 +468,9 @@ impl EditorView {
         // 3) 滚动区：绘制可见块 + 交互
         // 键盘/编辑导致光标移动时，让 ScrollArea 跟随光标，避免在文档底部回车后
         // 新行落在视口外。鼠标点击、纯滚动不触发此逻辑，用户可自由查看其它位置。
-        let scroll_to_cursor = output.doc_changed || output.cursor_moved;
+        let scroll_to_cursor =
+            output.doc_changed || output.cursor_moved || self.pending_scroll_to_cursor;
+        self.pending_scroll_to_cursor = false;
         let scroll = egui::ScrollArea::vertical()
             .id_salt("karst_editor_scroll")
             .auto_shrink([false, false])

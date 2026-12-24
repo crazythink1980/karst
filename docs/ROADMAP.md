@@ -26,7 +26,7 @@
 
 **M3b（图片 + 附件）已完成（2026-12-24）**：`BlockKind::Image { url, alt }` 与行内 `InlineRunKind::Image`/`InlineImage`、内容寻址 `store_attachment`（SHA-256）、本地 PNG/JPEG 纹理渲染、缺失/远程占位、拖放与剪贴板图片粘贴均已落地；剪贴板使用 egui-winit 的 `Event::PasteImage`，Linux Wayland 拖放由 `karst-shell` 原生 `wl_data_device` 桥接补齐；基准对比见 `BENCH-BASELINE.md`。
 
-当前门禁：**663 个测试全绿**；`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --all-targets -- -D warnings`、基准可运行。系统基线：见 `docs/BENCH-BASELINE.md`。
+当前门禁：**667 个测试全绿**；`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --all-targets -- -D warnings`、基准可运行。系统基线：见 `docs/BENCH-BASELINE.md`。
 
 **优先级调整说明**：原设计把剪藏桥放在 M3、AI 放在 M4；考虑到 Markdown 扩展结构刚刚闭环且编辑器是当前核心使用路径，新计划先完成 Markdown/编辑体验（M3a/M3b–M5），再进入剪藏桥、AI、平台与同步（M6–M9）。如产品优先级改变，可将 M6 剪藏桥整体前移。
 
@@ -39,7 +39,7 @@
 | **M3a** ✅ 已完成 | Markdown 扩展 I-a | 任务列表 E2E、Callout（5 种核心类型） | M2.6 扩展结构、M3 前置整改 |
 | **M3b** ✅ 已完成 | Markdown 扩展 I-b | 图片与附件（行内/块级、粘贴/拖放、内容寻址附件） | M3a 验证过的规则/渲染链路 |
 | **M4** 🔶 核心完成 | Markdown 扩展 II | 脚注、高亮/上下标、链接增强、HTML 粘贴、远程图片开关 | M3a/M3b |
-| **M5** 🔶 进行中（仅剩语法高亮/表格单元格/基准场景） | 编辑体验与性能 | 数学降级、语法高亮、表格单元格编辑、跨块选区、Wikilink、命令面板、孤儿附件清理 | M3/M4 语法模型 |
+| **M5** 🔶 进行中（仅剩表格单元格编辑/基准场景） | 编辑体验与性能 | 数学降级、语法高亮、表格单元格编辑、跨块选区、Wikilink、命令面板、孤儿附件清理 | M3/M4 语法模型 |
 | **M6** | 剪藏桥 | axum、端口协商、token、Joplin 剪藏子集、命令通道 | M2.6 IO/Backend；app 拆分已完成 |
 | **M7** | AI 确认层 | `AiProposal`/diff 卡片、确认式写入、语义检索、模型适配与降级 | `karst-core` 提案类型（M5/M6 期间可先补纯类型） |
 | **M8** | 平台收口 | Wayland 销毁重建/token、托盘、Windows、无托盘环境 | 先做托盘依赖探测；渲染回退已在 M3 前置完成 |
@@ -166,8 +166,9 @@
 
 **风险**：表格单元格编辑会冲击现有“单块源码 + 网格渲染”双模式，需控制状态机复杂度；跨块选区影响输入/IME/剪切板多个路径，应分步交付。
 
-**进展（2026-12-24）**：编辑体验已完成——数学块 `BlockKind::MathBlock` 与行内数学降级显示；Wikilink `[[页面]]` / `[[页面|显示]]` 解析/渲染/点击跳转（按标题打开笔记）与 `[[` 自动补全弹窗（Enter/Tab 接受、Esc 关闭）；`Ctrl/Cmd+P` 命令面板（保存/切换主题/撤销/重做/打开笔记/清理孤儿附件）；Home/End、Ctrl/Cmd+A、Shift+左右/上下方向键选区扩展、跨块鼠标拖选（含修复行内块按下事件被激活分支吞掉的问题；拖选经过图片/表格/源码块时吸附边界且不切换其渲染/编辑模式）、双击选词、跨块选区绘制/复制/删除（复制完整块按 Markdown 序列化：标题/列表 marker/代码围栏/引用/任务项/脚注/表格图片源码；图片/表格/代码块/数学块/分隔线选中时绘制淡 accent 底色 + accent 边框）；孤儿附件扫描 → 确认弹窗 → 手动删除（`Vault::orphan_attachments`/`delete_attachments` + Backend + 命令面板）；`AiProposal`/`DiffHunk`/`AiSource`/`ProposalId`/`DiffOp` 纯类型已预置在 `karst-core`；`ParseOptions` 的 `math`/`wikilinks` 已移入 `FULLY_SUPPORTED`。测试 663 个全绿，基准见 `BENCH-BASELINE.md`。
-**仍待后续**：代码块语法高亮（需 `syntect` 依赖，当前离线依赖缓存中没有）、表格单元格编辑、启动/滚动性能基准场景；M4 遗留的远程图片 opt-in/本地缓存与脚注点击跳转。
+**进展（2026-12-24）**：编辑体验已完成——数学块 `BlockKind::MathBlock` 与行内数学降级显示；Wikilink `[[页面]]` / `[[页面|显示]]` 解析/渲染/点击跳转（按标题打开笔记）与 `[[` 自动补全弹窗（Enter/Tab 接受、Esc 关闭）；`Ctrl/Cmd+P` 命令面板（保存/切换主题/撤销/重做/打开笔记/清理孤儿附件）；Home/End、Ctrl/Cmd+A、Shift+左右/上下方向键选区扩展、跨块鼠标拖选（含修复行内块按下事件被激活分支吞掉的问题；拖选经过图片/表格/源码块时吸附边界且不切换其渲染/编辑模式）、双击选词、跨块选区绘制/复制/删除（复制完整块按 Markdown 序列化：标题/列表 marker/代码围栏/引用/任务项/脚注/表格图片源码；图片/表格/代码块/数学块/分隔线选中时绘制淡 accent 底色 + accent 边框）；孤儿附件扫描 → 确认弹窗 → 手动删除（`Vault::orphan_attachments`/`delete_attachments` + Backend + 命令面板）；`AiProposal`/`DiffHunk`/`AiSource`/`ProposalId`/`DiffOp` 纯类型已预置在 `karst-core`；`ParseOptions` 的 `math`/`wikilinks` 已移入 `FULLY_SUPPORTED`。测试 667 个全绿，基准见 `BENCH-BASELINE.md`。
+**后续补充（2026-12-24）**：代码块语法高亮已用自包含轻量词法分析实现（Rust/Python/JS/TS/JSON/Shell/C-like/通用；注释/字符串/数字/关键字着色，离线无 `syntect` 依赖）；脚注引用点击跳转定义块与 `Alt+Left` 返回已实现；图片/表格/代码块/数学块/分隔线增加块级选区高亮。
+**仍待后续**：表格单元格编辑、启动/滚动性能基准场景；M4 遗留的远程图片 opt-in/本地缓存与脚注定义前缀编辑（`[^label]: `）。
 
 **可并行前置项**：`AiProposal`、`DiffHunk`、`AiSource`、`ProposalId` 等纯类型可在 M5 或 M6 期间加入 `karst-core`（无需等 M7 开工），以便 M7/M6 的 API 设计稳定。
 
