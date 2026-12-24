@@ -18,6 +18,8 @@ pub mod error;
 pub mod fonts;
 pub mod renderer;
 pub mod shell;
+#[cfg(target_os = "linux")]
+mod wayland_dnd;
 pub mod window;
 pub mod window_host;
 

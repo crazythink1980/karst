@@ -2395,3 +2395,64 @@ fn dropped_image_file_is_stored_as_attachment_and_inserted_as_image_block() {
     );
     assert!(state.dirty);
 }
+
+#[test]
+fn clipboard_image_paste_event_stores_attachment_and_inserts_image_block() {
+    let backend = Arc::new(MockBackend::new());
+    {
+        let mut inner = backend.lock();
+        inner.vault_root = Some(PathBuf::from("/vault"));
+        inner.session = Some(SessionState {
+            active_note_path: Some(PathBuf::from("/vault/notes/a.md")),
+            ..SessionState::default()
+        });
+        inner.open = Some(Box::new(|_path: &Path| {
+            Ok((sample_doc(""), BlockIdAllocator::new(5)))
+        }));
+    }
+    let backend_trait: Arc<dyn Backend> = backend.clone();
+    let mut state = init(&backend_trait, host());
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend_trait, &mut state);
+    });
+    out.drop_without_applying_deltas();
+    ctx.memory_mut(|m| m.request_focus(egui::Id::unique("karst_editor")));
+    let out = ctx.run_pass(
+        egui::RawInput {
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend_trait, &mut state),
+    );
+    out.drop_without_applying_deltas();
+
+    let image = egui::ColorImage::from_rgba_unmultiplied(
+        [2, 2],
+        &[
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
+        ],
+    );
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![egui::Event::PasteImage(Arc::new(image))],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend_trait, &mut state),
+    );
+    out.drop_without_applying_deltas();
+
+    let stored = &backend.lock().stored_attachments;
+    assert_eq!(stored.len(), 1, "应把粘贴图片写入附件");
+    assert_eq!(stored[0].1, "png");
+    assert!(stored[0].0.starts_with(b"\x89PNG"), "附件应为 PNG 编码");
+    assert_eq!(
+        state.editor.document().blocks[0].kind,
+        BlockKind::Image {
+            url: "attachments/hash.png".to_owned(),
+            alt: "剪贴板图片".to_owned(),
+        }
+    );
+    assert!(state.dirty);
+}

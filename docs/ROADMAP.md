@@ -24,9 +24,9 @@
 
 **M3a（任务列表 + Callout）已完成（2026-12-24）**：解析/模型/序列化/渲染/勾选交互/快捷键与测试均已落地，`task_lists`/`callouts` 已移入 `ParseOptions::FULLY_SUPPORTED`；基准对比无回退（见 `BENCH-BASELINE.md`）。
 
-**M3b（图片 + 附件）已完成（2026-12-24）**：`BlockKind::Image { url, alt }` 与行内 `InlineRunKind::Image`/`InlineImage`、内容寻址 `store_attachment`（SHA-256）、本地 PNG/JPEG 纹理渲染、缺失/远程占位、拖放与剪贴板图片粘贴均已落地；基准对比见 `BENCH-BASELINE.md`。
+**M3b（图片 + 附件）已完成（2026-12-24）**：`BlockKind::Image { url, alt }` 与行内 `InlineRunKind::Image`/`InlineImage`、内容寻址 `store_attachment`（SHA-256）、本地 PNG/JPEG 纹理渲染、缺失/远程占位、拖放与剪贴板图片粘贴均已落地；剪贴板使用 egui-winit 的 `Event::PasteImage`，Linux Wayland 拖放由 `karst-shell` 原生 `wl_data_device` 桥接补齐；基准对比见 `BENCH-BASELINE.md`。
 
-当前门禁：**616 个测试全绿**；`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --all-targets -- -D warnings`、基准可运行。系统基线：见 `docs/BENCH-BASELINE.md`。
+当前门禁：**619 个测试全绿**；`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --all-targets -- -D warnings`、基准可运行。系统基线：见 `docs/BENCH-BASELINE.md`。
 
 **优先级调整说明**：原设计把剪藏桥放在 M3、AI 放在 M4；考虑到 Markdown 扩展结构刚刚闭环且编辑器是当前核心使用路径，新计划先完成 Markdown/编辑体验（M3a/M3b–M5），再进入剪藏桥、AI、平台与同步（M6–M9）。如产品优先级改变，可将 M6 剪藏桥整体前移。
 
@@ -109,8 +109,10 @@
 - `karst-vault::store_attachment(bytes, ext)`：SHA-256 内容寻址、扩展名清洗、相同内容复用、原子写；新增 2 个单测。
 - `karst-core`：新增 `BlockKind::Image { url, alt }`（自定义 Deserialize、`kind_tag=7`、哈希编码含 url/alt）；`karst-markdown` 新增独立图片识别规则与序列化规则，行内解析产出 `InlineImage { url, alt }` 与 `InlineRunKind::Image`，标记元数据支持 `![` / `](url)` 灰色揭示；图片语法 roundtrip/行内/块级测试通过。
 - `karst-editor-egui`：`view/image.rs` 按 URL 缓存解码纹理；`image 0.25.9` 启用 PNG/JPEG；块级图片宽度自适应容器、高度按宽高比；缺失/未解析/远程/解码失败显示占位卡片（含 alt 与状态）；当前块进入源码编辑，离开恢复图片渲染。行内图片当前渲染 alt 文本 + 链接样式 + 灰色揭示（行内位图绘制留待后续）。
-- `karst-ui`/`karst-app`：`Backend` 增加 `vault_root`/`store_attachment`（默认实现兼容测试 mock）；拖放 PNG/JPEG 写入附件并插入图片块，其它文件写入附件并插入链接；`Ctrl/Cmd+V` 剪贴板图片经 `arboard` 读取、PNG 编码后写入附件并插入图片；远程 URL 默认不下载。
-- 验证：616 测试全绿，fmt/clippy 通过；基准对比见 `BENCH-BASELINE.md`（首次加入逐段 `parse_inline` 探测导致 10k 块解析回退，已加 `![` 前缀快速过滤修复）。
+- `karst-ui`/`karst-app`：`Backend` 增加 `vault_root`/`store_attachment`（默认实现兼容测试 mock）；拖放 PNG/JPEG 写入附件并插入图片块，其它文件写入附件并插入链接；`Ctrl/Cmd+V` 剪贴板图片处理 egui-winit 的 `Event::PasteImage`（`ColorImage` → PNG 编码 → 附件 → 插入图片）；远程 URL 默认不下载。
+- `karst-shell`：winit 0.30 Wayland 后端不派发 `DroppedFile`，新增 `wayland_dnd.rs` 通过 `RawDisplayHandle::Wayland` 的 `wl_display`（guest 队列）绑定 `wl_data_device`，接收 `text/uri-list` 并在后台线程解析路径，经 `ShellEvent::DroppedFiles` 注入 egui `RawInput.dropped_files`，复用 UI 拖放处理。
+- 手工反馈修复（2026-12-24）：剪贴板图片粘贴原先等待 `Key::V`（egui-winit 实际直接生成 `Event::PasteImage`），已改为处理 `PasteImage` 并新增 UI 事件级测试；Wayland 文件拖放已补原生桥接。
+- 验证：619 测试全绿，fmt/clippy 通过；基准对比见 `BENCH-BASELINE.md`（首次加入逐段 `parse_inline` 探测导致 10k 块解析回退，已加 `![` 前缀快速过滤修复）。
 - 已知限制：行内图片不绘制位图；GIF/WebP 未启用（PNG/JPEG 已启用，其它格式按占位降级）；图片解码在首次可见布局时同步进行（后台解码留待性能优化）；悬停预览/外部打开与孤儿附件清理分别在后续里程碑。
 
 ---

@@ -14,6 +14,7 @@
 //! `ShellEvent::Wake` 由后台任务完成（waker）投递并唤起重绘；`Backend::poll_events` 在
 //! `render` 中取走事件。搜索/索引/notify 消费完成后都通过 waker 唤醒。
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -36,6 +37,8 @@ use crate::window_host::WindowHostImpl;
 pub enum ShellEvent {
     /// 后台任务完成或需要唤醒重绘
     Wake,
+    /// Wayland 原生拖放读取到的本地文件路径（Linux；X11/Windows/macOS 由 egui-winit 直接提供）
+    DroppedFiles(Vec<PathBuf>),
 }
 
 /// 是否需要立刻再请求一次重绘：`repaint_delay` 为 0 表示 egui 要求连续重绘
@@ -48,8 +51,13 @@ pub(crate) fn should_request_redraw(repaint_delay: Duration) -> bool {
 pub struct Shell {
     egui_ctx: egui::Context,
     backend: Arc<dyn Backend>,
-    /// 事件循环代理（M1 保存在此备用；后台任务/M5 托盘用）
-    _proxy: EventLoopProxy<ShellEvent>,
+    /// 事件循环代理（Wayland 拖放读取线程等后台源用来唤醒事件循环）
+    proxy: EventLoopProxy<ShellEvent>,
+    /// Wayland 拖放读取线程回传、待注入下一帧 RawInput 的路径
+    pending_dropped_files: Vec<PathBuf>,
+    /// Wayland 原生拖放接收端（winit 0.30 Wayland 后端不派发 DroppedFile）
+    #[cfg(target_os = "linux")]
+    wayland_dnd: Option<crate::wayland_dnd::WaylandDnd>,
     window: Option<WindowRuntime>,
     ui_state: Option<Box<UiState>>,
     /// M1 恒为 false（托盘 M5 才接入）
@@ -67,7 +75,10 @@ impl Shell {
         Self {
             egui_ctx,
             backend,
-            _proxy: proxy,
+            proxy,
+            pending_dropped_files: Vec::new(),
+            #[cfg(target_os = "linux")]
+            wayland_dnd: None,
             window: None,
             ui_state: None,
             tray_attached: false,
@@ -83,8 +94,13 @@ impl Shell {
             return;
         };
 
-        // egui 输入（窗口事件已由 egui-winit 累积）
-        let raw_input = rt.egui_state.take_egui_input(&rt.window);
+        // egui 输入（窗口事件已由 egui-winit 累积）；Wayland 拖放路径以 DroppedFile 注入
+        let mut raw_input = rt.egui_state.take_egui_input(&rt.window);
+        for path in self.pending_dropped_files.drain(..) {
+            raw_input
+                .dropped_files
+                .push(Arc::new(ShellDroppedFile { path }));
+        }
         let backend = &self.backend;
         let egui_ctx = &self.egui_ctx;
         let full_output = egui_ctx.run_pass(raw_input, |ctx| {
@@ -160,6 +176,11 @@ impl ApplicationHandler<ShellEvent> for Shell {
                 // WindowHostImpl 通过 karst_ui::WindowHost（re-export）实现 trait
                 let host: Arc<dyn WindowHost> = Arc::new(WindowHostImpl::new(rt.window.clone()));
                 let ui_state = karst_ui::init_async(&self.backend, host);
+                #[cfg(target_os = "linux")]
+                {
+                    self.wayland_dnd =
+                        crate::wayland_dnd::WaylandDnd::new(&rt.window, self.proxy.clone());
+                }
                 self.window = Some(rt);
                 self.ui_state = Some(Box::new(ui_state));
                 if let Some(rt) = self.window.as_ref() {
@@ -213,6 +234,10 @@ impl ApplicationHandler<ShellEvent> for Shell {
         {
             rt.window.request_redraw();
         }
+        #[cfg(target_os = "linux")]
+        if let Some(dnd) = self.wayland_dnd.as_mut() {
+            dnd.dispatch();
+        }
     }
 
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: ShellEvent) {
@@ -222,10 +247,22 @@ impl ApplicationHandler<ShellEvent> for Shell {
                     rt.window.request_redraw();
                 }
             }
+            ShellEvent::DroppedFiles(paths) => {
+                self.pending_dropped_files.extend(paths);
+                if let Some(rt) = self.window.as_ref() {
+                    rt.window.request_redraw();
+                }
+            }
         }
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // Wayland 拖放事件与 winit 共用 wl_display 连接；winit 读取 socket 后事件会排队到
+        // 我们的 guest 队列，这里周期派发（无事件时开销很小）。
+        #[cfg(target_os = "linux")]
+        if let Some(dnd) = self.wayland_dnd.as_mut() {
+            dnd.dispatch();
+        }
         // M2：自动保存定时器（`render` 每帧处理后台事件，这里不 `poll_events`——
         // 事件靠 `ShellEvent::Wake` 唤醒重绘后由 `render` 取走）
 
@@ -274,6 +311,22 @@ pub fn run(backend: Arc<dyn Backend>) -> Result<(), ShellError> {
     let mut shell = Shell::new(backend, proxy);
     event_loop.run_app(&mut shell)?;
     Ok(())
+}
+
+/// 注入 egui RawInput 的拖放文件（Wayland 桥接路径）。
+#[derive(Debug)]
+struct ShellDroppedFile {
+    path: PathBuf,
+}
+
+impl egui::DroppedFile for ShellDroppedFile {
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.path).map_err(|err| err.to_string())
+    }
 }
 
 #[cfg(test)]

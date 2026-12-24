@@ -18,3 +18,8 @@ glutin-winit.workspace = true
 winit.workspace = true
 pollster.workspace = true
 fontdb.workspace = true
+
+# M3b：Wayland 原生拖放桥接（winit 0.30 Wayland 后端不派发 DroppedFile）
+[target.'cfg(target_os = "linux")'.dependencies]
+wayland-client.workspace = true
+wayland-backend.workspace = true

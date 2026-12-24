@@ -216,10 +216,10 @@ pub struct InlineRun {
   - 块级占位：缺失附件 / 未配置附件根目录 / 远程 URL / 解码失败均绘制占位卡片（alt + 状态文案）；远程 URL 默认不下载（M4 再做 opt-in）。
   - 行内图片：当前渲染 alt 文本（链接色 + 下划线）+ 光标进入时灰色揭示 `![` / `](url)`；行内位图绘制留待后续。
   - 当前图片块：光标进入时显示 `![alt](url)` 源码，离开恢复图片/占位渲染。
-- **粘贴图片**：剪贴板图片（`arboard::get_image`）→ PNG 编码 → `attachments/<sha256>.png` → 插入图片语法；成功读取图片时不再同时粘贴附带文本。
-- **拖放**：拖入 PNG/JPEG 文件 → 写入 `attachments/` → 插入独立图片语法；其它文件 → 写入附件并插入链接；拖入 `.md` 导入尚未实现。
+- **粘贴图片**：egui-winit 在剪贴板无文本、只有图片时生成 `Event::PasteImage(ColorImage)`（内部使用 `arboard::get_image`）；`karst-ui` 把 `ColorImage` 转为 RGBA8 → PNG → `attachments/<sha256>.png` → 插入图片语法。
+- **拖放**：拖入 PNG/JPEG 文件 → 写入 `attachments/` → 插入独立图片语法；其它文件 → 写入附件并插入链接；拖入 `.md` 导入尚未实现。X11/Windows/macOS 经 winit `DroppedFile`；Linux Wayland 由 `karst-shell::wayland_dnd` 原生桥接（winit 0.30 Wayland 后端不派发 `DroppedFile`），解析 `text/uri-list` 后注入 egui `RawInput.dropped_files`，复用同一 UI 处理。
 - **附件**：SHA-256 内容寻址（`attachments/<sha256>.<ext>`）；扩展名清洗、去重、原子写；不自动删除（孤儿清理工具 M5）。
-- **限制/后续**：GIF/WebP 未启用；大图后台解码、悬停预览/点击外部打开未实现；行内位图渲染待后续。
+- **限制/后续**：GIF/WebP 未启用；大图后台解码、悬停预览/点击外部打开未实现；行内位图渲染待后续；Wayland 拖放依赖源应用提供 `text/uri-list`（文件管理器通常支持）。
 
 ### 4.8 高亮（M4）
 
@@ -403,11 +403,12 @@ pub struct RenderStyle {
 ## 8. egui 实现建议
 
 - **图片**（M3b 已实现基础版）：`image` crate（PNG/JPEG）解码 → `ctx.load_texture`；`view/image.rs` 按 URL 缓存 `TextureHandle`，缺失/远程/失败绘制占位卡片；大图后台线程 + `request_repaint`、远程 URL 异步下载 + 缓存留待 M4/后续优化。
+- **拖放（Wayland）**（M3b 已实现）：`karst-shell::wayland_dnd` 复用 winit 的 `wl_display`（`Backend::from_foreign_display` guest 队列）创建 `wl_data_device`；在 `about_to_wait`/`window_event` 派发队列；后台线程读取 `text/uri-list` 并解析 `file://` URI，经 `ShellEvent::DroppedFiles` 注入 egui。
 - **Task checkbox**（M3）：`Painter` 手绘 14×14px + 点击区域 20×20px；不用 `egui::Checkbox`（在文本内布局不便）。
 - **Callout**（M3）：在 Quote 渲染基础上按 `callout` 换边框色 + 背景 + 图标。
 - **数学**（M5）：M5 只做降级显示；公式排版独立 ADR。
 - **语法高亮**（M5）：`syntect` + `LayoutJob` 分段着色；按 `CodeBlock.lang` 选语法；按块缓存 `LayoutJob`。
-- **附件**（M3b 已实现）：`karst-vault::store_attachment`（SHA-256、去重、原子写）；`karst-ui` 使用 `arboard` 的 `get_image()` + PNG 编码处理剪贴板图片，拖放文件经 `Backend::store_attachment` 写入；孤儿清理 M5。
+- **附件**（M3b 已实现）：`karst-vault::store_attachment`（SHA-256、去重、原子写）；剪贴板图片来自 egui-winit `Event::PasteImage`（`ColorImage`）+ PNG 编码；拖放文件经 `Backend::store_attachment` 写入（Wayland 由 `wayland_dnd` 桥接）；孤儿清理 M5。
 
 ---
 

@@ -6,7 +6,7 @@ Karst 是一个本地优先的 Rust 桌面 Markdown 笔记应用：文件系统�
 
 - 9 个 crate 已实现：`karst-core`、`karst-markdown`、`karst-editor`、`karst-editor-egui`、`karst-vault`、`karst-index`、`karst-ui`、`karst-shell`、`karst-app`。
 - `karst-clipper`、`karst-ai`、`karst-sync` 为后续里程碑的预留空壳。
-- 全工作区 **616 个测试**通过；`scripts/ci.sh`（fmt/clippy/test）与 GitHub Actions 门禁已建立；性能基线见 [docs/BENCH-BASELINE.md](docs/BENCH-BASELINE.md)。
+- 全工作区 **619 个测试**通过；`scripts/ci.sh`（fmt/clippy/test）与 GitHub Actions 门禁已建立；性能基线见 [docs/BENCH-BASELINE.md](docs/BENCH-BASELINE.md)。
 - 已完成 M0–M2.5 功能、工程收敛（IO 异步化、渲染性能优化、模块拆分、测试分离、Markdown 扩展结构闭环）、M3 前置整改、M3a（任务列表 + Callout）与 M3b（图片 + 附件）。后续计划见 [docs/ROADMAP.md](docs/ROADMAP.md)（M4 等）。
 
 ## 快速开始

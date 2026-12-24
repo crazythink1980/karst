@@ -12,7 +12,7 @@
 
 > **前置整改更新（2026-12-23）**：本报告发布后已立即执行 M3 前置整改：Git 基线 + CI 门禁、`karst-app` 模块拆分、UOS/Deepin 默认 glow + wgpu `OwnedDisplayHandle` 注入、`karst-bench` 基准骨架与 [BENCH-BASELINE.md](BENCH-BASELINE.md)；当前门禁为 **575 个测试**。M3 已拆分为 M3a（任务列表 + Callout）与 M3b（图片/附件），详见 [ROADMAP.md](ROADMAP.md)。本报告保留原始评审发现；§9 记录整改结果，历史问题表仍可作为背景阅读。
 >
-> **后续进展（2026-12-24）**：M3a（任务列表 + Callout）与 M3b（图片 + 附件，SHA-256 内容寻址附件、PNG/JPEG 纹理渲染、拖放/剪贴板图片）均已完成，当前门禁 **616 个测试**；基准对比见 [BENCH-BASELINE.md](BENCH-BASELINE.md)，完成记录见 [ROADMAP.md](ROADMAP.md)。
+> **后续进展（2026-12-24）**：M3a（任务列表 + Callout）与 M3b（图片 + 附件，SHA-256 内容寻址附件、PNG/JPEG 纹理渲染、拖放/剪贴板图片）均已完成，当前门禁 **619 个测试**；基准对比见 [BENCH-BASELINE.md](BENCH-BASELINE.md)，完成记录见 [ROADMAP.md](ROADMAP.md)。
 
 
 ## 1. 执行摘要

@@ -1271,6 +1271,8 @@ dependencies = [
  "karst-core",
  "karst-ui",
  "pollster",
+ "wayland-backend",
+ "wayland-client",
  "winit",
 ]
 
@@ -1282,7 +1284,6 @@ version = "0.1.0"
 name = "karst-ui"
 version = "0.1.0"
 dependencies = [
- "arboard",
  "chrono",
  "egui",
  "image",

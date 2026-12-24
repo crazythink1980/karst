@@ -28,7 +28,9 @@ chrono = { version = "=0.4.46", default-features = false, features = ["std", "cl
 getrandom = { version = "=0.4.4", default-features = false }
 sha2 = "=0.10.9"
 image = { version = "=0.25.9", default-features = false, features = ["png", "jpeg"] }
-arboard = "=3.7.0"
+# M3b Wayland 拖放桥接（与 winit 共用 libwayland 连接，仅 Linux 编译）
+wayland-client = "=0.31.15"
+wayland-backend = { version = "=0.3.17", features = ["client_system"] }
 pulldown-cmark = { version = "=0.13.6", default-features = false }
 egui = "=0.37.0"
 # M1 shell 依赖（D-M1-1/2/4 已确认）

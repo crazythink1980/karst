@@ -263,10 +263,11 @@ impl UiState {
         }
     }
 
-    /// 剪贴板图片粘贴（Ctrl/Cmd+V）：读取图片 → PNG 编码 → `attachments/` → 插入图片语法。
+    /// 剪贴板图片粘贴（Ctrl/Cmd+V）：处理 egui-winit 传来的 `Event::PasteImage`。
     ///
-    /// 若剪贴板没有图片则不处理，让编辑器的文本粘贴路径正常工作；成功处理图片时移除
-    /// 本帧的 `Paste` 文本事件，避免同时粘贴剪贴板里的附带文本。
+    /// egui-winit 在剪贴板没有文本、只有图片时生成 `Event::PasteImage(ColorImage)`（例如截图工具）；
+    /// 这里把 `ColorImage` 转为 RGBA8 → PNG → `attachments/` → 插入图片语法。若剪贴板是文本，
+    /// `Event::Paste` 仍由编辑器走文本粘贴。
     pub(crate) fn handle_clipboard_image_paste(
         &mut self,
         ctx: &Context,
@@ -275,63 +276,60 @@ impl UiState {
         if !self.editor.is_focused() {
             return;
         }
-        let paste_pressed = ctx.input(|input| {
-            input.events.iter().any(|event| {
-                matches!(
-                    event,
-                    egui::Event::Key {
-                        key: egui::Key::V,
-                        pressed: true,
-                        modifiers,
-                        ..
-                    } if modifiers.command && !modifiers.alt
-                )
-            })
+        let images: Vec<std::sync::Arc<egui::ColorImage>> = ctx.input(|input| {
+            input
+                .events
+                .iter()
+                .filter_map(|event| match event {
+                    egui::Event::PasteImage(image) => Some(image.clone()),
+                    _ => None,
+                })
+                .collect()
         });
-        if !paste_pressed {
+        if images.is_empty() {
             return;
         }
-        let Ok(mut clipboard) = arboard::Clipboard::new() else {
-            return;
-        };
-        let Ok(image) = clipboard.get_image() else {
-            return;
-        };
-        let Some(rgba) = image::RgbaImage::from_raw(
-            image.width as u32,
-            image.height as u32,
-            image.bytes.into_owned(),
-        ) else {
-            self.show_error("剪贴板图片数据无效");
-            return;
-        };
-        let mut cursor = std::io::Cursor::new(Vec::new());
-        if image::DynamicImage::ImageRgba8(rgba)
-            .write_to(&mut cursor, image::ImageFormat::Png)
-            .is_err()
-        {
-            self.show_error("剪贴板图片编码失败");
-            return;
-        }
-        let bytes = cursor.into_inner();
-        let rel = match backend.store_attachment(&bytes, "png") {
-            Ok(rel) => rel,
-            Err(e) => {
-                self.show_error(format!("保存剪贴板图片失败：{e}"));
-                return;
-            }
-        };
         ctx.input_mut(|input| {
             input
                 .events
-                .retain(|event| !matches!(event, egui::Event::Paste(_)));
+                .retain(|event| !matches!(event, egui::Event::PasteImage(_)));
         });
-        let rel = rel.to_string_lossy().replace('\\', "/");
-        if self
-            .editor
-            .insert_markdown(&format!("![剪贴板图片]({rel})"))
-        {
-            self.mark_content_changed();
+        for color_image in images {
+            let [width, height] = color_image.size;
+            if width == 0 || height == 0 {
+                continue;
+            }
+            let mut rgba = Vec::with_capacity(width * height * 4);
+            for pixel in &color_image.pixels {
+                rgba.extend_from_slice(&pixel.to_srgba_unmultiplied());
+            }
+            let Some(rgba) = image::RgbaImage::from_raw(width as u32, height as u32, rgba) else {
+                self.show_error("剪贴板图片数据无效");
+                continue;
+            };
+            let mut cursor = std::io::Cursor::new(Vec::new());
+            if image::DynamicImage::ImageRgba8(rgba)
+                .write_to(&mut cursor, image::ImageFormat::Png)
+                .is_err()
+            {
+                self.show_error("剪贴板图片编码失败");
+                continue;
+            }
+            let bytes = cursor.into_inner();
+            let rel = match backend.store_attachment(&bytes, "png") {
+                Ok(rel) => rel,
+                Err(e) => {
+                    self.show_error(format!("保存剪贴板图片失败：{e}"));
+                    continue;
+                }
+            };
+            let rel = rel.to_string_lossy().replace('\\', "/");
+            if self
+                .editor
+                .insert_markdown(&format!("![剪贴板图片]({rel})"))
+            {
+                self.mark_content_changed();
+            }
         }
     }
 
