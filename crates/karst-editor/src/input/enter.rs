@@ -153,7 +153,68 @@ pub(super) fn translate_enter(ctx: &InputContext<'_>, text_len: usize) -> Option
                 },
             ])
         }
-        // 其余块（Paragraph / Heading / ListItem / Quote）：拆块
+        // 引用 / Callout：
+        // - 非空行 Enter 插入软换行（同一块内多行，保持类型）；
+        // - 尾随空行（文本以 \n 结尾且光标在末尾空行）Enter 退出：去掉尾部换行，
+        //   若块内仍有内容则在其后拆出普通 Paragraph；空块则直接退回 Paragraph；
+        // - 行中间的空行仍插入换行（保持引用多段能力）。
+        BlockKind::Quote { .. } => {
+            let chars: Vec<char> = block.text.chars().collect();
+            let offset = cursor.offset.min(chars.len());
+            let line_start = chars[..offset]
+                .iter()
+                .rposition(|c| *c == '\n')
+                .map(|i| i + 1)
+                .unwrap_or(0);
+            let line_end = chars[offset..]
+                .iter()
+                .position(|c| *c == '\n')
+                .map(|i| offset + i)
+                .unwrap_or(chars.len());
+            let on_trailing_empty_line =
+                line_start == line_end && offset == line_start && line_start == chars.len();
+            if on_trailing_empty_line {
+                if chars.is_empty() {
+                    Some(vec![Command::SetBlockKind {
+                        block: block.id,
+                        kind: BlockKind::Paragraph,
+                    }])
+                } else if line_start == 1 && chars[0] == '\n' {
+                    // 只有一个空行：删掉换行并退回普通段落。
+                    Some(vec![
+                        Command::DeleteRange {
+                            start: cursor_at(block.id, 0),
+                            end: cursor,
+                        },
+                        Command::SetBlockKind {
+                            block: block.id,
+                            kind: BlockKind::Paragraph,
+                        },
+                        Command::InsertText {
+                            at: cursor_at(block.id, 0),
+                            text: String::new(),
+                        },
+                    ])
+                } else {
+                    let split_offset = line_start - 1;
+                    Some(vec![
+                        Command::DeleteRange {
+                            start: cursor_at(block.id, split_offset),
+                            end: cursor,
+                        },
+                        Command::SplitBlock {
+                            at: cursor_at(block.id, split_offset),
+                        },
+                    ])
+                }
+            } else {
+                Some(vec![Command::InsertText {
+                    at: cursor,
+                    text: "\n".to_owned(),
+                }])
+            }
+        }
+        // 其余块（Paragraph / Heading / ListItem）：拆块
         _ => Some(vec![Command::SplitBlock { at: cursor }]),
     }
 }

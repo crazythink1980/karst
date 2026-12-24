@@ -436,7 +436,6 @@ fn enter_in_text_blocks_splits() {
     for kind in [
         BlockKind::Paragraph,
         BlockKind::Heading(2),
-        BlockKind::Quote { callout: None },
         BlockKind::ListItem {
             ordered: true,
             indent: 1,
@@ -967,6 +966,111 @@ fn backspace_at_callout_or_quote_start_demotes_to_paragraph() {
             Some(vec![Command::SetBlockKind {
                 block: BlockId(1),
                 kind: BlockKind::Paragraph,
+            }])
+        );
+    }
+}
+
+#[test]
+fn enter_in_quote_or_callout_inserts_newline() {
+    for kind in [
+        BlockKind::Quote { callout: None },
+        BlockKind::Quote {
+            callout: Some(CalloutKind::Warning),
+        },
+    ] {
+        let b = block(1, kind.clone(), "line one");
+        assert_eq!(
+            translate(&b, 8, EditorInput::Enter),
+            Some(vec![Command::InsertText {
+                at: cur(1, 8),
+                text: "\n".to_owned(),
+            }]),
+            "kind={kind:?}"
+        );
+        let b = block(1, kind, "line one");
+        assert_eq!(
+            translate(&b, 4, EditorInput::Enter),
+            Some(vec![Command::InsertText {
+                at: cur(1, 4),
+                text: "\n".to_owned(),
+            }])
+        );
+        let b = block(1, BlockKind::Quote { callout: None }, "line1\nline2");
+        assert_eq!(
+            translate(&b, 6, EditorInput::Enter),
+            Some(vec![Command::InsertText {
+                at: cur(1, 6),
+                text: "\n".to_owned(),
+            }])
+        );
+    }
+}
+
+#[test]
+fn enter_on_trailing_empty_line_in_quote_exits_to_paragraph() {
+    for kind in [
+        BlockKind::Quote { callout: None },
+        BlockKind::Quote {
+            callout: Some(CalloutKind::Note),
+        },
+    ] {
+        let b = block(1, kind.clone(), "line\n");
+        assert_eq!(
+            translate(&b, 5, EditorInput::Enter),
+            Some(vec![
+                Command::DeleteRange {
+                    start: cur(1, 4),
+                    end: cur(1, 5),
+                },
+                Command::SplitBlock { at: cur(1, 4) },
+            ]),
+            "kind={kind:?}"
+        );
+        let b = block(1, kind.clone(), "");
+        assert_eq!(
+            translate(&b, 0, EditorInput::Enter),
+            Some(vec![Command::SetBlockKind {
+                block: BlockId(1),
+                kind: BlockKind::Paragraph,
+            }]),
+            "kind={kind:?}"
+        );
+        let b = block(1, kind, "\n");
+        assert_eq!(
+            translate(&b, 1, EditorInput::Enter),
+            Some(vec![
+                Command::DeleteRange {
+                    start: cur(1, 0),
+                    end: cur(1, 1),
+                },
+                Command::SetBlockKind {
+                    block: BlockId(1),
+                    kind: BlockKind::Paragraph,
+                },
+                Command::InsertText {
+                    at: cur(1, 0),
+                    text: String::new(),
+                },
+            ])
+        );
+    }
+}
+
+#[test]
+fn backspace_at_second_line_start_in_quote_merges_previous_line() {
+    for kind in [
+        BlockKind::Quote { callout: None },
+        BlockKind::Quote {
+            callout: Some(CalloutKind::Tip),
+        },
+    ] {
+        let b = block(1, kind, "line1\nline2");
+        assert_eq!(
+            translate(&b, 6, EditorInput::Backspace),
+            Some(vec![Command::DeleteRange {
+                start: cur(1, 5),
+                end: cur(1, 6),
             }])
         );
     }

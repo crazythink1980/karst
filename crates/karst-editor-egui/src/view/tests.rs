@@ -2975,3 +2975,119 @@ fn task_checkbox_hit_accounts_for_scrolled_content_rect() {
         Some(id)
     );
 }
+
+#[test]
+fn callout_enter_multiline_then_empty_line_exits_to_paragraph() {
+    let mut v = view(vec![Block {
+        id: BlockId(1),
+        kind: BlockKind::Quote {
+            callout: Some(CalloutKind::Note),
+        },
+        text: "line".to_owned(),
+    }]);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(500.0, 400.0));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    let editor_id = egui::Id::unique("karst_editor");
+    ctx.memory_mut(|m| m.request_focus(editor_id));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    v.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(1),
+            offset: 4,
+        }),
+        selection: None,
+    });
+    let enter = || {
+        vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]
+    };
+    // 第一行非空：Enter 插入换行，仍在 Callout。
+    run_editor_frame(&ctx, &mut v, rect, enter());
+    assert_eq!(v.document().blocks.len(), 1);
+    assert_eq!(v.document().blocks[0].text, "line\n");
+    assert!(matches!(
+        v.document().blocks[0].kind,
+        BlockKind::Quote {
+            callout: Some(CalloutKind::Note)
+        }
+    ));
+    // 输入第二行文本。
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::Text("second".to_owned())],
+    );
+    assert_eq!(v.document().blocks[0].text, "line\nsecond");
+    // 第二行非空：Enter 再插入换行（停在末尾空行）。
+    run_editor_frame(&ctx, &mut v, rect, enter());
+    assert_eq!(v.document().blocks[0].text, "line\nsecond\n");
+    assert_eq!(v.document().blocks.len(), 1);
+    // 末尾空行再 Enter：退出为普通段落，引用内容保留两行。
+    run_editor_frame(&ctx, &mut v, rect, enter());
+    assert_eq!(v.document().blocks.len(), 2);
+    assert_eq!(v.document().blocks[0].text, "line\nsecond");
+    assert!(matches!(
+        v.document().blocks[0].kind,
+        BlockKind::Quote {
+            callout: Some(CalloutKind::Note)
+        }
+    ));
+    assert_eq!(v.document().blocks[1].kind, BlockKind::Paragraph);
+    assert_eq!(v.document().blocks[1].text, "");
+    assert_eq!(
+        v.cursor().cursor,
+        Some(Cursor {
+            block: v.document().blocks[1].id,
+            offset: 0
+        })
+    );
+}
+
+#[test]
+fn backspace_at_second_line_in_callout_merges_previous_line() {
+    let mut v = view(vec![Block {
+        id: BlockId(1),
+        kind: BlockKind::Quote {
+            callout: Some(CalloutKind::Warning),
+        },
+        text: "line1\nline2".to_owned(),
+    }]);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(500.0, 400.0));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    ctx.memory_mut(|m| m.request_focus(egui::Id::unique("karst_editor")));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    v.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(1),
+            offset: 6,
+        }),
+        selection: None,
+    });
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::Key {
+            key: egui::Key::Backspace,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert_eq!(v.document().blocks[0].text, "line1line2");
+    assert!(matches!(
+        v.document().blocks[0].kind,
+        BlockKind::Quote {
+            callout: Some(CalloutKind::Warning)
+        }
+    ));
+}

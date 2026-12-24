@@ -434,17 +434,27 @@ fn split_block_heading_new_block_is_paragraph() {
 }
 
 #[test]
-fn split_block_keeps_kind_for_code_quote_and_list_item() {
-    // CodeBlock / Quote 的文本可含换行
+fn split_block_keeps_kind_for_code_and_list_item_and_exits_quote() {
+    // CodeBlock 的文本可含换行，拆块保持 CodeBlock。
+    let code_kind = BlockKind::CodeBlock {
+        lang: Some("rs".to_owned()),
+    };
+    let mut h = handler(vec![block(1, code_kind.clone(), "ab\ncd")]);
+    h.apply(&Command::SplitBlock { at: cur(1, 3) }).unwrap();
+    assert_eq!(kinds(&h), vec![code_kind.clone(), code_kind]);
+    assert_eq!(texts(&h), vec!["ab\n", "cd"]);
+    assert_inv(&h);
+
+    // Quote/Callout 的空行退出：拆出普通 Paragraph。
     for kind in [
-        BlockKind::CodeBlock {
-            lang: Some("rs".to_owned()),
-        },
         BlockKind::Quote { callout: None },
+        BlockKind::Quote {
+            callout: Some(karst_core::CalloutKind::Tip),
+        },
     ] {
         let mut h = handler(vec![block(1, kind.clone(), "ab\ncd")]);
         h.apply(&Command::SplitBlock { at: cur(1, 3) }).unwrap();
-        assert_eq!(kinds(&h), vec![kind.clone(), kind]);
+        assert_eq!(kinds(&h), vec![kind, BlockKind::Paragraph]);
         assert_eq!(texts(&h), vec!["ab\n", "cd"]);
         assert_inv(&h);
     }

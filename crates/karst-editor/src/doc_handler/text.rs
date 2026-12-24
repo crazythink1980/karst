@@ -214,8 +214,8 @@ impl DocHandler {
                 number: 0,
                 checked: checked.map(|_| false),
             },
-            // Callout 回车退出为普通段落（与 Heading 一致），避免一直停留在 Callout 内。
-            BlockKind::Quote { callout: Some(_) } => BlockKind::Paragraph,
+            // 引用/Callout 拆块（空行退出时）产生普通段落，避免继续生成引用块。
+            BlockKind::Quote { .. } => BlockKind::Paragraph,
             // 图片块回车产生普通段落，避免继续生成图片块。
             BlockKind::Image { .. } => BlockKind::Paragraph,
             // 脚注定义回车产生普通段落（正文续写）。
