@@ -2200,3 +2200,37 @@ fn callout_renders_typed_background_and_border() {
         "渲染态不应显示 callout 源码标记: {texts:?}"
     );
 }
+
+#[test]
+fn typing_dash_bracket_sequence_creates_task_item() {
+    for chars in [
+        vec!["-", " ", "[", " ", "]"],
+        vec!["-", " ", "[", " ", "]", " "],
+        vec!["-", " ", "[", "x", "]"],
+    ] {
+        let mut v = view(vec![para(1, "")]);
+        let ctx = egui::Context::default();
+        let screen_rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+        let _ = frame_texts(&ctx, &mut v, screen_rect);
+        for ch in &chars {
+            run_editor_frame(
+                &ctx,
+                &mut v,
+                screen_rect,
+                vec![egui::Event::Text((*ch).to_owned())],
+            );
+        }
+        assert_eq!(
+            v.document().blocks[0].kind,
+            BlockKind::ListItem {
+                ordered: false,
+                indent: 0,
+                number: 0,
+                checked: Some(chars.contains(&"x")),
+            },
+            "chars={chars:?} blocks={:?}",
+            v.document().blocks
+        );
+        assert_eq!(v.document().blocks[0].text, "", "chars={chars:?}");
+    }
+}

@@ -24,7 +24,7 @@
 
 **M3a（任务列表 + Callout）已完成（2026-12-24）**：解析/模型/序列化/渲染/勾选交互/快捷键与测试均已落地，`task_lists`/`callouts` 已移入 `ParseOptions::FULLY_SUPPORTED`；基准对比无回退（见 `BENCH-BASELINE.md`）。
 
-当前门禁：**595 个测试全绿**；`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --all-targets -- -D warnings`、基准可运行。系统基线：见 `docs/BENCH-BASELINE.md`。
+当前门禁：**596 个测试全绿**；`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --all-targets -- -D warnings`、基准可运行。系统基线：见 `docs/BENCH-BASELINE.md`。
 
 **优先级调整说明**：原设计把剪藏桥放在 M3、AI 放在 M4；考虑到 Markdown 扩展结构刚刚闭环且编辑器是当前核心使用路径，新计划先完成 Markdown/编辑体验（M3a/M3b–M5），再进入剪藏桥、AI、平台与同步（M6–M9）。如产品优先级改变，可将 M6 剪藏桥整体前移。
 
@@ -69,7 +69,7 @@
 - 运行 `cargo bench -p karst-bench --bench baseline`，与 [BENCH-BASELINE.md](BENCH-BASELINE.md) 对比无异常回退。
 - 独立验收并打 tag `m3a`，再进入 M3b。
 
-**完成记录（2026-12-24）**：已实现 `ListItem.checked`、`Command::SetListItemChecked`、checkbox 手绘/点击/`Ctrl/Cmd+Shift+Enter`、任务项回车续项；`Quote { callout }` 5 种类型解析/序列化/类型色背景边框图标、`[!TYPE]` 输入转换；`ParseOptions` 矩阵更新；595 测试通过，基准无回退。tag：`m3a`。
+**完成记录（2026-12-24）**：已实现 `ListItem.checked`、`Command::SetListItemChecked`、checkbox 手绘/点击/`Ctrl/Cmd+Shift+Enter`、任务项回车续项；`Quote { callout }` 5 种类型解析/序列化/类型色背景边框图标、`[!TYPE]` 输入转换；`ParseOptions` 矩阵更新；596 测试通过，基准无回退。tag：`m3a`。
 
 **风险**：任务列表勾选交互必须走 `Command` 通道（不能绕过 journal/撤销）；`content_hash` 编码变更需考虑已存索引/`.state` 的兼容与重建。
 

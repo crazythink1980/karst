@@ -87,7 +87,7 @@
 
 ### 3.4 任务列表（M3a 已实现）
 
-- **输入**：`- [ ] ` / `- [x] ` + 空格（列表项内输入 `[ ]` / `[x]` + 空格也可切换为任务项）。
+- **输入**：`- ` 进入列表后输入 `[ ]` / `[x]`，输入 `]` 即转换为任务项（可再跟一个分隔空格，会被吞掉）；列表项内输入 `[ ]` / `[x]` 也可切换为任务项。
 - **数据模型**：`ListItem` 加 `checked: Option<bool>`。`None` = 普通列表项；`Some(bool)` = 任务项。不变量：`checked.is_some()` 时 `ordered == false`；解析时遇到有序项的任务标记会归一化为无序任务项。
 - **解析**：`Options::ENABLE_TASKLISTS`；解析为带 `checked` 的 ListItem（`Block.text` 不含 `[ ] ` 标记）。
 - **渲染**：手绘 checkbox（14×14px，`radius-sm`；未勾选 `border` 描边 + `bg.content`；勾选 `accent` 填充 + 白勾）+ 文本。点击区域 20×20px。
