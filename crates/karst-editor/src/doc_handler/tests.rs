@@ -2312,8 +2312,7 @@ fn exit_list_item_empty_top_level_becomes_paragraph() {
         },
     ] {
         let mut h = handler(vec![block(1, kind.clone(), "")]);
-        h.apply(&Command::ExitListItem { block: BlockId(1) })
-            .unwrap();
+        h.apply(&Command::ExitBlock { block: BlockId(1) }).unwrap();
         assert_eq!(kinds(&h), vec![BlockKind::Paragraph], "kind={kind:?}");
         assert_inv(&h);
         // 撤销恢复原列表项。
@@ -2366,8 +2365,7 @@ fn exit_list_item_nested_retreats_to_parent_list_type() {
         block(1, unordered_parent.clone(), "parent"),
         block(2, nested_unordered.clone(), ""),
     ]);
-    h.apply(&Command::ExitListItem { block: BlockId(2) })
-        .unwrap();
+    h.apply(&Command::ExitBlock { block: BlockId(2) }).unwrap();
     assert_eq!(
         kinds(&h),
         vec![
@@ -2386,8 +2384,7 @@ fn exit_list_item_nested_retreats_to_parent_list_type() {
         block(1, ordered_parent.clone(), "parent"),
         block(2, nested_unordered.clone(), ""),
     ]);
-    h.apply(&Command::ExitListItem { block: BlockId(2) })
-        .unwrap();
+    h.apply(&Command::ExitBlock { block: BlockId(2) }).unwrap();
     assert!(matches!(
         &kinds(&h)[1],
         BlockKind::ListItem {
@@ -2402,8 +2399,7 @@ fn exit_list_item_nested_retreats_to_parent_list_type() {
         block(1, task_parent.clone(), "parent"),
         block(2, nested_task.clone(), ""),
     ]);
-    h.apply(&Command::ExitListItem { block: BlockId(2) })
-        .unwrap();
+    h.apply(&Command::ExitBlock { block: BlockId(2) }).unwrap();
     assert_eq!(
         kinds(&h)[1],
         BlockKind::ListItem {
@@ -2420,8 +2416,7 @@ fn exit_list_item_nested_retreats_to_parent_list_type() {
         block(2, nested_unordered.clone(), "child"),
         block(3, nested_ordered.clone(), ""),
     ]);
-    h.apply(&Command::ExitListItem { block: BlockId(3) })
-        .unwrap();
+    h.apply(&Command::ExitBlock { block: BlockId(3) }).unwrap();
     assert!(matches!(
         &kinds(&h)[2],
         BlockKind::ListItem {
@@ -2430,8 +2425,7 @@ fn exit_list_item_nested_retreats_to_parent_list_type() {
             ..
         }
     ));
-    h.apply(&Command::ExitListItem { block: BlockId(3) })
-        .unwrap();
+    h.apply(&Command::ExitBlock { block: BlockId(3) }).unwrap();
     assert!(matches!(
         &kinds(&h)[2],
         BlockKind::ListItem {
@@ -2440,8 +2434,7 @@ fn exit_list_item_nested_retreats_to_parent_list_type() {
             ..
         }
     ));
-    h.apply(&Command::ExitListItem { block: BlockId(3) })
-        .unwrap();
+    h.apply(&Command::ExitBlock { block: BlockId(3) }).unwrap();
     assert_eq!(kinds(&h)[2], BlockKind::Paragraph);
     assert_inv(&h);
 }
@@ -2449,10 +2442,7 @@ fn exit_list_item_nested_retreats_to_parent_list_type() {
 #[test]
 fn exit_list_item_rejects_non_list_or_non_empty() {
     let mut h = handler(vec![para(1, "text")]);
-    assert!(
-        h.apply(&Command::ExitListItem { block: BlockId(1) })
-            .is_err()
-    );
+    assert!(h.apply(&Command::ExitBlock { block: BlockId(1) }).is_err());
     let mut h = handler(vec![block(
         1,
         BlockKind::ListItem {
@@ -2463,8 +2453,92 @@ fn exit_list_item_rejects_non_list_or_non_empty() {
         },
         "not empty",
     )]);
-    assert!(
-        h.apply(&Command::ExitListItem { block: BlockId(1) })
-            .is_err()
+    assert!(h.apply(&Command::ExitBlock { block: BlockId(1) }).is_err());
+}
+
+#[test]
+fn exit_quote_block_trims_empty_line_and_creates_paragraph_with_undo_redo() {
+    // 空引用：直接转 Paragraph。
+    let mut h = handler(vec![block(
+        1,
+        BlockKind::Quote {
+            callout: Some(karst_core::CalloutKind::Tip),
+        },
+        "",
+    )]);
+    h.apply(&Command::ExitBlock { block: BlockId(1) }).unwrap();
+    assert_eq!(kinds(&h), vec![BlockKind::Paragraph]);
+    h.undo().unwrap();
+    assert_eq!(
+        kinds(&h),
+        vec![BlockKind::Quote {
+            callout: Some(karst_core::CalloutKind::Tip)
+        }]
     );
+
+    // 只有一个空行：删掉换行并退回 Paragraph，撤销恢复换行与类型。
+    let mut h = handler(vec![block(1, BlockKind::Quote { callout: None }, "\n")]);
+    h.apply(&Command::ExitBlock { block: BlockId(1) }).unwrap();
+    assert_eq!(kinds(&h), vec![BlockKind::Paragraph]);
+    assert_eq!(texts(&h), vec![""]);
+    h.undo().unwrap();
+    assert_eq!(kinds(&h), vec![BlockKind::Quote { callout: None }]);
+    assert_eq!(texts(&h), vec!["\n"]);
+
+    // 有内容 + 尾随空行：保留引用内容，去掉尾部换行，在其后拆出普通段落。
+    let mut h = handler(vec![block(
+        1,
+        BlockKind::Quote {
+            callout: Some(karst_core::CalloutKind::Note),
+        },
+        "line1\nline2\n",
+    )]);
+    let next_before = h.next_block_id();
+    let effect = h.apply(&Command::ExitBlock { block: BlockId(1) }).unwrap();
+    assert_eq!(
+        kinds(&h),
+        vec![
+            BlockKind::Quote {
+                callout: Some(karst_core::CalloutKind::Note)
+            },
+            BlockKind::Paragraph
+        ]
+    );
+    assert_eq!(texts(&h), vec!["line1\nline2", ""]);
+    let new_id = h.document().blocks[1].id;
+    assert_eq!(new_id.0, next_before);
+    assert_eq!(effect.created_blocks, vec![new_id]);
+    assert_eq!(
+        h.cursor().cursor,
+        Some(Cursor {
+            block: new_id,
+            offset: 0
+        })
+    );
+    assert_eq!(h.next_block_id(), next_before + 1);
+    assert_inv(&h);
+
+    // 撤销：恢复单块与原始文本，并回退分配器。
+    h.undo().unwrap();
+    assert_eq!(
+        kinds(&h),
+        vec![BlockKind::Quote {
+            callout: Some(karst_core::CalloutKind::Note)
+        }]
+    );
+    assert_eq!(texts(&h), vec!["line1\nline2\n"]);
+    assert_eq!(h.next_block_id(), next_before);
+
+    // 重做：复用同一 BlockId。
+    h.redo().unwrap();
+    assert_eq!(h.document().blocks[1].id, new_id);
+    assert_eq!(texts(&h), vec!["line1\nline2", ""]);
+    assert_eq!(h.next_block_id(), next_before + 1);
+    assert_inv(&h);
+}
+
+#[test]
+fn exit_block_rejects_quote_without_trailing_empty_line() {
+    let mut h = handler(vec![block(1, BlockKind::Quote { callout: None }, "line")]);
+    assert!(h.apply(&Command::ExitBlock { block: BlockId(1) }).is_err());
 }

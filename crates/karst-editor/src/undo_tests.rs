@@ -10,6 +10,7 @@ fn rec(tag: u64) -> AppliedRecord {
         }],
         cursor_before: EditorSelectionSnapshot::default(),
         cursor_after: EditorSelectionSnapshot::default(),
+        allocated_block_ids: 0,
     }
 }
 

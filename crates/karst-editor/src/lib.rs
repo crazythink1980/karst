@@ -12,6 +12,7 @@
 //! 命中测试、`EditorView`、剪贴板/选区与 egui 适配在 `karst-editor-egui`；
 //! 编辑区内所见即所得的行内编辑/表格单元格编辑尚未实现。
 
+pub(crate) mod block_policy;
 pub mod doc_handler;
 pub mod ids;
 pub mod ime;

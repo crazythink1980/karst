@@ -83,7 +83,7 @@
 
 - **数据模型**：`BlockKind::ListItem { ordered: bool, indent: u8, number: u32 }`。
 - **渲染**：marker 列宽 26px；`•` 或派生编号（`list_item_numbers` 按同层连续项计算）；缩进 `indent × 24px`；marker 颜色 `text.tertiary`。
-- **编辑**：Tab/Shift+Tab 缩进子树；块首输入另一 marker 切换类型；块首 Backspace 先退出列表；非空项 Enter 产生同层下一项；空项 Enter 顶层转为普通段落，嵌套项回退到上一级列表（沿用父级列表类型），走 `Command::ExitListItem`（可撤销/进 journal）。
+- **编辑**：Tab/Shift+Tab 缩进子树；块首输入另一 marker 切换类型；块首 Backspace 先退出列表；非空项 Enter 产生同层下一项；空项 Enter 顶层转为普通段落，嵌套项回退到上一级列表（沿用父级列表类型），走 `Command::ExitBlock`（可撤销/进 journal）。
 
 ### 3.4 任务列表（M3a 已实现）
 
@@ -104,7 +104,7 @@
 
 - **数据模型**：`BlockKind::Quote { callout: Option<CalloutKind> }`；`text` 可含 `\n`。
 - **渲染**：左 3px `accent` 竖线 + 左缩进 `space-3`；文本 `text.secondary`。
-- **编辑**：光标进入显示内容源码（与 Callout 一致）；Enter 在非空行插入换行保持引用；尾随空行 Enter 去掉换行并拆出普通段落（空块直接退回 Paragraph）；行首 Backspace 删除换行回到上一行；块首 Backspace 退出引用恢复为普通段落。
+- **编辑**：光标进入显示内容源码（与 Callout 一致）；Enter 在非空行插入换行保持引用；尾随空行 Enter 通过 `Command::ExitBlock` 去掉换行并拆出普通段落（空块直接退回 Paragraph）；行首 Backspace 删除换行回到上一行；块首 Backspace 退出引用恢复为普通段落。
 
 ### 3.7 Callout（M3a 已实现）
 
@@ -112,7 +112,7 @@
 - **数据模型**：`Quote { callout: Some(CalloutKind) }`；`CalloutKind { Note, Tip, Warning, Important, Caution }`（M3a 先 5 种，扩展留后）。
 - **解析**：Quote 首行匹配 `[!TYPE]` → 设 `callout`（`Block.text` 不含标记行）；不支持的 `[!FOO]` → `callout: None`（降级为普通 Quote，文本保留 `[!FOO]`）。
 - **渲染**：类型对应颜色（Note/Tip → `accent`；Warning/Important → `warning`；Caution → `error`）作左 3px 边框 + 浅背景（`accent.weak` / `warning.bg` / `error_weak`）+ 类型图标；内容按 Quote 多行文本渲染。
-- **编辑**：当前块显示内容源码（与 Quote 一致）；类型通过上述输入转换或 Markdown 源码修改；Enter 在非空行插入换行保持 Callout，尾随空行 Enter 去掉换行并拆出普通段落（空 Callout 直接退回 Paragraph）；行首 Backspace 合并上一行；块首 Backspace 退出 Callout 恢复为普通段落。
+- **编辑**：当前块显示内容源码（与 Quote 一致）；类型通过上述输入转换或 Markdown 源码修改；Enter 在非空行插入换行保持 Callout，尾随空行 Enter 通过 `Command::ExitBlock` 去掉换行并拆出普通段落（空 Callout 直接退回 Paragraph）；行首 Backspace 合并上一行；块首 Backspace 退出 Callout 恢复为普通段落。
 
 ### 3.8 分隔线（Divider）
 

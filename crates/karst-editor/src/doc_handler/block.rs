@@ -107,65 +107,127 @@ impl DocHandler {
         Ok((effect, inverse))
     }
 
-    pub(crate) fn cmd_exit_list_item(
+    pub(crate) fn cmd_exit_block(
         &mut self,
         block: &BlockId,
     ) -> Result<(CommandEffect, Vec<Command>), KarstError> {
         let idx = self.find_block(*block)?;
         let old_kind = self.document.blocks[idx].kind.clone();
-        let BlockKind::ListItem {
-            ordered,
-            indent,
-            checked,
-            ..
-        } = old_kind
-        else {
-            return Err(KarstError::InvalidCommand {
-                reason: "ExitListItem 只能用于列表项".to_owned(),
-            });
-        };
-        if !self.document.blocks[idx].text.is_empty() {
-            return Err(KarstError::InvalidCommand {
-                reason: "ExitListItem 只能用于空列表项".to_owned(),
-            });
-        }
-        let new_kind = if indent == 0 {
-            BlockKind::Paragraph
-        } else {
-            let parent =
-                self.document.blocks[..idx]
-                    .iter()
-                    .rev()
-                    .find_map(|block| match &block.kind {
-                        BlockKind::ListItem {
-                            indent: parent_indent,
-                            ordered: parent_ordered,
-                            checked: parent_checked,
-                            ..
-                        } if *parent_indent < indent => {
-                            Some((*parent_indent, *parent_ordered, parent_checked.is_some()))
-                        }
-                        _ => None,
-                    });
-            let (target_indent, target_ordered, parent_is_task) =
-                parent.unwrap_or((indent - 1, ordered, checked.is_some()));
-            BlockKind::ListItem {
-                ordered: target_ordered,
-                indent: target_indent,
-                number: if target_ordered { 1 } else { 0 },
-                checked: if parent_is_task { Some(false) } else { None },
-            }
-        };
-        self.document.blocks[idx].kind = new_kind;
-        let effect = CommandEffect {
-            content_changed: true,
-            ..CommandEffect::default()
-        };
-        let inverse = vec![Command::SetBlockKind {
+        let cursor_hint = Some(Cursor {
             block: *block,
-            kind: old_kind,
-        }];
-        Ok((effect, inverse))
+            offset: 0,
+        });
+        match old_kind {
+            BlockKind::ListItem {
+                ordered,
+                indent,
+                checked,
+                ..
+            } => {
+                if !self.document.blocks[idx].text.is_empty() {
+                    return Err(KarstError::InvalidCommand {
+                        reason: "ExitBlock 只能用于空列表项".to_owned(),
+                    });
+                }
+                let new_kind = crate::block_policy::list_exit_kind(
+                    &self.document.blocks,
+                    idx,
+                    ordered,
+                    indent,
+                    checked,
+                );
+                self.document.blocks[idx].kind = new_kind;
+                let effect = CommandEffect {
+                    cursor_hint,
+                    content_changed: true,
+                    ..CommandEffect::default()
+                };
+                let inverse = vec![Command::SetBlockKind {
+                    block: *block,
+                    kind: old_kind,
+                }];
+                Ok((effect, inverse))
+            }
+            BlockKind::Quote { .. } => {
+                let text = self.document.blocks[idx].text.clone();
+                if !text.is_empty() && !text.ends_with('\n') {
+                    return Err(KarstError::InvalidCommand {
+                        reason: "ExitBlock 的引用/Callout 必须以空行结尾".to_owned(),
+                    });
+                }
+                if text.is_empty() {
+                    self.document.blocks[idx].kind = BlockKind::Paragraph;
+                    let effect = CommandEffect {
+                        cursor_hint,
+                        content_changed: true,
+                        ..CommandEffect::default()
+                    };
+                    let inverse = vec![Command::SetBlockKind {
+                        block: *block,
+                        kind: old_kind,
+                    }];
+                    return Ok((effect, inverse));
+                }
+                if text == "\n" {
+                    self.document.blocks[idx].text.clear();
+                    self.document.blocks[idx].kind = BlockKind::Paragraph;
+                    let effect = CommandEffect {
+                        cursor_hint,
+                        content_changed: true,
+                        ..CommandEffect::default()
+                    };
+                    let inverse = vec![
+                        Command::SetBlockKind {
+                            block: *block,
+                            kind: old_kind,
+                        },
+                        Command::InsertText {
+                            at: Cursor {
+                                block: *block,
+                                offset: 0,
+                            },
+                            text: "\n".to_owned(),
+                        },
+                    ];
+                    return Ok((effect, inverse));
+                }
+                // 尾随空行：去掉末尾换行，在其后拆出普通段落。
+                self.document.blocks[idx].text.pop();
+                let remaining_len = self.document.blocks[idx].text.chars().count();
+                let new_id = self.block_ids.alloc();
+                self.document.blocks.insert(
+                    idx + 1,
+                    Block {
+                        id: new_id,
+                        kind: BlockKind::Paragraph,
+                        text: String::new(),
+                    },
+                );
+                let effect = CommandEffect {
+                    created_blocks: vec![new_id],
+                    cursor_hint: Some(Cursor {
+                        block: new_id,
+                        offset: 0,
+                    }),
+                    content_changed: true,
+                    ..CommandEffect::default()
+                };
+                let inverse = vec![
+                    Command::DeleteBlock { block: new_id },
+                    Command::InsertText {
+                        at: Cursor {
+                            block: *block,
+                            offset: remaining_len,
+                        },
+                        text: "\n".to_owned(),
+                    },
+                ];
+                Ok((effect, inverse))
+            }
+            _ => Err(KarstError::InvalidCommand {
+                reason: "ExitBlock 只能用于列表项或引用/Callout".to_owned(),
+            }),
+        }
     }
 
     pub(crate) fn cmd_insert_block(

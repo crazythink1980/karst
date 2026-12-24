@@ -31,4 +31,6 @@ pub struct AppliedRecord {
     /// 批次执行前/后的光标与选区快照（由 `karst-editor` 的撤销栈填充）
     pub cursor_before: EditorSelectionSnapshot,
     pub cursor_after: EditorSelectionSnapshot,
+    /// 批次执行期间内部消耗的 BlockId 数量（SplitBlock/ExitBlock 等），撤销时回退分配器。
+    pub allocated_block_ids: u64,
 }

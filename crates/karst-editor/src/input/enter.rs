@@ -4,6 +4,7 @@ use karst_core::{Block, BlockKind, CalloutKind, Command, Cursor};
 
 use super::table::{forms_table_with_previous, table_delimiter_row, table_header_columns};
 use super::{InputContext, cursor_at};
+use crate::block_policy::{demotes_to_paragraph_on_backspace, is_trailing_empty_line};
 
 pub(super) fn translate_enter(ctx: &InputContext<'_>, text_len: usize) -> Option<Vec<Command>> {
     let block = ctx.block;
@@ -155,58 +156,11 @@ pub(super) fn translate_enter(ctx: &InputContext<'_>, text_len: usize) -> Option
         }
         // 引用 / Callout：
         // - 非空行 Enter 插入软换行（同一块内多行，保持类型）；
-        // - 尾随空行（文本以 \n 结尾且光标在末尾空行）Enter 退出：去掉尾部换行，
-        //   若块内仍有内容则在其后拆出普通 Paragraph；空块则直接退回 Paragraph；
-        // - 行中间的空行仍插入换行（保持引用多段能力）。
+        // - 尾随空行（含空块）Enter 统一交给 ExitBlock：由 DocHandler 去掉尾部换行并
+        //   拆出普通 Paragraph（空块直接转 Paragraph）。
         BlockKind::Quote { .. } => {
-            let chars: Vec<char> = block.text.chars().collect();
-            let offset = cursor.offset.min(chars.len());
-            let line_start = chars[..offset]
-                .iter()
-                .rposition(|c| *c == '\n')
-                .map(|i| i + 1)
-                .unwrap_or(0);
-            let line_end = chars[offset..]
-                .iter()
-                .position(|c| *c == '\n')
-                .map(|i| offset + i)
-                .unwrap_or(chars.len());
-            let on_trailing_empty_line =
-                line_start == line_end && offset == line_start && line_start == chars.len();
-            if on_trailing_empty_line {
-                if chars.is_empty() {
-                    Some(vec![Command::SetBlockKind {
-                        block: block.id,
-                        kind: BlockKind::Paragraph,
-                    }])
-                } else if line_start == 1 && chars[0] == '\n' {
-                    // 只有一个空行：删掉换行并退回普通段落。
-                    Some(vec![
-                        Command::DeleteRange {
-                            start: cursor_at(block.id, 0),
-                            end: cursor,
-                        },
-                        Command::SetBlockKind {
-                            block: block.id,
-                            kind: BlockKind::Paragraph,
-                        },
-                        Command::InsertText {
-                            at: cursor_at(block.id, 0),
-                            text: String::new(),
-                        },
-                    ])
-                } else {
-                    let split_offset = line_start - 1;
-                    Some(vec![
-                        Command::DeleteRange {
-                            start: cursor_at(block.id, split_offset),
-                            end: cursor,
-                        },
-                        Command::SplitBlock {
-                            at: cursor_at(block.id, split_offset),
-                        },
-                    ])
-                }
+            if is_trailing_empty_line(&block.text, cursor.offset) {
+                Some(vec![Command::ExitBlock { block: block.id }])
             } else {
                 Some(vec![Command::InsertText {
                     at: cursor,
@@ -218,7 +172,7 @@ pub(super) fn translate_enter(ctx: &InputContext<'_>, text_len: usize) -> Option
         // 嵌套项由 DocHandler 查找父级列表并回退一级；顶层项转为普通段落。
         // 非空列表项继续走 SplitBlock 产生下一项（沿用列表/任务状态）。
         BlockKind::ListItem { .. } if block.text.is_empty() => {
-            Some(vec![Command::ExitListItem { block: block.id }])
+            Some(vec![Command::ExitBlock { block: block.id }])
         }
         // 其余块（Paragraph / Heading / ListItem）：拆块
         _ => Some(vec![Command::SplitBlock { at: cursor }]),
@@ -240,10 +194,7 @@ pub(super) fn translate_backspace(ctx: &InputContext<'_>) -> Option<Vec<Command>
 
     // 标题/列表/引用/Callout 在块首按 Backspace：先去掉块格式（恢复 Paragraph），
     // 再次 Backspace 才合并前块。这样用户可以直观地“删掉标记/退出块”回到普通段落。
-    if matches!(
-        block.kind,
-        BlockKind::Heading(_) | BlockKind::ListItem { .. } | BlockKind::Quote { .. }
-    ) {
+    if demotes_to_paragraph_on_backspace(&block.kind) {
         return Some(vec![Command::SetBlockKind {
             block: block.id,
             kind: BlockKind::Paragraph,

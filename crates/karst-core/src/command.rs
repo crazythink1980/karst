@@ -74,8 +74,9 @@ pub enum Command {
         block: BlockId,
         checked: bool,
     },
-    /// 空列表项按 Enter 退出（M5）：嵌套项回退到上一级列表类型；顶层项转为 Paragraph。
-    ExitListItem {
+    /// 块空行退出（M5）：列表项顶层转 Paragraph/嵌套回退上一级；引用/Callout 尾随空行
+    /// 去掉换行并拆出普通段落（空块转 Paragraph）。由 DocHandler 按块类型解析。
+    ExitBlock {
         block: BlockId,
     },
 }

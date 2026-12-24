@@ -188,42 +188,7 @@ impl DocHandler {
             });
         }
         let new_id = self.block_ids.alloc();
-        // 标题回车产生正文段落；有序列表续项把保存的序号加一；其余块沿用原类型
-        let new_kind = match &original_kind {
-            BlockKind::Heading(_) => BlockKind::Paragraph,
-            BlockKind::ListItem {
-                ordered: true,
-                indent,
-                number,
-                ..
-            } => BlockKind::ListItem {
-                ordered: true,
-                indent: *indent,
-                number: number.saturating_add(1),
-                checked: None,
-            },
-            // 任务列表项回车产生新的未勾选任务项；普通无序项保持普通列表项。
-            BlockKind::ListItem {
-                ordered: false,
-                indent,
-                checked,
-                ..
-            } => BlockKind::ListItem {
-                ordered: false,
-                indent: *indent,
-                number: 0,
-                checked: checked.map(|_| false),
-            },
-            // 引用/Callout 拆块（空行退出时）产生普通段落，避免继续生成引用块。
-            BlockKind::Quote { .. } => BlockKind::Paragraph,
-            // 图片块回车产生普通段落，避免继续生成图片块。
-            BlockKind::Image { .. } => BlockKind::Paragraph,
-            // 脚注定义回车产生普通段落（正文续写）。
-            BlockKind::FootnoteDef { .. } => BlockKind::Paragraph,
-            // 数学块回车退出为普通段落（数学块内 Enter 由输入层插入换行）。
-            BlockKind::MathBlock => BlockKind::Paragraph,
-            other => other.clone(),
-        };
+        let new_kind = crate::block_policy::next_kind_after_split(&original_kind);
         let right_text = {
             let block = &mut self.document.blocks[idx];
             let (left, right) = split_at_char(&block.text, at.offset);

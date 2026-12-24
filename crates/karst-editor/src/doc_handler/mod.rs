@@ -165,6 +165,7 @@ impl DocHandler {
         }
         let cursor_before = self.current_cursor.clone();
         let mut trial = self.trial();
+        let alloc_before = trial.block_ids.current();
         let mut effects = Vec::with_capacity(commands.len());
         let mut inverses_per_cmd: Vec<Vec<Command>> = Vec::with_capacity(commands.len());
         for cmd in &commands {
@@ -172,6 +173,7 @@ impl DocHandler {
             effects.push(effect);
             inverses_per_cmd.push(inverse);
         }
+        let allocated_block_ids = trial.block_ids.current().saturating_sub(alloc_before);
         // 全部成功：提交 trial 的文档与分配器状态（无操作批次也不会改变它们）
         self.document = trial.document;
         self.block_ids = trial.block_ids;
@@ -198,6 +200,7 @@ impl DocHandler {
             inverse,
             cursor_before,
             cursor_after,
+            allocated_block_ids,
         };
         // invert 的单条查询只对“最近一次成功且有变化的单条命令”有效
         if commands.len() == 1 {
@@ -226,17 +229,12 @@ impl DocHandler {
             effects.push(effect);
         }
         // 成功：提交文档，把记录从 undo 弹到 redo。
-        // 同时把分配器计数回退（每个 SplitBlock 的 forward 恰消耗 1 个 ID）：
-        // 这样 redo 重放 forward 时 SplitBlock 会重新得到与原先相同的 BlockId，
+        // 同时把分配器计数回退（记录批次实际消耗的 ID 数，含 SplitBlock/ExitBlock）：
+        // 这样 redo 重放 forward 时会重新得到与原先相同的 BlockId，
         // 后续 forward 命令对该 ID 的引用才能继续有效。
-        let allocated = record
-            .forward
-            .iter()
-            .filter(|c| matches!(c, Command::SplitBlock { .. }))
-            .count() as u64;
         self.document = trial.document;
         self.block_ids = trial.block_ids;
-        self.block_ids.rewind(allocated);
+        self.block_ids.rewind(record.allocated_block_ids);
         // 光标恢复到应用该记录之前的状态
         self.current_cursor = record.cursor_before.clone();
         // 撤销实际应用的批次 = record.inverse（用于 journal）
@@ -258,6 +256,7 @@ impl DocHandler {
             return Ok(None);
         };
         let mut trial = self.trial();
+        let alloc_before = trial.block_ids.current();
         let mut effects = Vec::with_capacity(record.forward.len());
         let mut inverses_per_cmd: Vec<Vec<Command>> = Vec::with_capacity(record.forward.len());
         for cmd in &record.forward {
@@ -265,6 +264,7 @@ impl DocHandler {
             effects.push(effect);
             inverses_per_cmd.push(inverse);
         }
+        let allocated_block_ids = trial.block_ids.current().saturating_sub(alloc_before);
         self.document = trial.document;
         self.block_ids = trial.block_ids;
         // 光标恢复到该记录应用之后的状态
@@ -278,6 +278,7 @@ impl DocHandler {
                 inverse,
                 cursor_before: rec.cursor_before,
                 cursor_after: rec.cursor_after,
+                allocated_block_ids,
             };
             self.undo_stack.push_after_redo(new_record);
         }
@@ -314,7 +315,7 @@ impl DocHandler {
             Command::SetListItemChecked { block, checked } => {
                 self.cmd_set_list_item_checked(block, *checked)
             }
-            Command::ExitListItem { block } => self.cmd_exit_list_item(block),
+            Command::ExitBlock { block } => self.cmd_exit_block(block),
         }
     }
 
@@ -345,7 +346,9 @@ impl CommandHandler for DocHandler {
     /// 单条命令应用：成功时作为“1 条命令的批次”推入撤销栈并成为 `last_applied`。
     fn apply(&mut self, cmd: &Command) -> Result<CommandEffect, KarstError> {
         let cursor_before = self.current_cursor.clone();
+        let alloc_before = self.block_ids.current();
         let (effect, inverse) = self.apply_one(cmd)?;
+        let allocated_block_ids = self.block_ids.current().saturating_sub(alloc_before);
         if !effect.content_changed {
             // 无操作：不入撤销栈、不更新 last_applied、不改光标（上一条有效记录保持不变）
             return Ok(effect);
@@ -364,6 +367,7 @@ impl CommandHandler for DocHandler {
             inverse,
             cursor_before,
             cursor_after,
+            allocated_block_ids,
         };
         self.undo_stack.push(record.clone());
         self.last_applied = Some(record);

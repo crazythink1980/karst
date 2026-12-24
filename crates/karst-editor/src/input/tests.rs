@@ -1018,41 +1018,20 @@ fn enter_on_trailing_empty_line_in_quote_exits_to_paragraph() {
         let b = block(1, kind.clone(), "line\n");
         assert_eq!(
             translate(&b, 5, EditorInput::Enter),
-            Some(vec![
-                Command::DeleteRange {
-                    start: cur(1, 4),
-                    end: cur(1, 5),
-                },
-                Command::SplitBlock { at: cur(1, 4) },
-            ]),
+            Some(vec![Command::ExitBlock { block: BlockId(1) }]),
             "kind={kind:?}"
         );
         let b = block(1, kind.clone(), "");
         assert_eq!(
             translate(&b, 0, EditorInput::Enter),
-            Some(vec![Command::SetBlockKind {
-                block: BlockId(1),
-                kind: BlockKind::Paragraph,
-            }]),
+            Some(vec![Command::ExitBlock { block: BlockId(1) }]),
             "kind={kind:?}"
         );
-        let b = block(1, kind, "\n");
+        let b = block(1, kind.clone(), "\n");
         assert_eq!(
             translate(&b, 1, EditorInput::Enter),
-            Some(vec![
-                Command::DeleteRange {
-                    start: cur(1, 0),
-                    end: cur(1, 1),
-                },
-                Command::SetBlockKind {
-                    block: BlockId(1),
-                    kind: BlockKind::Paragraph,
-                },
-                Command::InsertText {
-                    at: cur(1, 0),
-                    text: String::new(),
-                },
-            ])
+            Some(vec![Command::ExitBlock { block: BlockId(1) }]),
+            "kind={kind:?}"
         );
     }
 }
@@ -1101,7 +1080,7 @@ fn enter_on_empty_list_item_exits_item_state() {
         let b = block(1, kind.clone(), "");
         assert_eq!(
             translate(&b, 0, EditorInput::Enter),
-            Some(vec![Command::ExitListItem { block: BlockId(1) }]),
+            Some(vec![Command::ExitBlock { block: BlockId(1) }]),
             "kind={kind:?}"
         );
     }
@@ -1120,4 +1099,81 @@ fn enter_on_empty_list_item_exits_item_state() {
         translate(&b, 4, EditorInput::Enter),
         Some(vec![Command::SplitBlock { at: cur(1, 4) }])
     );
+}
+
+#[test]
+fn enter_policy_matrix_across_block_kinds() {
+    let list_item = BlockKind::ListItem {
+        ordered: false,
+        indent: 0,
+        number: 0,
+        checked: None,
+    };
+    let cases: Vec<(BlockKind, &str, usize, Option<Vec<Command>>)> = vec![
+        (
+            BlockKind::Paragraph,
+            "a",
+            1,
+            Some(vec![Command::SplitBlock { at: cur(1, 1) }]),
+        ),
+        (
+            BlockKind::Heading(2),
+            "a",
+            1,
+            Some(vec![Command::SplitBlock { at: cur(1, 1) }]),
+        ),
+        (
+            BlockKind::CodeBlock { lang: None },
+            "a",
+            1,
+            Some(vec![Command::InsertText {
+                at: cur(1, 1),
+                text: "\n".to_owned(),
+            }]),
+        ),
+        (
+            BlockKind::Quote { callout: None },
+            "a",
+            1,
+            Some(vec![Command::InsertText {
+                at: cur(1, 1),
+                text: "\n".to_owned(),
+            }]),
+        ),
+        (
+            BlockKind::Quote { callout: None },
+            "a\n",
+            2,
+            Some(vec![Command::ExitBlock { block: BlockId(1) }]),
+        ),
+        (
+            BlockKind::Quote {
+                callout: Some(CalloutKind::Warning),
+            },
+            "",
+            0,
+            Some(vec![Command::ExitBlock { block: BlockId(1) }]),
+        ),
+        (
+            list_item.clone(),
+            "a",
+            1,
+            Some(vec![Command::SplitBlock { at: cur(1, 1) }]),
+        ),
+        (
+            list_item,
+            "",
+            0,
+            Some(vec![Command::ExitBlock { block: BlockId(1) }]),
+        ),
+        (BlockKind::Divider, "", 0, None),
+    ];
+    for (kind, text, offset, expected) in cases {
+        let b = block(1, kind.clone(), text);
+        assert_eq!(
+            translate(&b, offset, EditorInput::Enter),
+            expected,
+            "kind={kind:?} text={text:?} offset={offset}"
+        );
+    }
 }
