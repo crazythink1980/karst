@@ -104,7 +104,7 @@
 
 - **数据模型**：`BlockKind::Quote { callout: Option<CalloutKind> }`；`text` 可含 `\n`。
 - **渲染**：左 3px `accent` 竖线 + 左缩进 `space-3`；文本 `text.secondary`。
-- **编辑**：光标进入显示 `> ` 源码（灰色）；Enter 插入 `\n`；空引用 Backspace 退出。
+- **编辑**：光标进入显示内容源码（与 Callout 一致）；块首 Backspace 退出引用恢复为普通段落。
 
 ### 3.7 Callout（M3a 已实现）
 
@@ -112,7 +112,7 @@
 - **数据模型**：`Quote { callout: Some(CalloutKind) }`；`CalloutKind { Note, Tip, Warning, Important, Caution }`（M3a 先 5 种，扩展留后）。
 - **解析**：Quote 首行匹配 `[!TYPE]` → 设 `callout`（`Block.text` 不含标记行）；不支持的 `[!FOO]` → `callout: None`（降级为普通 Quote，文本保留 `[!FOO]`）。
 - **渲染**：类型对应颜色（Note/Tip → `accent`；Warning/Important → `warning`；Caution → `error`）作左 3px 边框 + 浅背景（`accent.weak` / `warning.bg` / `error_weak`）+ 类型图标；内容按 Quote 多行文本渲染。
-- **编辑**：当前块显示内容源码（与 Quote 一致）；类型通过上述输入转换或 Markdown 源码修改。
+- **编辑**：当前块显示内容源码（与 Quote 一致）；类型通过上述输入转换或 Markdown 源码修改；块内回车退出为普通段落，块首 Backspace 退出 Callout 恢复为普通段落。
 
 ### 3.8 分隔线（Divider）
 

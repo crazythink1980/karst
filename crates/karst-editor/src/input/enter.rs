@@ -169,11 +169,11 @@ pub(super) fn translate_backspace(ctx: &InputContext<'_>) -> Option<Vec<Command>
         }]);
     }
 
-    // 标题/列表在块首按 Backspace：先去掉块格式（恢复 Paragraph），再次 Backspace 才合并前块。
-    // 这样用户输入 `### ` 或列表项后，可以直观地“删掉标记/退出列表”回到普通段落。
+    // 标题/列表/引用/Callout 在块首按 Backspace：先去掉块格式（恢复 Paragraph），
+    // 再次 Backspace 才合并前块。这样用户可以直观地“删掉标记/退出块”回到普通段落。
     if matches!(
         block.kind,
-        BlockKind::Heading(_) | BlockKind::ListItem { .. }
+        BlockKind::Heading(_) | BlockKind::ListItem { .. } | BlockKind::Quote { .. }
     ) {
         return Some(vec![Command::SetBlockKind {
             block: block.id,

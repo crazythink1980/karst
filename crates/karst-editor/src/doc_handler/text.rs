@@ -214,6 +214,8 @@ impl DocHandler {
                 number: 0,
                 checked: checked.map(|_| false),
             },
+            // Callout 回车退出为普通段落（与 Heading 一致），避免一直停留在 Callout 内。
+            BlockKind::Quote { callout: Some(_) } => BlockKind::Paragraph,
             other => other.clone(),
         };
         let right_text = {

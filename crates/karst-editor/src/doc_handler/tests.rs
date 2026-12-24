@@ -2202,3 +2202,19 @@ fn set_block_kind_rejects_ordered_task_item() {
     assert!(err.is_err());
     assert_inv(&h);
 }
+
+#[test]
+fn split_callout_creates_paragraph_block() {
+    let callout = BlockKind::Quote {
+        callout: Some(karst_core::CalloutKind::Note),
+    };
+    let mut h = handler(vec![block(1, callout.clone(), "line")]);
+    h.apply(&Command::SplitBlock { at: cur(1, 4) }).unwrap();
+    assert_eq!(
+        kinds(&h),
+        vec![callout, BlockKind::Paragraph],
+        "Callout 回车应退出为普通段落"
+    );
+    assert_eq!(texts(&h), vec!["line", ""]);
+    assert_inv(&h);
+}

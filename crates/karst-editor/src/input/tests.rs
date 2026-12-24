@@ -952,3 +952,22 @@ fn enter_after_callout_tag_converts_quote_or_paragraph_to_callout() {
         ])
     );
 }
+
+#[test]
+fn backspace_at_callout_or_quote_start_demotes_to_paragraph() {
+    for kind in [
+        BlockKind::Quote { callout: None },
+        BlockKind::Quote {
+            callout: Some(CalloutKind::Warning),
+        },
+    ] {
+        let b = block(1, kind, "content");
+        assert_eq!(
+            translate(&b, 0, EditorInput::Backspace),
+            Some(vec![Command::SetBlockKind {
+                block: BlockId(1),
+                kind: BlockKind::Paragraph,
+            }])
+        );
+    }
+}
