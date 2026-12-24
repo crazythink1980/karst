@@ -55,6 +55,13 @@ pub(crate) fn validate_block_shape(block: &Block) -> Result<(), KarstError> {
         | BlockKind::CodeBlock { .. }
         | BlockKind::Quote { .. }
         | BlockKind::Table => {}
+        BlockKind::Image { .. } => {
+            if block.text.contains('\n') {
+                return Err(KarstError::InvalidCommand {
+                    reason: "Image 块的文本不能含换行".to_owned(),
+                });
+            }
+        }
         BlockKind::ListItem {
             ordered, checked, ..
         } => {

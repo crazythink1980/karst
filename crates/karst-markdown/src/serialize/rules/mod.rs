@@ -5,6 +5,7 @@ use karst_core::{Block, BlockKind};
 pub(crate) mod code_block;
 pub(crate) mod divider;
 pub(crate) mod heading;
+pub(crate) mod image;
 pub(crate) mod list;
 pub(crate) mod paragraph;
 pub(crate) mod quote;
@@ -25,5 +26,6 @@ pub(crate) fn block_markdown(block: &Block, list_number: Option<u64>) -> String 
         BlockKind::Quote { callout } => quote::markdown(block, *callout),
         BlockKind::Divider => divider::markdown(),
         BlockKind::Table => table::markdown(block),
+        BlockKind::Image { url, alt } => image::markdown(block, url, alt),
     }
 }

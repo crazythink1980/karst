@@ -2,8 +2,8 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 文档版本 | v1.1（2026-12 文档整理） |
-| 适用阶段 | M2.5 已实现；后续语法扩展按 ROADMAP.md 的 M3a/M3b–M5 接入 |
+| 文档版本 | v1.2（2026-12 M3b 图片/附件实现） |
+| 适用阶段 | M2.5、M3a、M3b 已实现；后续语法扩展按 ROADMAP.md 的 M4–M5 接入 |
 | 基线 | CommonMark + GFM；扩展语法必须可降级 |
 | 真相源 | `.md` 文件；块模型与 `InlineRun` 是解析产物，不是独立格式 |
 
@@ -48,8 +48,8 @@
 | 高亮 | 行内 | `==text==` | ❌ 未实现 | **M4** |
 | 链接 | 行内 | `[text](url)` | ✅ 渲染 + 灰色揭示（点击未实现） | — |
 | 自动链接 | 行内 | `<https://...>` | ❌ 未实现 | M4 |
-| 图片（行内） | 行内 | `![alt](url)` 与文字混排 | ❌ 未实现 | **M3b** |
-| 图片（独立块） | 块 | 单独一行 `![alt](url)` | ❌ 未实现 | **M3b** |
+| 图片（行内） | 行内 | `![alt](url)` 与文字混排 | ✅ 已实现（M3b：Image run + alt 文本渲染/揭示；位图绘制待后续） | — |
+| 图片（独立块） | 块 | 单独一行 `![alt](url)` | ✅ 已实现（M3b：本地 PNG/JPEG 纹理 + 占位降级） | — |
 | 引用式链接 | 行内 | `[text][ref]` | ❌ 未实现 | M4 |
 | 脚注引用 | 行内 | `[^1]` | ❌ 未实现 | **M4** |
 | 行内数学 | 行内 | `$...$` | ❌ 未实现 | **M5**（降级显示） |
@@ -205,19 +205,21 @@ pub struct InlineRun {
 - **快捷键**：`Ctrl/Cmd+K` 插入/编辑链接（M2.5-C）。
 - **引用式**：M4。
 
-### 4.7 图片（M3 核心）
+### 4.7 图片（M3b 已实现）
 
-- **输入**：`![alt](url)`；url 可为相对路径（`attachments/xxx.png`）、绝对路径或 `https://`。
-- **数据模型**：独立一行的图片 → `BlockKind::Image { url, alt }`；与文字混排 → `InlineKind::Image`。
-- **渲染**：
-  - 加载：`image` crate 解码 → `ctx.load_texture`；远程 URL 异步下载 + 缓存。
-  - 布局：宽度自适应容器（`max_width = editor_width`），高度按宽高比；`radius-md`。
-  - 加载中：骨架（灰底 + `🖼`）；失败：`alt` + 占位框 + `⚠`。
-  - 悬停：`alt` tooltip + 尺寸；点击：大图预览（modal）或外部打开。
-- **编辑**：光标进入显示 `![alt](url)` 源码（灰色）；离开显示图片。
-- **粘贴图片**：剪贴板图片 → `attachments/<hash>.<ext>` → 插入语法。
-- **拖放图片**：文件拖入 → 复制到 `attachments/` → 插入语法。
-- **附件**：内容寻址（SHA-256）；去重；不自动删（孤儿清理工具 M5）。
+- **输入**：`![alt](url)`；url 可为相对路径（`attachments/<sha256>.<ext>`）、绝对路径或 `https://`。
+- **数据模型**：
+  - 独立一行的图片 → `BlockKind::Image { url, alt }`（`text` 保留原始 Markdown 源码，供源码编辑与往返）；
+  - 与文字混排 → `InlineRunKind::Image` + `InlineImage { url, alt }`（`InlineRun` 元数据，`text` 为 alt 展示文本）。
+- **渲染（M3b 当前实现）**：
+  - 块级本地图片：`image` crate 解码（启用 PNG/JPEG）→ `ctx.load_texture`；按 URL 缓存 `TextureHandle`；宽度自适应容器（不超过原图宽度），高度按宽高比；解码在首次进入视口布局时同步完成。
+  - 块级占位：缺失附件 / 未配置附件根目录 / 远程 URL / 解码失败均绘制占位卡片（alt + 状态文案）；远程 URL 默认不下载（M4 再做 opt-in）。
+  - 行内图片：当前渲染 alt 文本（链接色 + 下划线）+ 光标进入时灰色揭示 `![` / `](url)`；行内位图绘制留待后续。
+  - 当前图片块：光标进入时显示 `![alt](url)` 源码，离开恢复图片/占位渲染。
+- **粘贴图片**：剪贴板图片（`arboard::get_image`）→ PNG 编码 → `attachments/<sha256>.png` → 插入图片语法；成功读取图片时不再同时粘贴附带文本。
+- **拖放**：拖入 PNG/JPEG 文件 → 写入 `attachments/` → 插入独立图片语法；其它文件 → 写入附件并插入链接；拖入 `.md` 导入尚未实现。
+- **附件**：SHA-256 内容寻址（`attachments/<sha256>.<ext>`）；扩展名清洗、去重、原子写；不自动删除（孤儿清理工具 M5）。
+- **限制/后续**：GIF/WebP 未启用；大图后台解码、悬停预览/点击外部打开未实现；行内位图渲染待后续。
 
 ### 4.8 高亮（M4）
 
@@ -256,7 +258,7 @@ pub struct InlineRun {
 
 ### 5.1 `BlockKind` 扩展
 
-> 说明：M3a 已实现 `ListItem.checked` 与 `Quote { callout }`；其余新块类型（Image/MathBlock/FootnoteDef）仍按本清单在 M3b/M4/M5 接入。新增字段/变体时按 `MARKDOWN-EXTENSIONS.md` 同步更新能力方法、哈希编码、解析/序列化规则与渲染分发。
+> 说明：M3a 已实现 `ListItem.checked` 与 `Quote { callout }`；M3b 已实现 `Image { url, alt }` 与行内 `InlineImage` 元数据；其余新块类型（MathBlock/FootnoteDef）仍按本清单在 M4/M5 接入。新增字段/变体时按 `MARKDOWN-EXTENSIONS.md` 同步更新能力方法、哈希编码、解析/序列化规则与渲染分发。
 
 ```rust
 pub enum BlockKind {
@@ -292,7 +294,7 @@ pub enum CalloutKind { Note, Tip, Warning, Important, Caution }
     cache/images/          # 远程图片缓存（M4）
 ```
 
-`karst-vault` 加 `store_attachment(bytes, ext) -> PathBuf`（M3）。
+`karst-vault` 已实现 `store_attachment(bytes, ext) -> Result<PathBuf, VaultError>`（M3b）：SHA-256 内容寻址、扩展名清洗、相同内容复用、原子写；返回相对 vault 的 `attachments/<sha256>.<ext>` 路径。
 
 ---
 
@@ -400,12 +402,12 @@ pub struct RenderStyle {
 
 ## 8. egui 实现建议
 
-- **图片**（M3）：`image` crate 解码 → `ctx.load_texture`；大图后台线程 + `request_repaint`；远程 URL 异步下载 + 缓存；`ImageCache` 按 url/path 缓存 `TextureHandle`。
+- **图片**（M3b 已实现基础版）：`image` crate（PNG/JPEG）解码 → `ctx.load_texture`；`view/image.rs` 按 URL 缓存 `TextureHandle`，缺失/远程/失败绘制占位卡片；大图后台线程 + `request_repaint`、远程 URL 异步下载 + 缓存留待 M4/后续优化。
 - **Task checkbox**（M3）：`Painter` 手绘 14×14px + 点击区域 20×20px；不用 `egui::Checkbox`（在文本内布局不便）。
 - **Callout**（M3）：在 Quote 渲染基础上按 `callout` 换边框色 + 背景 + 图标。
 - **数学**（M5）：M5 只做降级显示；公式排版独立 ADR。
 - **语法高亮**（M5）：`syntect` + `LayoutJob` 分段着色；按 `CodeBlock.lang` 选语法；按块缓存 `LayoutJob`。
-- **附件**（M3）：`karst-vault` 加 `store_attachment`；`arboard` 的 `get_image()` + PNG 编码；孤儿清理 M5。
+- **附件**（M3b 已实现）：`karst-vault::store_attachment`（SHA-256、去重、原子写）；`karst-ui` 使用 `arboard` 的 `get_image()` + PNG 编码处理剪贴板图片，拖放文件经 `Backend::store_attachment` 写入；孤儿清理 M5。
 
 ---
 

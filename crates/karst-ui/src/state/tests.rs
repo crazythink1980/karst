@@ -34,6 +34,8 @@ struct MockInner {
     journal_error: Option<UiError>,
     events: Vec<BackendEvent>,
     defer_open: bool,
+    vault_root: Option<PathBuf>,
+    stored_attachments: Vec<(Vec<u8>, String)>,
 }
 
 struct MockBackend {
@@ -161,6 +163,17 @@ impl Backend for MockBackend {
         let mut guard = self.lock();
         guard.calls.push("poll_events");
         std::mem::take(&mut guard.events)
+    }
+    fn vault_root(&self) -> Option<PathBuf> {
+        self.lock().vault_root.clone()
+    }
+    fn store_attachment(&self, bytes: &[u8], ext: &str) -> Result<PathBuf, UiError> {
+        let mut guard = self.lock();
+        guard.calls.push("store_attachment");
+        guard
+            .stored_attachments
+            .push((bytes.to_vec(), ext.to_owned()));
+        Ok(PathBuf::from(format!("attachments/hash.{ext}")))
     }
 }
 
@@ -2322,4 +2335,63 @@ fn untitled_note_uses_first_heading_as_title() {
             .any(|text| text == "Karst Markdown 编辑器设计规范"),
         "frontmatter title 缺失时顶栏/侧栏应使用首个 Heading: {texts:?}"
     );
+}
+
+#[derive(Debug)]
+struct TestDroppedFile {
+    path: PathBuf,
+    bytes: Vec<u8>,
+}
+
+impl egui::DroppedFile for TestDroppedFile {
+    fn path(&self) -> &Path {
+        &self.path
+    }
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        Ok(self.bytes.clone())
+    }
+}
+
+#[test]
+fn dropped_image_file_is_stored_as_attachment_and_inserted_as_image_block() {
+    let backend = Arc::new(MockBackend::new());
+    {
+        let mut inner = backend.lock();
+        inner.vault_root = Some(PathBuf::from("/vault"));
+        inner.session = Some(SessionState {
+            active_note_path: Some(PathBuf::from("/vault/notes/a.md")),
+            ..SessionState::default()
+        });
+        inner.open = Some(Box::new(|_path: &Path| {
+            Ok((sample_doc(""), BlockIdAllocator::new(5)))
+        }));
+    }
+    let backend_trait: Arc<dyn Backend> = backend.clone();
+    let mut state = init(&backend_trait, host());
+    let ctx = egui::Context::default();
+    let dropped: Vec<egui::DroppedFileHandle> = vec![Arc::new(TestDroppedFile {
+        path: PathBuf::from("/tmp/photo.png"),
+        bytes: vec![1, 2, 3],
+    })];
+    let raw = egui::RawInput {
+        dropped_files: dropped,
+        ..Default::default()
+    };
+    let out = ctx.run_pass(raw, |ctx| {
+        state.handle_dropped_files(ctx, &backend_trait);
+    });
+    out.drop_without_applying_deltas();
+
+    let stored = &backend.lock().stored_attachments;
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].0, vec![1, 2, 3]);
+    assert_eq!(stored[0].1, "png");
+    assert_eq!(
+        state.editor.document().blocks[0].kind,
+        BlockKind::Image {
+            url: "attachments/hash.png".to_owned(),
+            alt: "photo".to_owned(),
+        }
+    );
+    assert!(state.dirty);
 }

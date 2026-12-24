@@ -62,10 +62,12 @@ pub fn init(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) -> UiS
         .map(|s| Theme::from_storage(&s.theme))
         .unwrap_or_default();
     let tokens = theme.tokens();
+    let vault_root = backend.vault_root();
 
     let mut editor = EditorView::new(document, block_ids, design::editor_style(&tokens));
     editor.set_render_style(design::render_style(&tokens));
     editor.set_window_host(window_host.clone());
+    editor.set_attachment_root(vault_root.clone());
 
     if let Some(sess) = &session
         && (sess.cursor.is_some() || sess.selection.is_some())
@@ -97,6 +99,7 @@ pub fn init(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) -> UiS
         editor,
         theme,
         tokens,
+        vault_root,
         applied_theme: None,
         current_note_path,
         current_note_id,
@@ -142,6 +145,7 @@ pub fn init_async(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) 
         .map(|s| Theme::from_storage(&s.theme))
         .unwrap_or_default();
     let tokens = theme.tokens();
+    let vault_root = backend.vault_root();
     let mut error_message: Option<String> = None;
 
     let target_path = session.as_ref().and_then(|s| s.active_note_path.clone());
@@ -166,6 +170,7 @@ pub fn init_async(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) 
     );
     editor.set_render_style(design::render_style(&tokens));
     editor.set_window_host(window_host.clone());
+    editor.set_attachment_root(vault_root.clone());
 
     let (sidebar_width, note_list) = {
         let w = session.as_ref().map(|s| s.sidebar_width).unwrap_or(0.0);
@@ -185,6 +190,7 @@ pub fn init_async(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) 
         editor,
         theme,
         tokens,
+        vault_root,
         applied_theme: None,
         current_note_path,
         current_note_id: None,

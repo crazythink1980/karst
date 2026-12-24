@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -128,6 +128,7 @@ impl UiState {
         let mut editor = EditorView::new(document, block_ids, design::editor_style(&self.tokens));
         editor.set_render_style(design::render_style(&self.tokens));
         editor.set_window_host(self.window_host.clone());
+        editor.set_attachment_root(self.vault_root.clone());
         self.editor = editor;
         self.current_note_path = Some(path.clone());
         self.current_note_id = Some(note_id);
@@ -155,6 +156,7 @@ impl UiState {
         );
         editor.set_render_style(design::render_style(&self.tokens));
         editor.set_window_host(self.window_host.clone());
+        editor.set_attachment_root(self.vault_root.clone());
         editor
     }
 
@@ -188,6 +190,7 @@ impl UiState {
     fn install_cached_editor(&mut self, path: PathBuf, mut editor: EditorView, dirty: bool) {
         // 缓存期间主题可能切换，安装时同步当前主题的渲染样式。
         editor.set_render_style(design::render_style(&self.tokens));
+        editor.set_attachment_root(self.vault_root.clone());
         editor.request_focus();
         let note_id = editor.document().id().clone();
         self.editor = editor;
@@ -209,6 +212,127 @@ impl UiState {
         self.dirty = false;
         self.last_doc_changed = None;
         self.auto_save_retry_at = None;
+    }
+
+    /// 处理拖入窗口的文件：图片写入 `attachments/` 并插入图片语法，其它文件写入附件并插入链接。
+    pub(crate) fn handle_dropped_files(&mut self, ctx: &Context, backend: &Arc<dyn Backend>) {
+        let dropped = ctx.input(|input| input.raw.dropped_files.clone());
+        if dropped.is_empty() {
+            return;
+        }
+        for file in dropped {
+            let path = file.path();
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("attachment")
+                .to_owned();
+            let bytes = match file.bytes() {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    self.show_error(format!("读取拖入文件失败：{e}"));
+                    continue;
+                }
+            };
+            let ext = Path::new(&name)
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .unwrap_or("");
+            let lower_ext = ext.to_ascii_lowercase();
+            let is_image = matches!(lower_ext.as_str(), "png" | "jpg" | "jpeg");
+            let rel = match backend.store_attachment(&bytes, ext) {
+                Ok(rel) => rel,
+                Err(e) => {
+                    self.show_error(format!("保存附件失败：{e}"));
+                    continue;
+                }
+            };
+            let rel = rel.to_string_lossy().replace('\\', "/");
+            let stem = Path::new(&name)
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("attachment");
+            let markdown = if is_image {
+                format!("![{}]({})", escape_markdown_label(stem), rel)
+            } else {
+                format!("[{}]({})", escape_markdown_label(stem), rel)
+            };
+            if self.editor.insert_markdown(&markdown) {
+                self.mark_content_changed();
+            }
+        }
+    }
+
+    /// 剪贴板图片粘贴（Ctrl/Cmd+V）：读取图片 → PNG 编码 → `attachments/` → 插入图片语法。
+    ///
+    /// 若剪贴板没有图片则不处理，让编辑器的文本粘贴路径正常工作；成功处理图片时移除
+    /// 本帧的 `Paste` 文本事件，避免同时粘贴剪贴板里的附带文本。
+    pub(crate) fn handle_clipboard_image_paste(
+        &mut self,
+        ctx: &Context,
+        backend: &Arc<dyn Backend>,
+    ) {
+        if !self.editor.is_focused() {
+            return;
+        }
+        let paste_pressed = ctx.input(|input| {
+            input.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Key {
+                        key: egui::Key::V,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.command && !modifiers.alt
+                )
+            })
+        });
+        if !paste_pressed {
+            return;
+        }
+        let Ok(mut clipboard) = arboard::Clipboard::new() else {
+            return;
+        };
+        let Ok(image) = clipboard.get_image() else {
+            return;
+        };
+        let Some(rgba) = image::RgbaImage::from_raw(
+            image.width as u32,
+            image.height as u32,
+            image.bytes.into_owned(),
+        ) else {
+            self.show_error("剪贴板图片数据无效");
+            return;
+        };
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        if image::DynamicImage::ImageRgba8(rgba)
+            .write_to(&mut cursor, image::ImageFormat::Png)
+            .is_err()
+        {
+            self.show_error("剪贴板图片编码失败");
+            return;
+        }
+        let bytes = cursor.into_inner();
+        let rel = match backend.store_attachment(&bytes, "png") {
+            Ok(rel) => rel,
+            Err(e) => {
+                self.show_error(format!("保存剪贴板图片失败：{e}"));
+                return;
+            }
+        };
+        ctx.input_mut(|input| {
+            input
+                .events
+                .retain(|event| !matches!(event, egui::Event::Paste(_)));
+        });
+        let rel = rel.to_string_lossy().replace('\\', "/");
+        if self
+            .editor
+            .insert_markdown(&format!("![剪贴板图片]({rel})"))
+        {
+            self.mark_content_changed();
+        }
     }
 
     pub(crate) fn mark_content_changed(&mut self) {
@@ -546,4 +670,13 @@ impl UiState {
     pub fn filter_notes_by_tags(&self) -> Vec<NoteSummary> {
         filter_notes_by_tags(&self.note_list, &self.tags_filter)
     }
+}
+
+/// 转义 Markdown 链接/图片标签中的 `]` 与换行，避免拖入文件名破坏语法。
+fn escape_markdown_label(label: &str) -> String {
+    label
+        .replace('\\', "\\\\")
+        .replace('[', "\\[")
+        .replace(']', "\\]")
+        .replace(['\n', '\r'], " ")
 }

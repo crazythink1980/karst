@@ -76,6 +76,27 @@ impl Vault {
             .join(format!("{}.md", safe_file_stem(note_id.as_str())))
     }
 
+    /// 把附件字节写入 `attachments/<sha256>.<ext>`（内容寻址、去重、原子写）。
+    ///
+    /// 返回相对 vault 根目录的路径（如 `attachments/<hash>.png`），供 Markdown 引用。
+    /// 相同内容已存在时直接复用，不重复写盘。
+    pub fn store_attachment(&self, bytes: &[u8], ext: &str) -> Result<PathBuf, VaultError> {
+        use sha2::{Digest, Sha256};
+
+        let digest = Sha256::digest(bytes);
+        let hash: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        let ext = sanitize_attachment_ext(ext);
+        let rel = PathBuf::from("attachments").join(format!("{hash}.{ext}"));
+        let full = self.root.join(&rel);
+        if full.is_file() {
+            return Ok(rel);
+        }
+        let dir = self.attachments_dir();
+        fs::create_dir_all(&dir).map_err(|e| io_err(&dir, e))?;
+        atomic_write(&full, bytes)?;
+        Ok(rel)
+    }
+
     /// 读取一篇笔记：Markdown → `(Frontmatter, Vec<Block>)`。
     /// 解析出的块 `id` 是占位 `BlockId(0)`（调用方用 `match_block_ids` 重写）。
     pub fn read_note(&self, path: &Path) -> Result<(Frontmatter, Vec<Block>), VaultError> {
@@ -235,3 +256,20 @@ pub(crate) fn safe_file_stem(raw: &str) -> String {
 #[cfg(test)]
 #[path = "vault_tests.rs"]
 mod tests;
+
+/// 附件扩展名清洗：只保留 ASCII 字母/数字（小写），空或过长时回退 `bin`。
+fn sanitize_attachment_ext(ext: &str) -> String {
+    let cleaned: String = ext
+        .trim()
+        .trim_start_matches('.')
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .take(16)
+        .collect();
+    if cleaned.is_empty() {
+        "bin".to_owned()
+    } else {
+        cleaned
+    }
+}

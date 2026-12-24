@@ -8,6 +8,7 @@ use crate::render::{self, RevealState};
 use crate::rendered::{self, RenderPalette};
 
 use super::EditorView;
+use super::image;
 
 impl EditorView {
     /// 增量更新可见区域布局（行编辑模式）：只测量视口附近需要更新的块，
@@ -146,6 +147,19 @@ impl EditorView {
                     self.layout_cache.remove_layout_deferred(id);
                     self.layout_cache
                         .ensure_block_layout(block, width, &style, &measurer);
+                } else if block.kind.is_image() {
+                    // 图片块：按纹理/占位计算布局，绘制阶段自绘纹理或占位卡片。
+                    let (url, _) = image::block_image_data(block).unwrap_or_default();
+                    let state = image::ensure_image_state(
+                        &mut self.image_cache,
+                        self.attachment_root.as_deref(),
+                        &url,
+                        ctx,
+                    );
+                    let layout = image::image_block_layout(state, width, &style);
+                    self.layout_cache
+                        .set_block_layout_deferred(block.id, layout);
+                    self.rendered_paints.remove(&id);
                 } else if let Some((layout, paint)) = rendered::rendered_layout_and_paint(
                     block,
                     width,
@@ -199,6 +213,8 @@ impl EditorView {
             | BlockKind::ListItem { .. }
             | BlockKind::Quote { .. }
             | BlockKind::Table => (style.font_size, style.line_height, 0.0, 0.62),
+            // 图片高度取决于实际纹理/占位，视口外先按 3 行估算；进入视口后精确测量。
+            BlockKind::Image { .. } => return style.line_height * 3.0 + gap,
             BlockKind::Divider => return style.paragraph_gap,
         };
         let avg_char_width = (font_size * avg_char_ratio).max(1.0);

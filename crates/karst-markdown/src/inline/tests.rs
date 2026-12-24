@@ -248,3 +248,41 @@ fn inline_style_flags_are_composable() {
         InlineStyle::BOLD.bits() | InlineStyle::CODE.bits()
     );
 }
+
+#[test]
+fn inline_image_keeps_url_alt_and_source_range() {
+    let text = "见 ![替代](attachments/a.png) 结束";
+    let runs = parse_inline(text);
+    let image = runs
+        .iter()
+        .find(|run| run.kind == InlineRunKind::Image)
+        .expect("应解析出行内图片");
+    assert_eq!(image.text, "替代");
+    let info = image.image.as_ref().expect("应带图片元数据");
+    assert_eq!(info.url, "attachments/a.png");
+    assert_eq!(info.alt, "替代");
+    assert_eq!(image.source_start, 2);
+    assert_eq!(
+        image.source_end,
+        2 + "![替代](attachments/a.png)".chars().count()
+    );
+}
+
+#[test]
+fn inline_image_marker_metadata_reveals_syntax() {
+    let text = "![替代](attachments/a.png)";
+    let runs = parse_inline(text);
+    let image = &runs[0];
+    let info = image.marker.as_ref().expect("图片应带标记元数据");
+    assert_eq!(info.before.text, "![");
+    assert_eq!(info.after.text, "](attachments/a.png)");
+}
+
+#[test]
+fn empty_alt_image_uses_placeholder_display_text() {
+    let runs = parse_inline("![](attachments/a.png)");
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].kind, InlineRunKind::Image);
+    assert_eq!(runs[0].image.as_ref().unwrap().alt, "");
+    assert_eq!(runs[0].text, "image");
+}

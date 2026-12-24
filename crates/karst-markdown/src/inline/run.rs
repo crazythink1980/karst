@@ -58,8 +58,15 @@ pub enum InlineRunKind {
     WikiLink,
     /// 脚注引用（未来扩展）。
     FootnoteRef,
-    /// 图片（未来扩展）。
+    /// 图片（`![alt](url)`；M3b）。
     Image,
+}
+
+/// 行内图片的 URL 与替代文本。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InlineImage {
+    pub url: String,
+    pub alt: String,
 }
 
 /// 单个标记 token 的源码范围与显示文本。
@@ -86,6 +93,8 @@ pub struct InlineRun {
     pub style: InlineStyle,
     /// 语义类型
     pub kind: InlineRunKind,
+    /// 行内图片元数据（仅 `InlineRunKind::Image` 为 `Some`）
+    pub image: Option<InlineImage>,
     /// 该 run 前后标记的源码信息（解析时填充，渲染层按需使用）
     pub marker: Option<MarkerInfo>,
     /// 该片段在源码中的起始 char 偏移（含）
@@ -143,6 +152,14 @@ pub(super) struct InlineBuilder {
     link: u32,
     superscript: u32,
     subscript: u32,
+    pending_image: Option<PendingImage>,
+}
+
+struct PendingImage {
+    url: String,
+    alt: String,
+    source_start: usize,
+    source_end: usize,
 }
 
 impl InlineBuilder {
@@ -181,6 +198,24 @@ impl InlineBuilder {
             text,
             style,
             kind,
+            image: None,
+            marker: None,
+            source_start,
+            source_end,
+        });
+    }
+
+    fn push_image(&mut self, image: InlineImage, source_start: usize, source_end: usize) {
+        let text = if image.alt.is_empty() {
+            "image".to_owned()
+        } else {
+            image.alt.clone()
+        };
+        self.runs.push(InlineRun {
+            text,
+            style: InlineStyle::empty(),
+            kind: InlineRunKind::Image,
+            image: Some(image),
             marker: None,
             source_start,
             source_end,
@@ -194,7 +229,44 @@ impl InlineBuilder {
         source_start: usize,
         source_end: usize,
     ) {
+        if self.pending_image.is_some() {
+            match event {
+                Event::End(TagEnd::Image) => {
+                    if let Some(pending) = self.pending_image.take() {
+                        let alt = pending.alt.trim().to_owned();
+                        self.push_image(
+                            InlineImage {
+                                url: pending.url,
+                                alt,
+                            },
+                            pending.source_start,
+                            pending.source_end,
+                        );
+                    }
+                }
+                Event::Text(value) | Event::Code(value) => {
+                    if let Some(pending) = self.pending_image.as_mut() {
+                        pending.alt.push_str(&value);
+                    }
+                }
+                Event::SoftBreak | Event::HardBreak => {
+                    if let Some(pending) = self.pending_image.as_mut() {
+                        pending.alt.push(' ');
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
         match event {
+            Event::Start(Tag::Image { dest_url, .. }) => {
+                self.pending_image = Some(PendingImage {
+                    url: dest_url.into_string(),
+                    alt: String::new(),
+                    source_start,
+                    source_end,
+                });
+            }
             Event::Start(Tag::Strong) => self.bold += 1,
             Event::End(TagEnd::Strong) => self.bold = self.bold.saturating_sub(1),
             Event::Start(Tag::Emphasis) => self.italic += 1,
@@ -207,8 +279,8 @@ impl InlineBuilder {
             }
             Event::Start(Tag::Subscript) => self.subscript += 1,
             Event::End(TagEnd::Subscript) => self.subscript = self.subscript.saturating_sub(1),
-            Event::Start(Tag::Link { .. } | Tag::Image { .. }) => self.link += 1,
-            Event::End(TagEnd::Link | TagEnd::Image) => self.link = self.link.saturating_sub(1),
+            Event::Start(Tag::Link { .. }) => self.link += 1,
+            Event::End(TagEnd::Link) => self.link = self.link.saturating_sub(1),
             Event::Text(value) => {
                 let style = self.current_style();
                 self.push(

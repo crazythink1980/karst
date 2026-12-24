@@ -179,6 +179,22 @@ impl EditorView {
             changed |= self.apply_text_at_cursor(text);
             return changed;
         }
+        changed |= self.paste_markdown_blocks(text);
+        changed
+    }
+
+    /// 把一段 Markdown 作为块插入当前光标位置（即使只有一行也走块解析）。
+    pub fn insert_markdown(&mut self, text: &str) -> bool {
+        let mut changed = self.delete_selection();
+        if text.is_empty() {
+            return changed;
+        }
+        changed |= self.paste_markdown_blocks(text);
+        changed
+    }
+
+    fn paste_markdown_blocks(&mut self, text: &str) -> bool {
+        let mut changed = false;
         let Some(cursor) = self.current_cursor() else {
             return changed;
         };

@@ -102,9 +102,13 @@ pub(crate) fn parse_body(body: &str, options: &ParseOptions) -> Vec<Block> {
             }
             Event::End(TagEnd::Paragraph) => {
                 if let Some(text) = rules::paragraph::finish_paragraph(top.take()) {
+                    let kind = match rules::image::standalone_image(&text) {
+                        Some((url, alt)) => BlockKind::Image { url, alt },
+                        None => BlockKind::Paragraph,
+                    };
                     blocks.push(Block {
                         id: BlockId(0),
-                        kind: BlockKind::Paragraph,
+                        kind,
                         text,
                     });
                 }

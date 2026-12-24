@@ -260,6 +260,14 @@ impl Backend for App {
             .map_err(UiError::new)
     }
 
+    fn vault_root(&self) -> Option<PathBuf> {
+        Some(self.vault.root().to_path_buf())
+    }
+
+    fn store_attachment(&self, bytes: &[u8], ext: &str) -> Result<PathBuf, UiError> {
+        self.vault.store_attachment(bytes, ext).map_err(to_ui_error)
+    }
+
     /// 后台任务：打开笔记 / 搜索 / 刷新列表（完成时调 Waker 唤醒 UI）。
     fn submit(&self, intent: Intent) {
         let rt_handle = self.rt_handle.clone();

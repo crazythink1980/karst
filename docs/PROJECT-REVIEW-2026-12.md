@@ -11,6 +11,8 @@
 ---
 
 > **前置整改更新（2026-12-23）**：本报告发布后已立即执行 M3 前置整改：Git 基线 + CI 门禁、`karst-app` 模块拆分、UOS/Deepin 默认 glow + wgpu `OwnedDisplayHandle` 注入、`karst-bench` 基准骨架与 [BENCH-BASELINE.md](BENCH-BASELINE.md)；当前门禁为 **575 个测试**。M3 已拆分为 M3a（任务列表 + Callout）与 M3b（图片/附件），详见 [ROADMAP.md](ROADMAP.md)。本报告保留原始评审发现；§9 记录整改结果，历史问题表仍可作为背景阅读。
+>
+> **后续进展（2026-12-24）**：M3a（任务列表 + Callout）与 M3b（图片 + 附件，SHA-256 内容寻址附件、PNG/JPEG 纹理渲染、拖放/剪贴板图片）均已完成，当前门禁 **616 个测试**；基准对比见 [BENCH-BASELINE.md](BENCH-BASELINE.md)，完成记录见 [ROADMAP.md](ROADMAP.md)。
 
 
 ## 1. 执行摘要
@@ -216,7 +218,7 @@ Karst 当前的基础质量已经达到“可以稳定继续做功能”的水�
 | UOS/Deepin 渲染回退前置 | 已完成（代码，真机回归待验） | `karst-shell::renderer` 读取 `/etc/os-release`，UOS/Deepin 默认 glow；`KARST_RENDERER=auto|wgpu|glow` 覆盖；wgpu 注入 `OwnedDisplayHandle`；新增 2 个纯函数单测（15 个 shell 测试） |
 | 性能基准骨架 | 已完成 | `karst-bench`（无新外部依赖、`std::time::Instant`）：10k 块打开 + 首次布局、文档切换 LRU + 渲染帧、大段 Markdown 粘贴、索引重建/搜索；结果见 [BENCH-BASELINE.md](BENCH-BASELINE.md) |
 | M3 拆分 | 已完成（文档） | M3a = 任务列表 + Callout；M3b = 图片 + 附件；各自验收并打 tag |
-| 决策记录 | 已写入路线图 | `store_attachment` 摘要建议 SHA-256（M3b 前确认 `sha2` 依赖）；`Ctrl/Cmd+P` 已确认未占用；`AiProposal` 纯类型可在 M5/M6 先补；M8 前探测 `ksni`/`tray-icon` |
+| 决策记录 | 已写入路线图 | `store_attachment` 摘要已确认 SHA-256（`sha2 0.10.9`，M3b 已实现）；`Ctrl/Cmd+P` 已确认未占用；`AiProposal` 纯类型可在 M5/M6 先补；M8 前探测 `ksni`/`tray-icon` |
 
 **仍未关闭的评审项**：真实 GUI/IME/Wayland/Windows（以及 UOS/Deepin 真机）手工验收；结构化日志；`Backend` trait 方法分组；具体 Markdown 扩展实现。其余 P0/P1 工程项已按上表处理。
 

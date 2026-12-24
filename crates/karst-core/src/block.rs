@@ -87,6 +87,10 @@ pub enum BlockKind {
     Divider,
     /// 表格：`text` 保留原始 Markdown 表格源码（含换行，可直接序列化）
     Table,
+    /// 独立图片块：`url` 为图片地址（本地附件相对路径或远程 URL），`alt` 为替代文本。
+    ///
+    /// `text` 保留原始 Markdown 图片源码（如 `![alt](attachments/x.png)`），便于源码编辑与往返。
+    Image { url: String, alt: String },
 }
 
 #[derive(Deserialize)]
@@ -109,6 +113,13 @@ struct CodeBlockPayload {
 struct QuotePayload {
     #[serde(default)]
     callout: Option<CalloutKind>,
+}
+
+#[derive(Deserialize)]
+struct ImagePayload {
+    url: String,
+    #[serde(default)]
+    alt: String,
 }
 
 impl<'de> Deserialize<'de> for BlockKind {
@@ -181,6 +192,14 @@ impl<'de> Deserialize<'de> for BlockKind {
                     "Paragraph" => Ok(BlockKind::Paragraph),
                     "Divider" => Ok(BlockKind::Divider),
                     "Table" => Ok(BlockKind::Table),
+                    "Image" => {
+                        let payload: ImagePayload =
+                            serde_json::from_value(value).map_err(de::Error::custom)?;
+                        Ok(BlockKind::Image {
+                            url: payload.url,
+                            alt: payload.alt,
+                        })
+                    }
                     other => Err(de::Error::custom(format!("未知 BlockKind 变体：{other}"))),
                 }
             }
@@ -259,9 +278,19 @@ impl BlockKind {
         matches!(self, Self::Divider)
     }
 
-    /// 是否始终以源码布局/绘制显示（代码块与分隔线）。
+    /// 是否为独立图片块。
+    pub fn is_image(&self) -> bool {
+        matches!(self, Self::Image { .. })
+    }
+
+    /// 是否始终以源码布局/绘制显示（代码块、分隔线与图片）。
+    ///
+    /// 图片在非当前块时由渲染层按纹理/占位绘制；光标进入后显示原始 Markdown 源码。
     pub fn is_source_render(&self) -> bool {
-        matches!(self, Self::CodeBlock { .. } | Self::Divider)
+        matches!(
+            self,
+            Self::CodeBlock { .. } | Self::Divider | Self::Image { .. }
+        )
     }
 }
 
@@ -275,7 +304,7 @@ pub struct Block {
     pub text: String,
 }
 
-/// 块类型标签（一字节）：Paragraph=0, Heading=1, ListItem=2, CodeBlock=3, Quote=4, Divider=5, Table=6。
+/// 块类型标签（一字节）：Paragraph=0, Heading=1, ListItem=2, CodeBlock=3, Quote=4, Divider=5, Table=6, Image=7。
 pub fn kind_tag(kind: &BlockKind) -> u8 {
     match kind {
         BlockKind::Paragraph => 0,
@@ -285,6 +314,7 @@ pub fn kind_tag(kind: &BlockKind) -> u8 {
         BlockKind::Quote { .. } => 4,
         BlockKind::Divider => 5,
         BlockKind::Table => 6,
+        BlockKind::Image { .. } => 7,
     }
 }
 
@@ -302,6 +332,7 @@ pub fn kind_tag(kind: &BlockKind) -> u8 {
 /// | `Quote { callout }` | `[4, callout_tag]`（0=None, 1..=5 对应 CalloutKind 顺序） |
 /// | `Divider` | `[5]` |
 /// | `Table` | `[6]` |
+/// | `Image { url, alt }` | `[7, url 的 UTF-8 字节..., 0, alt 的 UTF-8 字节..., 0]` |
 ///
 /// 之后直接拼接 `text.as_bytes()`。
 pub fn content_hash(block: &Block) -> u64 {
@@ -352,6 +383,12 @@ fn encode_kind_prefix(kind: &BlockKind, out: &mut Vec<u8>) {
                 out.push(0);
             }
         },
+        BlockKind::Image { url, alt } => {
+            out.extend_from_slice(url.as_bytes());
+            out.push(0);
+            out.extend_from_slice(alt.as_bytes());
+            out.push(0);
+        }
     }
 }
 

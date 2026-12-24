@@ -12,7 +12,7 @@ mod table;
 mod tests;
 
 pub use markers::{insert_reveal_markers, reveal_marker_runs, reveal_run_at};
-pub use run::{InlineRun, InlineRunKind, InlineStyle, MarkerInfo, MarkerSpan};
+pub use run::{InlineImage, InlineRun, InlineRunKind, InlineStyle, MarkerInfo, MarkerSpan};
 pub use table::{TableAlign, TableCell, TableData, parse_table, parse_table_with};
 
 /// 解析行内 Markdown（块级语法不会作为块生效；行首形似块标记的文字按原文保留）。
@@ -67,6 +67,7 @@ pub fn parse_inline_multiline_with(text: &str, options: &ParseOptions) -> Vec<In
                 text: "\n".to_owned(),
                 style: InlineStyle::empty(),
                 kind: InlineRunKind::Text,
+                image: None,
                 marker: None,
                 source_start: offset.saturating_sub(1),
                 source_end: offset,

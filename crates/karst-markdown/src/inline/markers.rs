@@ -8,7 +8,7 @@ use super::run::{InlineRun, InlineRunKind, InlineStyle, MarkerInfo, MarkerSpan};
 /// 为一批 run 计算并写入标记元数据（解析阶段调用）。
 pub(super) fn attach_marker_info(runs: &mut [InlineRun], source: &str) {
     for run in runs.iter_mut() {
-        if run.is_reveal_marker() || run.style.is_empty() {
+        if run.is_reveal_marker() || (run.style.is_empty() && run.kind != InlineRunKind::Image) {
             continue;
         }
         if let Some(info) = marker_info_for_run(run, source) {
@@ -30,6 +30,19 @@ fn marker_info_for_run(run: &InlineRun, source: &str) -> Option<MarkerInfo> {
     let chars: Vec<char> = source.chars().collect();
     let start = run.source_start.min(chars.len());
     let end = run.source_end.min(chars.len());
+    if run.kind == InlineRunKind::Image && start + 2 <= end {
+        // 用源码中的 `](` 定位 alt 结束位置，避免 alt 内含行内格式时字符数不一致。
+        let alt_end = chars[start + 2..end]
+            .windows(2)
+            .position(|pair| pair[0] == ']' && pair[1] == '(')
+            .map(|offset| start + 2 + offset)
+            .unwrap_or(end);
+        let after: String = chars[alt_end..end].iter().collect();
+        return Some(MarkerInfo {
+            before: span("![".to_owned(), start, start + 2),
+            after: span(after, alt_end, end),
+        });
+    }
     if run.has_style(InlineStyle::CODE)
         && start > 0
         && end < chars.len()
@@ -108,6 +121,7 @@ fn marker_run(span: &MarkerSpan) -> InlineRun {
         text: span.text.clone(),
         style: InlineStyle::empty(),
         kind: InlineRunKind::RevealMarker,
+        image: None,
         marker: None,
         source_start: span.source_start,
         source_end: span.source_end,

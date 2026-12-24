@@ -176,4 +176,18 @@ pub trait Backend: Send + Sync {
 
     /// 主线程每帧调用，非阻塞取回后台结果。
     fn poll_events(&self) -> Vec<BackendEvent>;
+
+    /// Vault 根目录（用于解析 Markdown 中 `attachments/...` 等相对图片路径）。
+    ///
+    /// 不支持附件的后端返回 `None`；编辑器会把相对路径图片降级为占位。
+    fn vault_root(&self) -> Option<PathBuf> {
+        None
+    }
+
+    /// 把附件字节写入 vault 的 `attachments/`（内容寻址/去重），返回相对 vault 的路径。
+    ///
+    /// 默认实现返回不支持错误，避免测试/替代后端必须实现附件存储。
+    fn store_attachment(&self, _bytes: &[u8], _ext: &str) -> Result<PathBuf, UiError> {
+        Err(UiError::new("当前后端不支持附件存储"))
+    }
 }

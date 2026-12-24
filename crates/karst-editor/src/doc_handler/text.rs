@@ -216,6 +216,8 @@ impl DocHandler {
             },
             // Callout 回车退出为普通段落（与 Heading 一致），避免一直停留在 Callout 内。
             BlockKind::Quote { callout: Some(_) } => BlockKind::Paragraph,
+            // 图片块回车产生普通段落，避免继续生成图片块。
+            BlockKind::Image { .. } => BlockKind::Paragraph,
             other => other.clone(),
         };
         let right_text = {

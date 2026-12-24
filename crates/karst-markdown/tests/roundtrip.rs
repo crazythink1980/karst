@@ -711,3 +711,20 @@ fn task_list_and_callout_roundtrip() {
     assert_eq!(blocks[2].text, "careful\nsecond line");
     assert_roundtrip(&fm, &blocks);
 }
+
+#[test]
+fn image_block_roundtrip() {
+    let fm = sample_fm();
+    let blocks = parse_body_with_head(
+        "![图](attachments/abc.png)\n\n见 ![小图](attachments/def.png) 说明\n",
+    );
+    assert_eq!(
+        blocks[0].kind,
+        BlockKind::Image {
+            url: "attachments/abc.png".to_owned(),
+            alt: "图".to_owned(),
+        }
+    );
+    assert_eq!(blocks[1].kind, BlockKind::Paragraph);
+    assert_roundtrip(&fm, &blocks);
+}

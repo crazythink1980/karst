@@ -2218,3 +2218,33 @@ fn split_callout_creates_paragraph_block() {
     assert_eq!(texts(&h), vec!["line", ""]);
     assert_inv(&h);
 }
+
+#[test]
+fn split_image_creates_paragraph_block() {
+    let image = BlockKind::Image {
+        url: "attachments/a.png".to_owned(),
+        alt: "图".to_owned(),
+    };
+    let mut h = handler(vec![block(1, image.clone(), "![图](attachments/a.png)")]);
+    h.apply(&Command::SplitBlock { at: cur(1, 23) }).unwrap();
+    assert_eq!(
+        kinds(&h),
+        vec![image, BlockKind::Paragraph],
+        "图片块回车应退出为普通段落"
+    );
+    assert_inv(&h);
+}
+
+#[test]
+fn set_block_kind_to_image_rejects_multiline_text() {
+    let mut h = handler(vec![para(1, "a\nb")]);
+    let err = h.apply(&Command::SetBlockKind {
+        block: BlockId(1),
+        kind: BlockKind::Image {
+            url: "a".to_owned(),
+            alt: "b".to_owned(),
+        },
+    });
+    assert!(err.is_err(), "Image 不允许换行文本");
+    assert_inv(&h);
+}

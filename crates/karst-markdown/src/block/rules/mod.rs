@@ -6,6 +6,7 @@ pub(crate) mod code_block;
 pub(crate) mod divider;
 pub(crate) mod heading;
 pub(crate) mod html;
+pub(crate) mod image;
 pub(crate) mod list;
 pub(crate) mod paragraph;
 pub(crate) mod quote;

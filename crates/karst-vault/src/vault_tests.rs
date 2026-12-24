@@ -242,3 +242,40 @@ fn list_notes_missing_directory_returns_empty() {
     // 未调用 open → notes/ 不存在
     assert!(vault.list_notes().unwrap().is_empty());
 }
+
+#[test]
+fn store_attachment_is_content_addressed_and_deduplicated() {
+    let tmp = TempDir::new("vault-attach");
+    let vault = Vault::open(tmp.path().to_path_buf()).unwrap();
+    let bytes = b"\x89PNG\r\n\x1a\n fake image bytes";
+    let rel = vault.store_attachment(bytes, "PNG").unwrap();
+    assert_eq!(rel.parent().unwrap(), std::path::Path::new("attachments"));
+    let name = rel.file_name().unwrap().to_string_lossy();
+    assert!(name.ends_with(".png"), "扩展名应规范化为小写: {name}");
+    assert_eq!(
+        name.len(),
+        64 + 1 + 3,
+        "文件名应为 sha256 hex + 扩展名: {name}"
+    );
+    let full = vault.root().join(&rel);
+    assert_eq!(std::fs::read(&full).unwrap(), bytes);
+
+    // 相同内容复用同一路径，不重复写盘
+    let rel2 = vault.store_attachment(bytes, "png").unwrap();
+    assert_eq!(rel2, rel);
+    // 不同内容生成不同路径
+    let rel3 = vault.store_attachment(b"other", "png").unwrap();
+    assert_ne!(rel3, rel);
+}
+
+#[test]
+fn store_attachment_sanitizes_extension() {
+    let tmp = TempDir::new("vault-attach-ext");
+    let vault = Vault::open(tmp.path().to_path_buf()).unwrap();
+    let rel = vault.store_attachment(b"x", "../evil\0").unwrap();
+    let name = rel.file_name().unwrap().to_string_lossy();
+    assert!(name.ends_with(".evil"), "应只保留字母数字: {name}");
+    assert!(!name.contains('/') && !name.contains('\\'));
+    let rel = vault.store_attachment(b"y", "").unwrap();
+    assert!(rel.file_name().unwrap().to_string_lossy().ends_with(".bin"));
+}

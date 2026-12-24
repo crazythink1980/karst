@@ -1,8 +1,8 @@
 # Markdown 扩展清单
 
-本文档记录在 Karst 中接入一种新 Markdown 语法时需要修改的位置，作为扩展结构的验收清单。**当前只建立扩展结构，具体新语法尚未接入。**
+本文档记录在 Karst 中接入一种新 Markdown 语法时需要修改的位置，作为扩展结构的验收清单。
 
-具体扩展的接入顺序见 [ROADMAP.md](ROADMAP.md) 的 M3a/M3b–M5；每次接入后请更新本文支持矩阵。M3a 已完成：`task_lists` 与 `callouts` 已移入 `FULLY_SUPPORTED`（同步更新 `options.rs` 与 `options_tests.rs`）。
+具体扩展的接入顺序见 [ROADMAP.md](ROADMAP.md) 的 M3a/M3b–M5；每次接入后请更新本文支持矩阵。M3a 已完成：`task_lists` 与 `callouts` 已移入 `FULLY_SUPPORTED`（同步更新 `options.rs` 与 `options_tests.rs`）。M3b 已完成：标准 Markdown 图片（块级 + 行内 run）与内容寻址附件已接入；图片是 CommonMark 基础语法，不需要 `ParseOptions` 开关。
 
 ## 当前支持矩阵（`ParseOptions`）
 
@@ -15,6 +15,7 @@
 | `math` | 预留 | 只透传 pulldown-cmark 开关；`InlineStyle`/`InlineRunKind` 已有基础落点 |
 | `wikilinks` | 预留 | 只透传 pulldown-cmark 开关 |
 | `callouts` | 完整支持 | `Quote { callout }` 5 种核心类型 + 解析/序列化 + 类型色背景/边框/图标（M3a 已实现） |
+| 图片（标准 Markdown，非 `ParseOptions` 开关） | 块级完整 / 行内降级 | 独立图片 → `BlockKind::Image { url, alt }` + 本地 PNG/JPEG 纹理/占位；混排 → `InlineRunKind::Image` + `InlineImage { url, alt }`（当前渲染 alt 文本 + 灰色揭示）；附件 SHA-256 内容寻址（M3b 已实现） |
 
 ## 新增块类型检查清单
 
@@ -55,4 +56,6 @@
 - 解析规则：`karst-markdown/src/block/rules/`
 - 序列化规则：`karst-markdown/src/serialize/rules/`
 - 渲染分发：`karst-editor-egui/src/rendered/dispatch.rs`
+- 图片块渲染/缓存：`karst-editor-egui/src/view/image.rs`
+- 附件存储：`karst-vault/src/vault.rs::store_attachment`（SHA-256）
 - 扩展测试入口：`karst-markdown/tests/roundtrip.rs` 及各模块 `tests.rs`

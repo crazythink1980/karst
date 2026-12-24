@@ -41,11 +41,12 @@ impl Default for ParseOptions {
 
 impl ParseOptions {
     /// 已端到端支持的扩展（解析 → 模型 → 渲染/序列化）。
-    pub const FULLY_SUPPORTED: &'static [&'static str] = &["tables", "strikethrough"];
+    pub const FULLY_SUPPORTED: &'static [&'static str] =
+        &["tables", "strikethrough", "task_lists", "callouts"];
     /// 仅部分链路已接入的扩展。
-    pub const PARTIAL: &'static [&'static str] = &["task_lists"];
+    pub const PARTIAL: &'static [&'static str] = &[];
     /// 仅透传解析器开关、尚未接入模型/渲染/序列化的预留扩展。
-    pub const RESERVED: &'static [&'static str] = &["footnotes", "math", "wikilinks", "callouts"];
+    pub const RESERVED: &'static [&'static str] = &["footnotes", "math", "wikilinks"];
 
     pub(crate) fn block_cmark_options(&self) -> Options {
         let mut options = Options::empty();

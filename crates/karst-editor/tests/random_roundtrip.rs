@@ -278,7 +278,10 @@ fn gen_insert_block(doc: &Document, rng: &mut Rng, next_insert_id: &mut u64) -> 
             }
         }
         // 不允许换行的块：约 30% 故意塞入 \n（非法）
-        BlockKind::Paragraph | BlockKind::Heading(_) | BlockKind::ListItem { .. } => {
+        BlockKind::Paragraph
+        | BlockKind::Heading(_)
+        | BlockKind::ListItem { .. }
+        | BlockKind::Image { .. } => {
             if rng.chance(30) {
                 text = insert_newline_at_random(&text, rng);
             }

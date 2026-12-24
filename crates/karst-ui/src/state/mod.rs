@@ -72,6 +72,8 @@ pub struct UiState {
     pub theme: Theme,
     /// 当前主题派生的设计 token
     pub tokens: DesignTokens,
+    /// Vault 根目录（解析 Markdown 图片相对路径；M3b）
+    vault_root: Option<PathBuf>,
     /// 本帧已应用到 egui 的主题（用于切换检测）
     applied_theme: Option<Theme>,
     pub current_note_path: Option<PathBuf>,

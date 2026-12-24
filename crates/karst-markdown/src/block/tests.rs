@@ -135,3 +135,36 @@ fn callouts_can_be_disabled_by_options() {
     assert_eq!(blocks[0].kind, BlockKind::Quote { callout: None });
     assert_eq!(blocks[0].text, "[!NOTE]\ntext");
 }
+
+#[test]
+fn standalone_image_parses_as_image_block() {
+    let blocks = parse_fragment("![替代文本](attachments/abc.png)\n");
+    assert_eq!(blocks.len(), 1);
+    assert_eq!(
+        blocks[0].kind,
+        BlockKind::Image {
+            url: "attachments/abc.png".to_owned(),
+            alt: "替代文本".to_owned(),
+        }
+    );
+    assert_eq!(blocks[0].text, "![替代文本](attachments/abc.png)");
+}
+
+#[test]
+fn image_mixed_with_text_stays_paragraph() {
+    let blocks = parse_fragment("见 ![图](attachments/a.png) 说明\n");
+    assert_eq!(blocks.len(), 1);
+    assert_eq!(blocks[0].kind, BlockKind::Paragraph);
+}
+
+#[test]
+fn remote_image_parses_as_image_block_without_network() {
+    let blocks = parse_fragment("![远程](https://example.com/a.png)\n");
+    assert_eq!(
+        blocks[0].kind,
+        BlockKind::Image {
+            url: "https://example.com/a.png".to_owned(),
+            alt: "远程".to_owned(),
+        }
+    );
+}

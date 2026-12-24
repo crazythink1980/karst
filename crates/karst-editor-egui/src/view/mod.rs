@@ -1,6 +1,7 @@
 //! `EditorView`：编辑器内核的 egui 视图。
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use egui::{Pos2, Vec2};
@@ -20,6 +21,7 @@ use crate::rendered::{RenderPalette, RenderedPaint};
 mod cursor;
 mod edit;
 mod hit_test;
+mod image;
 mod layout;
 mod paint;
 mod selection;
@@ -91,6 +93,10 @@ pub struct EditorView {
     block_index: HashMap<BlockId, usize>,
     /// 当前文档版本的列表 marker（有序编号/无序圆点），按需计算一次。
     cached_list_markers: HashMap<BlockId, String>,
+    /// vault 根目录（解析 Markdown 中 `attachments/...` 等相对图片路径）。
+    attachment_root: Option<PathBuf>,
+    /// 图片 URL → 解码纹理/失败状态缓存。
+    image_cache: HashMap<String, image::ImageState>,
     /// 正在以源码方式编辑的表格块。
     ///
     /// 表格默认渲染为网格；只有用户点击表格、按 Enter 或开始输入时才进入源码编辑，
@@ -136,6 +142,8 @@ impl EditorView {
             cached_revision: 0,
             block_index: HashMap::new(),
             cached_list_markers: HashMap::new(),
+            attachment_root: None,
+            image_cache: HashMap::new(),
             table_edit_source: None,
         }
     }
@@ -143,6 +151,17 @@ impl EditorView {
     /// 注入窗口宿主（IME 光标位置/允许状态、窗口尺寸）。
     pub fn set_window_host(&mut self, host: Arc<dyn WindowHost>) {
         self.window_host = Some(host);
+    }
+
+    /// 注入 vault 根目录：用于解析 Markdown 图片的相对路径（如 `attachments/<hash>.png`）。
+    pub fn set_attachment_root(&mut self, root: Option<PathBuf>) {
+        if self.attachment_root == root {
+            return;
+        }
+        self.attachment_root = root;
+        self.image_cache.clear();
+        self.layout_hashes.clear();
+        self.rendered_paints.clear();
     }
 
     /// 注入由 `karst-ui` 设计 token 派生的渲染颜色（M2.5）。
@@ -392,7 +411,10 @@ impl EditorView {
         };
         if matches!(
             block.kind,
-            BlockKind::CodeBlock { .. } | BlockKind::Divider | BlockKind::Table
+            BlockKind::CodeBlock { .. }
+                | BlockKind::Divider
+                | BlockKind::Table
+                | BlockKind::Image { .. }
         ) {
             return RevealState {
                 source_block: Some(block.id),

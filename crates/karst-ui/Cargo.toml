@@ -12,5 +12,8 @@ karst-markdown.workspace = true
 karst-editor.workspace = true
 karst-editor-egui.workspace = true
 egui.workspace = true
+# M3b：剪贴板图片粘贴（读取图片 + PNG 编码后存入 attachments）
+arboard.workspace = true
+image.workspace = true
 # M2：侧边栏相对时间标签
 chrono.workspace = true

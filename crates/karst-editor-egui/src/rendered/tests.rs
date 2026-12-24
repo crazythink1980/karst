@@ -416,6 +416,7 @@ fn format_for_consumes_extended_styles_and_kinds() {
         text: "x".to_owned(),
         style: InlineStyle::HIGHLIGHT,
         kind: InlineRunKind::Text,
+        image: None,
         marker: None,
         source_start: 0,
         source_end: 1,
@@ -446,4 +447,36 @@ fn format_for_consumes_extended_styles_and_kinds() {
     let footnote = format_for(&run, 15.0, 24.0, &palette, false, false);
     assert_eq!(footnote.valign, egui::Align::TOP);
     assert_eq!(footnote.color, palette.link);
+}
+
+#[test]
+fn inline_image_renders_alt_text_and_keeps_source_map() {
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(egui::RawInput::default(), |_ctx| {});
+    out.drop_without_applying_deltas();
+    let palette = RenderPalette::from_visuals(&ctx.global_style().visuals);
+    let block = para(1, "见 ![图](attachments/a.png) 说明");
+    let style = Style::default();
+    let (_, paint) =
+        rendered_layout_and_paint(&block, 500.0, &style, &palette, &ctx, None).expect("应渲染");
+    let RenderedPaint::Inline {
+        galley,
+        source_map,
+        text_len,
+        ..
+    } = paint
+    else {
+        panic!("行内图片应走行内渲染");
+    };
+    let galley = galley.expect("非空文本应有 galley");
+    assert!(galley.text().contains("图"), "text={}", galley.text());
+    assert_eq!(text_len, block.text.chars().count());
+    assert_eq!(*source_map.last().unwrap(), text_len);
+    assert_eq!(
+        route_for(&BlockKind::Image {
+            url: "a".to_owned(),
+            alt: "b".to_owned()
+        }),
+        RenderRoute::SourceOnly
+    );
 }

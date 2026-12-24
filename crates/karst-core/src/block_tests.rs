@@ -180,6 +180,10 @@ fn block_kind_capabilities_match_structural_rules() {
             checked: None,
         },
         BlockKind::Divider,
+        BlockKind::Image {
+            url: "attachments/a.png".to_owned(),
+            alt: "alt".to_owned(),
+        },
     ];
     for kind in newline_ok {
         assert!(kind.allows_newline(), "{kind:?} 应允许换行");
@@ -194,6 +198,13 @@ fn block_kind_capabilities_match_structural_rules() {
     assert!(BlockKind::Divider.is_divider());
     assert!(BlockKind::CodeBlock { lang: None }.is_source_render());
     assert!(BlockKind::Divider.is_source_render());
+    assert!(
+        BlockKind::Image {
+            url: "a".to_owned(),
+            alt: "b".to_owned()
+        }
+        .is_source_render()
+    );
     assert!(!BlockKind::Paragraph.is_source_render());
 }
 
@@ -259,4 +270,33 @@ fn task_checked_and_callout_kind_enter_hash() {
     );
     assert_ne!(content_hash(&plain), content_hash(&note));
     assert_ne!(content_hash(&note), content_hash(&warning));
+}
+
+#[test]
+fn image_block_serde_and_hash_include_url_and_alt() {
+    let kind = BlockKind::Image {
+        url: "attachments/a.png".to_owned(),
+        alt: "图".to_owned(),
+    };
+    let json = serde_json::to_string(&kind).unwrap();
+    let back: BlockKind = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, kind);
+
+    let a = block(kind.clone(), "![图](attachments/a.png)");
+    let b = block(
+        BlockKind::Image {
+            url: "attachments/b.png".to_owned(),
+            alt: "图".to_owned(),
+        },
+        "![图](attachments/a.png)",
+    );
+    let c = block(
+        BlockKind::Image {
+            url: "attachments/a.png".to_owned(),
+            alt: "别的".to_owned(),
+        },
+        "![图](attachments/a.png)",
+    );
+    assert_ne!(content_hash(&a), content_hash(&b));
+    assert_ne!(content_hash(&a), content_hash(&c));
 }

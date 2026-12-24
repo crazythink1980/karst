@@ -2234,3 +2234,113 @@ fn typing_dash_bracket_sequence_creates_task_item() {
         assert_eq!(v.document().blocks[0].text, "", "chars={chars:?}");
     }
 }
+
+fn image_block(id: u64, url: &str, alt: &str) -> Block {
+    Block {
+        id: BlockId(id),
+        kind: BlockKind::Image {
+            url: url.to_owned(),
+            alt: alt.to_owned(),
+        },
+        text: format!("![{alt}]({url})"),
+    }
+}
+
+fn temp_image_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("karst-image-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("attachments")).unwrap();
+    dir
+}
+
+#[test]
+fn local_image_block_decodes_and_uses_aspect_ratio() {
+    let dir = temp_image_dir("local");
+    let path = dir.join("attachments/a.png");
+    let image = ::image::RgbaImage::from_pixel(40, 20, ::image::Rgba([255, 0, 0, 255]));
+    image.save(&path).unwrap();
+
+    let mut v = view(vec![
+        para(1, "intro"),
+        image_block(2, "attachments/a.png", "图"),
+    ]);
+    v.set_attachment_root(Some(dir.clone()));
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
+    run_editor_frame(&ctx, &mut v, rect, Vec::new());
+
+    assert!(
+        matches!(
+            v.image_cache.get("attachments/a.png"),
+            Some(super::image::ImageState::Ready { .. })
+        ),
+        "本地 PNG 应解码并缓存纹理"
+    );
+    let layout = v
+        .layout_cache
+        .block_layout(BlockId(2))
+        .expect("图片块应完成布局");
+    let expected = 20.0 + v.style.paragraph_gap;
+    assert!(
+        (layout.height - expected).abs() < 1.0,
+        "40x20 图片应按宽高比得到 20 高（加上块间距），实际 {}",
+        layout.height
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn missing_and_remote_images_fall_back_to_placeholders() {
+    let dir = temp_image_dir("missing");
+    let mut v = view(vec![
+        para(1, "intro"),
+        image_block(2, "attachments/missing.png", "缺失图"),
+        image_block(3, "https://example.com/remote.png", "远程图"),
+    ]);
+    v.set_attachment_root(Some(dir.clone()));
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
+    run_editor_frame(&ctx, &mut v, rect, Vec::new());
+
+    assert!(matches!(
+        v.image_cache.get("attachments/missing.png"),
+        Some(super::image::ImageState::Missing)
+    ));
+    assert!(matches!(
+        v.image_cache.get("https://example.com/remote.png"),
+        Some(super::image::ImageState::Remote)
+    ));
+    let layout = v.layout_cache.block_layout(BlockId(2)).unwrap();
+    let expected = v.style.line_height * 3.0 + v.style.paragraph_gap;
+    assert!((layout.height - expected).abs() < 0.5);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn image_block_shows_source_when_active() {
+    let mut v = view(vec![image_block(1, "attachments/a.png", "图")]);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
+    run_editor_frame(&ctx, &mut v, rect, Vec::new());
+    let layout = v.layout_cache.block_layout(BlockId(1)).unwrap();
+    assert!(
+        !layout.lines.is_empty(),
+        "光标所在图片块应显示源码布局（含文本行盒）"
+    );
+    assert!(v.image_cache.is_empty(), "活跃图片块不需要加载纹理");
+}
+
+#[test]
+fn insert_markdown_turns_empty_paragraph_into_image_block() {
+    let mut v = view(vec![para(1, "")]);
+    let changed = v.insert_markdown("![图](attachments/a.png)");
+    assert!(changed);
+    assert_eq!(
+        v.document().blocks[0].kind,
+        BlockKind::Image {
+            url: "attachments/a.png".to_owned(),
+            alt: "图".to_owned(),
+        }
+    );
+    assert_eq!(v.document().blocks[0].text, "![图](attachments/a.png)");
+}

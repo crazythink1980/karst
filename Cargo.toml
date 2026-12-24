@@ -26,6 +26,9 @@ serde_json = "=1.0.154"
 yaml_serde = "=0.10.7"
 chrono = { version = "=0.4.46", default-features = false, features = ["std", "clock", "serde"] }
 getrandom = { version = "=0.4.4", default-features = false }
+sha2 = "=0.10.9"
+image = { version = "=0.25.9", default-features = false, features = ["png", "jpeg"] }
+arboard = "=3.7.0"
 pulldown-cmark = { version = "=0.13.6", default-features = false }
 egui = "=0.37.0"
 # M1 shell 依赖（D-M1-1/2/4 已确认）

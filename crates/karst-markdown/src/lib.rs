@@ -22,10 +22,10 @@ pub use block::{
 };
 pub use frontmatter::split_frontmatter;
 pub use inline::{
-    InlineRun, InlineRunKind, InlineStyle, MarkerInfo, MarkerSpan, TableAlign, TableCell,
-    TableData, inline_display, insert_reveal_markers, parse_inline, parse_inline_multiline,
-    parse_inline_multiline_with, parse_inline_with, parse_table, parse_table_with,
-    reveal_marker_runs, reveal_run_at,
+    InlineImage, InlineRun, InlineRunKind, InlineStyle, MarkerInfo, MarkerSpan, TableAlign,
+    TableCell, TableData, inline_display, insert_reveal_markers, parse_inline,
+    parse_inline_multiline, parse_inline_multiline_with, parse_inline_with, parse_table,
+    parse_table_with, reveal_marker_runs, reveal_run_at,
 };
 pub use options::ParseOptions;
 pub use serialize::{list_item_numbers, serialize as serialize_markdown, serialize_body};

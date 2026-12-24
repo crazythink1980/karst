@@ -224,6 +224,16 @@ impl EditorView {
                     },
                     marker,
                 );
+            } else if block.kind.is_image() {
+                super::image::paint_image_block(
+                    ui.painter(),
+                    block,
+                    layout,
+                    pos,
+                    &self.image_cache,
+                    &self.style,
+                    &palette,
+                );
             } else if let Some(paint) = self.rendered_paints.get(&id) {
                 rendered::paint_rendered_block(
                     ui.painter(),

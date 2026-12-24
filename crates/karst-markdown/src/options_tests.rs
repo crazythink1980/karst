@@ -14,10 +14,10 @@ fn default_options_preserve_existing_behavior() {
 
 #[test]
 fn options_declare_supported_partial_and_reserved_matrix() {
-    assert_eq!(ParseOptions::FULLY_SUPPORTED, &["tables", "strikethrough"]);
-    assert_eq!(ParseOptions::PARTIAL, &["task_lists"]);
     assert_eq!(
-        ParseOptions::RESERVED,
-        &["footnotes", "math", "wikilinks", "callouts"]
+        ParseOptions::FULLY_SUPPORTED,
+        &["tables", "strikethrough", "task_lists", "callouts"]
     );
+    assert!(ParseOptions::PARTIAL.is_empty());
+    assert_eq!(ParseOptions::RESERVED, &["footnotes", "math", "wikilinks"]);
 }
