@@ -205,7 +205,7 @@ pub struct InlineRun {
 
 ### 4.6 链接
 
-- **渲染**：`accent` 颜色 + 下划线；点击 → 外部打开（`WindowHost` 加 `open_url`）。
+- **渲染**：`accent` 颜色 + 下划线（由渲染层按行统一自绘，保证中英文混排高度一致）；点击 → 外部打开（`WindowHost` 加 `open_url`）。
 - **快捷键**：`Ctrl/Cmd+K` 插入/编辑链接（M2.5-C）。
 - **引用式（M4）**：`[text][ref]` / `[text][]` 由行内后处理产出 LINK 样式 run，并保留标记元数据；引用定义行 `[ref]: url` 在块解析时保留为 Paragraph，避免保存时丢数据；自动链接 `<https://...>` 与多反引号行内代码由 pulldown-cmark 解析并渲染。
 
@@ -238,6 +238,7 @@ pub struct InlineRun {
 - **输入**：`$...$`（pulldown-cmark `ENABLE_MATH`）。
 - **解析**：`InlineRunKind::Math`，源码范围含 `$` 分隔符，标记元数据为 `$`/`$`。
 - **渲染**：降级显示——等宽字体 + `code_bg` 背景 + 次要文本色；不做公式排版。
+- 上/下标渲染：字号约 0.72 倍，关闭显式 line_height 使 epaint `valign` 生效（TOP/BOTTOM）。
 
 ### 4.10 脚注引用（M4 核心已实现）
 
@@ -262,7 +263,7 @@ pub struct InlineRun {
 - **解析**：pulldown-cmark `ENABLE_WIKILINKS`；`InlineRunKind::WikiLink`（LINK 样式），标记元数据覆盖 `[[...]]` / `[[目标|` 前缀。
 - **渲染**：链接色 + 下划线；光标进入时灰色揭示标记。
 - **补全（M5）**：输入 `[[` 后弹窗列出当前笔记列表候选（过滤标题/ID，最多 8 条），`Up/Down` 选择、`Enter/Tab` 接受（替换为 `[[标题]]`）、`Esc` 关闭；点击候选同效。
-- **跳转（M5）**：点击非当前块中的 Wikilink，经 `karst-editor-egui` 暂存跳转目标并由 `karst-ui::open_wikilink` 按标题/ID 匹配 `note_list` 后 `switch_note`；未找到时显示错误。
+- **跳转（M5）**：点击非当前块中的 Wikilink，经 `karst-editor-egui` 在鼠标按下时暂存跳转目标（避免揭示标记改变布局后松手命中失效），由 `karst-ui::open_wikilink` 按标题/ID 匹配 `note_list` 后 `switch_note`；未找到时显示错误。
 
 ---
 

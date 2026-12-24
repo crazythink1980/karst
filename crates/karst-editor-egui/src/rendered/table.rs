@@ -104,15 +104,15 @@ pub(crate) fn table_layout_and_paint(
             }
             let col_width = col_widths.get(col).copied().unwrap_or(TABLE_MIN_COL_WIDTH);
             let inner_width = (col_width - 2.0 * CELL_PAD_X).max(1.0);
-            let (galley, code_ranges) = if display.is_empty() {
-                (None, Vec::new())
+            let (galley, code_ranges, underline_ranges) = if display.is_empty() {
+                (None, Vec::new(), Vec::new())
             } else {
                 let base_size = if is_header {
                     (style.font_size - 2.0).max(12.0)
                 } else {
                     style.font_size
                 };
-                let (job, code_ranges) = inline_job(
+                let (job, code_ranges, underline_ranges) = inline_job(
                     runs,
                     base_size,
                     style.line_height,
@@ -124,6 +124,7 @@ pub(crate) fn table_layout_and_paint(
                 (
                     Some(ctx.fonts_mut(|fonts| fonts.layout_job(job))),
                     code_ranges,
+                    underline_ranges,
                 )
             };
             let cell_height = galley
@@ -148,6 +149,7 @@ pub(crate) fn table_layout_and_paint(
                 },
                 galley,
                 code_ranges,
+                underline_ranges,
                 source_map,
                 text_len,
             });

@@ -40,6 +40,7 @@ pub(crate) fn paint_rendered_block(
         RenderedPaint::Inline {
             galley,
             code_ranges,
+            underline_ranges,
             top_pad,
             block_width,
             content_height,
@@ -114,6 +115,7 @@ pub(crate) fn paint_rendered_block(
             if let Some(galley) = galley {
                 paint_code_backgrounds(painter, galley, code_ranges, text_pos, palette.code_bg);
                 painter.galley(text_pos, galley.clone(), palette.text);
+                paint_link_underlines(painter, galley, underline_ranges, text_pos, palette.link);
             }
         }
         RenderedPaint::Table(table) => {
@@ -168,6 +170,13 @@ pub(crate) fn paint_rendered_block(
                             palette.code_bg,
                         );
                         painter.galley(cell_pos, galley.clone(), palette.text);
+                        paint_link_underlines(
+                            painter,
+                            galley,
+                            &cell.underline_ranges,
+                            cell_pos,
+                            palette.link,
+                        );
                     }
                 }
                 // 不再画全网格：表头下方一条分隔线，表体行之间极淡分隔线。
@@ -193,6 +202,57 @@ pub(crate) fn paint_rendered_block(
                 },
                 egui::StrokeKind::Inside,
             );
+        }
+    }
+}
+
+/// 按行统一绘制链接下划线：同一行内所有字形共用固定 y，避免中英文 fallback
+/// 字体底线高度不一致导致下划线高低错位。
+fn paint_link_underlines(
+    painter: &Painter,
+    galley: &std::sync::Arc<egui::Galley>,
+    ranges: &[std::ops::Range<usize>],
+    origin: Pos2,
+    color: egui::Color32,
+) {
+    if ranges.is_empty() {
+        return;
+    }
+    let mut char_index = 0usize;
+    for row in &galley.rows {
+        let y = origin.y + row.pos.y + row.row.size.y - 4.0;
+        let mut run_start: Option<f32> = None;
+        let mut run_end = 0.0_f32;
+        for glyph in &row.row.glyphs {
+            let in_range = ranges
+                .iter()
+                .any(|range| char_index >= range.start && char_index < range.end);
+            let x = origin.x + row.pos.x + glyph.pos.x;
+            if in_range {
+                if run_start.is_none() {
+                    run_start = Some(x);
+                }
+                run_end = x + glyph.advance_width;
+            } else if let Some(start) = run_start.take() {
+                if run_end > start {
+                    painter.line_segment(
+                        [egui::pos2(start, y), egui::pos2(run_end, y)],
+                        egui::Stroke::new(1.0, color),
+                    );
+                }
+            }
+            char_index += 1;
+        }
+        if let Some(start) = run_start.take()
+            && run_end > start
+        {
+            painter.line_segment(
+                [egui::pos2(start, y), egui::pos2(run_end, y)],
+                egui::Stroke::new(1.0, color),
+            );
+        }
+        if row.ends_with_newline {
+            char_index += 1;
         }
     }
 }

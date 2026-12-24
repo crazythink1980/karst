@@ -120,7 +120,7 @@ pub(crate) const LIST_MARKER_WIDTH: f32 = 24.0;
 pub(crate) fn text_offset_x(block: &Block) -> f32 {
     match &block.kind {
         BlockKind::ListItem { indent, .. } => f32::from(*indent) * 16.0 + LIST_MARKER_WIDTH,
-        BlockKind::Quote { callout: Some(_) } => 16.0,
+        BlockKind::Quote { callout: Some(_) } => 28.0,
         BlockKind::Quote { callout: None } => 10.0,
         BlockKind::CodeBlock { .. } | BlockKind::MathBlock => 8.0,
         // 表格与阅读列左对齐（不再额外右移）。

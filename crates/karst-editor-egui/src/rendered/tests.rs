@@ -427,11 +427,21 @@ fn format_for_consumes_extended_styles_and_kinds() {
     run.style = InlineStyle::SUPERSCRIPT;
     let sup = format_for(&run, 15.0, 24.0, &palette, false, false);
     assert_eq!(sup.valign, egui::Align::TOP);
+    assert_eq!(sup.line_height, None, "显式 line_height 会禁用 valign");
     assert!(sup.font_id.size < 15.0);
 
     run.style = InlineStyle::SUBSCRIPT;
     let sub = format_for(&run, 15.0, 24.0, &palette, false, false);
     assert_eq!(sub.valign, egui::Align::BOTTOM);
+
+    run.style = InlineStyle::LINK;
+    let link = format_for(&run, 15.0, 24.0, &palette, false, false);
+    assert_eq!(link.color, palette.link);
+    assert_eq!(
+        link.underline,
+        egui::Stroke::NONE,
+        "链接下划线由渲染层统一自绘"
+    );
 
     run.style = InlineStyle::empty();
     run.kind = InlineRunKind::Math;
@@ -442,7 +452,11 @@ fn format_for_consumes_extended_styles_and_kinds() {
     run.kind = InlineRunKind::WikiLink;
     let wiki = format_for(&run, 15.0, 24.0, &palette, false, false);
     assert_eq!(wiki.color, palette.link);
-    assert!(wiki.underline.width > 0.0);
+    assert_eq!(
+        wiki.underline,
+        egui::Stroke::NONE,
+        "下划线改由渲染层统一自绘"
+    );
 
     run.kind = InlineRunKind::FootnoteRef;
     let footnote = format_for(&run, 15.0, 24.0, &palette, false, false);
@@ -480,4 +494,24 @@ fn inline_image_renders_alt_text_and_keeps_source_map() {
         }),
         RenderRoute::SourceOnly
     );
+}
+
+#[test]
+fn link_runs_report_underline_ranges_for_custom_drawing() {
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(egui::RawInput::default(), |_ctx| {});
+    out.drop_without_applying_deltas();
+    let palette = RenderPalette::from_visuals(&ctx.global_style().visuals);
+    let block = para(1, "see [link](https://x) 与 [另一个](https://y) 结束");
+    let style = Style::default();
+    let (_, paint) =
+        rendered_layout_and_paint(&block, 500.0, &style, &palette, &ctx, None).expect("应渲染");
+    let RenderedPaint::Inline {
+        underline_ranges, ..
+    } = paint
+    else {
+        panic!("应为行内渲染");
+    };
+    assert_eq!(underline_ranges.len(), 2);
+    assert!(underline_ranges.iter().all(|range| range.start < range.end));
 }

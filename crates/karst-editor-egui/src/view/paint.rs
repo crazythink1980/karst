@@ -55,9 +55,7 @@ impl EditorView {
         if response.clicked() || response.is_pointer_button_down_on() {
             ui.memory_mut(|m| m.request_focus(editor_id));
             if let Some(pointer) = response.interact_pointer_pos() {
-                if let Some(block_id) =
-                    self.task_checkbox_at(pointer, content_rect, text_left, scroll_y)
-                {
+                if let Some(block_id) = self.task_checkbox_at(pointer, content_rect, text_left) {
                     // 点击 checkbox：切换任务项勾选状态（走命令/撤销/journal），不激活块。
                     if response.clicked()
                         && let Some(block) = self.block_by_id(block_id)
@@ -126,9 +124,13 @@ impl EditorView {
                             }
                             self.pointer_anchor = None;
                             self.pointer_gesture_consumed = true;
+                            self.pending_click_wikilink = None;
+                            self.pending_click_footnote = None;
                         } else if response.dragged()
                             && let Some(anchor) = self.pointer_anchor
                         {
+                            self.pending_click_wikilink = None;
+                            self.pending_click_footnote = None;
                             // 跨块拖选：允许焦点块与 anchor 不同（渲染态命中已映射回源码偏移）。
                             // 经过图片/表格/代码块等非行内文本块时，按拖动方向吸附到块首/块尾，
                             // 不改变块自身的渲染/编辑模式，避免高度变化导致来回切换激活。
@@ -173,12 +175,8 @@ impl EditorView {
                             // 行内渲染块（Paragraph/Heading/ListItem/Quote/FootnoteDef）：
                             // 按下即记录选区 anchor，拖动由上面的分支扩展；不切换源码模式。
                             if response.clicked() {
-                                let footnote = self.block_by_id(c.block).and_then(|block| {
-                                    super::hit_test::footnote_label_at(block, c.offset)
-                                });
-                                let wikilink = self.block_by_id(c.block).and_then(|block| {
-                                    super::hit_test::wikilink_target_at(block, c.offset)
-                                });
+                                let footnote = self.pending_click_footnote.take();
+                                let wikilink = self.pending_click_wikilink.take();
                                 self.pointer_anchor = None;
                                 if let Some(label) = footnote
                                     && self.jump_to_footnote(&label)
@@ -198,6 +196,14 @@ impl EditorView {
                                 }
                             } else if self.pointer_anchor.is_none() {
                                 self.pointer_anchor = Some(c);
+                                self.pending_click_footnote =
+                                    self.block_by_id(c.block).and_then(|block| {
+                                        super::hit_test::footnote_label_at(block, c.offset)
+                                    });
+                                self.pending_click_wikilink =
+                                    self.block_by_id(c.block).and_then(|block| {
+                                        super::hit_test::wikilink_target_at(block, c.offset)
+                                    });
                                 let snapshot = EditorSelectionSnapshot {
                                     cursor: Some(c),
                                     selection: None,
@@ -211,6 +217,8 @@ impl EditorView {
                             // 点击源码块/表格：激活该块（下次布局显示源码），不做拖选。
                             self.pointer_anchor = None;
                             self.pointer_gesture_consumed = true;
+                            self.pending_click_wikilink = None;
+                            self.pending_click_footnote = None;
                             self.table_edit_source = clicked_is_table.then_some(c.block);
                             let snapshot = EditorSelectionSnapshot {
                                 cursor: Some(c),
@@ -250,6 +258,8 @@ impl EditorView {
         if !primary_down {
             self.pointer_anchor = None;
             self.pointer_gesture_consumed = false;
+            self.pending_click_wikilink = None;
+            self.pending_click_footnote = None;
         }
         self.focused = ui.memory(|m| m.has_focus(editor_id));
         if !self.focused {
@@ -422,14 +432,15 @@ impl EditorView {
         }
     }
     /// 若 `pointer` 落在任务项 checkbox 的点击热区内，返回该块 ID。
-    fn task_checkbox_at(
+    pub(crate) fn task_checkbox_at(
         &self,
         pointer: egui::Pos2,
         content_rect: egui::Rect,
         text_left: f32,
-        scroll_y: f32,
     ) -> Option<BlockId> {
-        let content_y = (pointer.y - content_rect.top()) + scroll_y;
+        // content_rect.top() 已包含滚动偏移（屏幕坐标），布局 block_top 是内容坐标，
+        // 因此这里不能再加 scroll_y，否则滚动后命中会落到别的块上。
+        let content_y = pointer.y - content_rect.top();
         let (id, top) = self.layout_cache.block_at_y(content_y)?;
         let block = self.block_by_id(id)?;
         let BlockKind::ListItem {

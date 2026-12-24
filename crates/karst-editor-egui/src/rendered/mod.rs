@@ -99,6 +99,8 @@ pub(crate) struct TableCellPaint {
     pub galley: Option<Arc<Galley>>,
     /// 行内代码在渲染文本中的 byte 范围（用于绘制圆角背景）。
     pub code_ranges: Vec<Range<usize>>,
+    /// 链接/图片/Wikilink 在渲染文本中的 char 范围（自绘统一高度下划线）。
+    pub underline_ranges: Vec<Range<usize>>,
     /// 渲染文本 char 偏移 → 表格源码 char 偏移
     pub source_map: Vec<usize>,
     pub text_len: usize,
@@ -111,6 +113,8 @@ pub(crate) enum RenderedPaint {
         galley: Option<Arc<Galley>>,
         /// 行内代码在渲染文本中的 byte 范围（用于绘制圆角背景）。
         code_ranges: Vec<Range<usize>>,
+        /// 链接/图片/Wikilink 在渲染文本中的 char 范围（自绘统一高度下划线）。
+        underline_ranges: Vec<Range<usize>>,
         /// 渲染文本 char 偏移 → 块源码 char 偏移
         source_map: Vec<usize>,
         text_len: usize,

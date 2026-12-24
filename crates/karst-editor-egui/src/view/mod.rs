@@ -105,6 +105,9 @@ pub struct EditorView {
     navigation_back: Vec<Cursor>,
     /// 下一次绘制后滚动到光标（脚注跳转等程序性光标移动用）。
     pending_scroll_to_cursor: bool,
+    /// 行内块鼠标按下时捕获的链接目标（避免灰色揭示标记改变布局后松手命中偏移）。
+    pending_click_wikilink: Option<String>,
+    pending_click_footnote: Option<String>,
     /// 正在以源码方式编辑的表格块。
     ///
     /// 表格默认渲染为网格；只有用户点击表格、按 Enter 或开始输入时才进入源码编辑，
@@ -156,6 +159,8 @@ impl EditorView {
             last_caret_rect: None,
             navigation_back: Vec::new(),
             pending_scroll_to_cursor: false,
+            pending_click_wikilink: None,
+            pending_click_footnote: None,
             table_edit_source: None,
         }
     }

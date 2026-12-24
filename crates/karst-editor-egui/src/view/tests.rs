@@ -2892,3 +2892,86 @@ fn footnote_click_helper_and_jump_back() {
     );
     assert!(!v.jump_to_footnote("missing"));
 }
+
+#[test]
+fn wikilink_pothole_chinese_target_and_click_request() {
+    let block = Block {
+        id: BlockId(1),
+        kind: BlockKind::Paragraph,
+        text: "[[Karst 测试目标|打开目标笔记]]".to_owned(),
+    };
+    let start_byte = block.text.find("打开目标笔记").unwrap();
+    let display_offset = block.text[..start_byte].chars().count() + 2;
+    assert_eq!(
+        super::hit_test::wikilink_target_at(&block, display_offset).as_deref(),
+        Some("Karst 测试目标")
+    );
+
+    let mut v = view(vec![
+        para(1, "intro"),
+        Block {
+            id: BlockId(2),
+            kind: BlockKind::Paragraph,
+            text: "[[Karst 测试目标|打开目标笔记]]".to_owned(),
+        },
+    ]);
+    let ctx = egui::Context::default();
+    let screen_rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+    let _ = frame_texts(&ctx, &mut v, screen_rect);
+    let top2 = v.layout_cache.block_top(BlockId(2)).unwrap();
+    let pos = pos2(45.0, top2 + 8.0);
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        screen_rect,
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        screen_rect,
+        vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert_eq!(
+        v.take_wikilink_request().as_deref(),
+        Some("Karst 测试目标"),
+        "点击带显示文本的 Wikilink 应产生跳转请求而不是激活块"
+    );
+}
+
+#[test]
+fn task_checkbox_hit_accounts_for_scrolled_content_rect() {
+    let mut v = view(vec![para(1, "intro"), task_item(2, false, "task")]);
+    let ctx = egui::Context::default();
+    let screen_rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+    let _ = frame_texts(&ctx, &mut v, screen_rect);
+    let id = BlockId(2);
+    let top = v.layout_cache.block_top(id).unwrap();
+    let indent = match &v.block_by_id(id).unwrap().kind {
+        BlockKind::ListItem { indent, .. } => *indent,
+        _ => panic!("task item expected"),
+    };
+    let layout_width = render::layout_width_for(400.0);
+    let text_left = render::column_left(0.0, 400.0, layout_width);
+    let scroll = 100.0;
+    let content_rect = egui::Rect::from_min_size(pos2(0.0, -scroll), vec2(400.0, 300.0));
+    let block_pos = pos2(text_left, content_rect.top() + top);
+    let pointer = render::task_checkbox_rect(block_pos, indent, v.style.line_height).center();
+    assert_eq!(
+        v.task_checkbox_at(pointer, content_rect, text_left),
+        Some(id)
+    );
+}

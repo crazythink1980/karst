@@ -56,8 +56,8 @@ pub(crate) fn format_for(
         format.font_id = FontId::monospace(base_size * 0.95);
     }
     if run.has_style(InlineStyle::LINK) {
+        // 下划线由渲染层按行统一自绘（避免中英文 fallback 字形底线高度不一致）。
         format.color = palette.link;
-        format.underline = Stroke::new(1.0, format.color);
     }
     if run.has_style(InlineStyle::STRIKE) {
         format.strikethrough = Stroke::new(1.0, palette.text);
@@ -66,11 +66,14 @@ pub(crate) fn format_for(
         format.background = palette.highlight_bg;
     }
     if run.has_style(InlineStyle::SUPERSCRIPT) {
-        format.font_id.size *= 0.8;
+        format.font_id.size = base_size * 0.72;
+        // 显式 line_height 会让 epaint 忽略 valign；置空后 TOP/BOTTOM 才能真正抬高/下沉。
+        format.line_height = None;
         format.valign = egui::Align::TOP;
     }
     if run.has_style(InlineStyle::SUBSCRIPT) {
-        format.font_id.size *= 0.8;
+        format.font_id.size = base_size * 0.72;
+        format.line_height = None;
         format.valign = egui::Align::BOTTOM;
     }
     match run.kind {
@@ -82,7 +85,6 @@ pub(crate) fn format_for(
         }
         InlineRunKind::WikiLink | InlineRunKind::Image => {
             format.color = palette.link;
-            format.underline = Stroke::new(1.0, format.color);
         }
         InlineRunKind::FootnoteRef => {
             format.color = palette.link;
@@ -94,7 +96,9 @@ pub(crate) fn format_for(
     format
 }
 
-/// 构造行内 LayoutJob，并返回行内代码在 job 文本中的 byte 范围（用于自绘圆角背景）。
+/// 构造行内 LayoutJob，返回：
+/// - 行内代码 byte 范围（自绘圆角背景）；
+/// - 链接/图片/Wikilink 的 char 范围（渲染层按行统一自绘下划线）。
 pub(crate) fn inline_job(
     runs: &[InlineRun],
     base_size: f32,
@@ -103,15 +107,24 @@ pub(crate) fn inline_job(
     palette: &RenderPalette,
     force_strong: bool,
     use_strong_family: bool,
-) -> (LayoutJob, Vec<Range<usize>>) {
+) -> (LayoutJob, Vec<Range<usize>>, Vec<Range<usize>>) {
     let mut job = LayoutJob::default();
     job.wrap.max_width = max_width.max(1.0);
     let mut code_ranges = Vec::new();
+    let mut underline_ranges = Vec::new();
     let mut byte_offset = 0usize;
+    let mut char_offset = 0usize;
     for run in runs {
         let len = run.text.len();
+        let chars = run.text.chars().count();
         if run.has_style(InlineStyle::CODE) && len > 0 {
             code_ranges.push(byte_offset..byte_offset + len);
+        }
+        if chars > 0
+            && (run.has_style(InlineStyle::LINK)
+                || matches!(run.kind, InlineRunKind::WikiLink | InlineRunKind::Image))
+        {
+            underline_ranges.push(char_offset..char_offset + chars);
         }
         job.append(
             &run.text,
@@ -126,8 +139,9 @@ pub(crate) fn inline_job(
             ),
         );
         byte_offset += len;
+        char_offset += chars;
     }
-    (job, code_ranges)
+    (job, code_ranges, underline_ranges)
 }
 
 pub(crate) fn inline_layout_and_paint(
@@ -156,10 +170,10 @@ pub(crate) fn inline_layout_and_paint(
         _ => (style.font_size, style.line_height),
     };
     let force_strong = block.kind.is_heading();
-    let (galley, code_ranges) = if display.is_empty() {
-        (None, Vec::new())
+    let (galley, code_ranges, underline_ranges) = if display.is_empty() {
+        (None, Vec::new(), Vec::new())
     } else {
-        let (job, code_ranges) = inline_job(
+        let (job, code_ranges, underline_ranges) = inline_job(
             &runs,
             base_size,
             line_height,
@@ -171,6 +185,7 @@ pub(crate) fn inline_layout_and_paint(
         (
             Some(ctx.fonts_mut(|fonts| fonts.layout_job(job))),
             code_ranges,
+            underline_ranges,
         )
     };
 
@@ -229,6 +244,7 @@ pub(crate) fn inline_layout_and_paint(
         RenderedPaint::Inline {
             galley,
             code_ranges,
+            underline_ranges,
             source_map,
             text_len,
             top_pad,
