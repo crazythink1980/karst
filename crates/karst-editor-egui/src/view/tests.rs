@@ -2772,3 +2772,73 @@ fn selected_text_serializes_blocks_as_markdown_source() {
     });
     assert_eq!(v.selected_text().as_deref(), Some("# Title"));
 }
+
+#[test]
+fn selecting_image_or_table_draws_block_highlight() {
+    let ctx = egui::Context::default();
+    let screen_rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 400.0));
+
+    let mut v = view(vec![
+        para(1, "before"),
+        image_block(2, "attachments/missing.png", "图"),
+        para(3, "after"),
+    ]);
+    let _ = frame_texts(&ctx, &mut v, screen_rect);
+    let image_len = v.document().blocks[1].text.chars().count();
+    v.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(2),
+            offset: image_len,
+        }),
+        selection: Some(Selection {
+            anchor: Cursor {
+                block: BlockId(2),
+                offset: 0,
+            },
+            focus: Cursor {
+                block: BlockId(2),
+                offset: image_len,
+            },
+        }),
+    });
+    let palette = RenderPalette::from_render_style(v.render_style());
+    let fills = frame_fills(&ctx, &mut v, screen_rect);
+    assert!(
+        fills.contains(&palette.accent_weak),
+        "选中图片块应绘制 accent_weak 高亮底色: {fills:?}"
+    );
+
+    let mut v = view(vec![
+        para(1, "before"),
+        Block {
+            id: BlockId(2),
+            kind: BlockKind::Table,
+            text: "| A | B |\n|---|---|\n| 1 | 2 |".to_owned(),
+        },
+        para(3, "after"),
+    ]);
+    let _ = frame_texts(&ctx, &mut v, screen_rect);
+    let table_len = v.document().blocks[1].text.chars().count();
+    v.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(2),
+            offset: table_len,
+        }),
+        selection: Some(Selection {
+            anchor: Cursor {
+                block: BlockId(2),
+                offset: 0,
+            },
+            focus: Cursor {
+                block: BlockId(2),
+                offset: table_len,
+            },
+        }),
+    });
+    let palette = RenderPalette::from_render_style(v.render_style());
+    let fills = frame_fills(&ctx, &mut v, screen_rect);
+    assert!(
+        fills.contains(&palette.accent_weak),
+        "选中表格块应绘制 accent_weak 高亮底色: {fills:?}"
+    );
+}

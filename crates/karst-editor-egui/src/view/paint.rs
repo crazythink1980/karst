@@ -373,7 +373,10 @@ impl EditorView {
                 selection,
                 self.session.document(),
                 &self.layout_cache,
+                &self.style,
                 self.render_style.accent_weak,
+                self.render_style.accent,
+                self.render_style.radius_md,
             );
         }
 
