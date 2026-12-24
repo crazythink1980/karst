@@ -107,6 +107,67 @@ impl DocHandler {
         Ok((effect, inverse))
     }
 
+    pub(crate) fn cmd_exit_list_item(
+        &mut self,
+        block: &BlockId,
+    ) -> Result<(CommandEffect, Vec<Command>), KarstError> {
+        let idx = self.find_block(*block)?;
+        let old_kind = self.document.blocks[idx].kind.clone();
+        let BlockKind::ListItem {
+            ordered,
+            indent,
+            checked,
+            ..
+        } = old_kind
+        else {
+            return Err(KarstError::InvalidCommand {
+                reason: "ExitListItem 只能用于列表项".to_owned(),
+            });
+        };
+        if !self.document.blocks[idx].text.is_empty() {
+            return Err(KarstError::InvalidCommand {
+                reason: "ExitListItem 只能用于空列表项".to_owned(),
+            });
+        }
+        let new_kind = if indent == 0 {
+            BlockKind::Paragraph
+        } else {
+            let parent =
+                self.document.blocks[..idx]
+                    .iter()
+                    .rev()
+                    .find_map(|block| match &block.kind {
+                        BlockKind::ListItem {
+                            indent: parent_indent,
+                            ordered: parent_ordered,
+                            checked: parent_checked,
+                            ..
+                        } if *parent_indent < indent => {
+                            Some((*parent_indent, *parent_ordered, parent_checked.is_some()))
+                        }
+                        _ => None,
+                    });
+            let (target_indent, target_ordered, parent_is_task) =
+                parent.unwrap_or((indent - 1, ordered, checked.is_some()));
+            BlockKind::ListItem {
+                ordered: target_ordered,
+                indent: target_indent,
+                number: if target_ordered { 1 } else { 0 },
+                checked: if parent_is_task { Some(false) } else { None },
+            }
+        };
+        self.document.blocks[idx].kind = new_kind;
+        let effect = CommandEffect {
+            content_changed: true,
+            ..CommandEffect::default()
+        };
+        let inverse = vec![Command::SetBlockKind {
+            block: *block,
+            kind: old_kind,
+        }];
+        Ok((effect, inverse))
+    }
+
     pub(crate) fn cmd_insert_block(
         &mut self,
         after: &Option<BlockId>,

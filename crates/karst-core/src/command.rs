@@ -74,6 +74,10 @@ pub enum Command {
         block: BlockId,
         checked: bool,
     },
+    /// 空列表项按 Enter 退出（M5）：嵌套项回退到上一级列表类型；顶层项转为 Paragraph。
+    ExitListItem {
+        block: BlockId,
+    },
 }
 
 /// 命令执行效果（供编辑器更新光标、撤销栈与脏标记使用）。

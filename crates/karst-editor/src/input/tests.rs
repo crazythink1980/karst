@@ -1075,3 +1075,49 @@ fn backspace_at_second_line_start_in_quote_merges_previous_line() {
         );
     }
 }
+
+#[test]
+fn enter_on_empty_list_item_exits_item_state() {
+    for kind in [
+        BlockKind::ListItem {
+            ordered: false,
+            indent: 0,
+            number: 0,
+            checked: None,
+        },
+        BlockKind::ListItem {
+            ordered: true,
+            indent: 1,
+            number: 3,
+            checked: None,
+        },
+        BlockKind::ListItem {
+            ordered: false,
+            indent: 2,
+            number: 0,
+            checked: Some(false),
+        },
+    ] {
+        let b = block(1, kind.clone(), "");
+        assert_eq!(
+            translate(&b, 0, EditorInput::Enter),
+            Some(vec![Command::ExitListItem { block: BlockId(1) }]),
+            "kind={kind:?}"
+        );
+    }
+    // 非空列表项仍拆分并延续列表状态。
+    let b = block(
+        1,
+        BlockKind::ListItem {
+            ordered: false,
+            indent: 1,
+            number: 0,
+            checked: Some(true),
+        },
+        "task",
+    );
+    assert_eq!(
+        translate(&b, 4, EditorInput::Enter),
+        Some(vec![Command::SplitBlock { at: cur(1, 4) }])
+    );
+}

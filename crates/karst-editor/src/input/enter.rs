@@ -214,6 +214,12 @@ pub(super) fn translate_enter(ctx: &InputContext<'_>, text_len: usize) -> Option
                 }])
             }
         }
+        // 空列表项（无序/有序/任务）按 Enter：退出当前层级。
+        // 嵌套项由 DocHandler 查找父级列表并回退一级；顶层项转为普通段落。
+        // 非空列表项继续走 SplitBlock 产生下一项（沿用列表/任务状态）。
+        BlockKind::ListItem { .. } if block.text.is_empty() => {
+            Some(vec![Command::ExitListItem { block: block.id }])
+        }
         // 其余块（Paragraph / Heading / ListItem）：拆块
         _ => Some(vec![Command::SplitBlock { at: cursor }]),
     }

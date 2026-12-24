@@ -3091,3 +3091,67 @@ fn backspace_at_second_line_in_callout_merges_previous_line() {
         }
     ));
 }
+
+#[test]
+fn enter_on_empty_nested_list_item_retreats_level_then_exits() {
+    let mut v = view(vec![
+        Block {
+            id: BlockId(1),
+            kind: BlockKind::ListItem {
+                ordered: false,
+                indent: 0,
+                number: 0,
+                checked: None,
+            },
+            text: "parent".to_owned(),
+        },
+        Block {
+            id: BlockId(2),
+            kind: BlockKind::ListItem {
+                ordered: false,
+                indent: 1,
+                number: 0,
+                checked: Some(false),
+            },
+            text: String::new(),
+        },
+    ]);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(500.0, 400.0));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    ctx.memory_mut(|m| m.request_focus(egui::Id::unique("karst_editor")));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    v.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(2),
+            offset: 0,
+        }),
+        selection: None,
+    });
+    let enter = || {
+        vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]
+    };
+    // 空嵌套项 → 回退到父级无序列表（普通列表项，不再是任务项）。
+    run_editor_frame(&ctx, &mut v, rect, enter());
+    assert_eq!(v.document().blocks.len(), 2);
+    assert_eq!(
+        v.document().blocks[1].kind,
+        BlockKind::ListItem {
+            ordered: false,
+            indent: 0,
+            number: 0,
+            checked: None,
+        }
+    );
+    // 顶层空项 → 转为普通段落。
+    run_editor_frame(&ctx, &mut v, rect, enter());
+    assert_eq!(v.document().blocks.len(), 2);
+    assert_eq!(v.document().blocks[1].kind, BlockKind::Paragraph);
+    assert_eq!(v.document().blocks[1].text, "");
+}

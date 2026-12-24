@@ -2288,3 +2288,183 @@ fn split_math_block_creates_paragraph_block() {
     assert_eq!(kinds(&h), vec![BlockKind::MathBlock, BlockKind::Paragraph]);
     assert_inv(&h);
 }
+
+#[test]
+fn exit_list_item_empty_top_level_becomes_paragraph() {
+    for kind in [
+        BlockKind::ListItem {
+            ordered: false,
+            indent: 0,
+            number: 0,
+            checked: None,
+        },
+        BlockKind::ListItem {
+            ordered: true,
+            indent: 0,
+            number: 2,
+            checked: None,
+        },
+        BlockKind::ListItem {
+            ordered: false,
+            indent: 0,
+            number: 0,
+            checked: Some(false),
+        },
+    ] {
+        let mut h = handler(vec![block(1, kind.clone(), "")]);
+        h.apply(&Command::ExitListItem { block: BlockId(1) })
+            .unwrap();
+        assert_eq!(kinds(&h), vec![BlockKind::Paragraph], "kind={kind:?}");
+        assert_inv(&h);
+        // 撤销恢复原列表项。
+        h.undo().unwrap();
+        assert_eq!(kinds(&h), vec![kind]);
+    }
+}
+
+#[test]
+fn exit_list_item_nested_retreats_to_parent_list_type() {
+    let unordered_parent = BlockKind::ListItem {
+        ordered: false,
+        indent: 0,
+        number: 0,
+        checked: None,
+    };
+    let ordered_parent = BlockKind::ListItem {
+        ordered: true,
+        indent: 0,
+        number: 1,
+        checked: None,
+    };
+    let task_parent = BlockKind::ListItem {
+        ordered: false,
+        indent: 0,
+        number: 0,
+        checked: Some(true),
+    };
+    let nested_unordered = BlockKind::ListItem {
+        ordered: false,
+        indent: 1,
+        number: 0,
+        checked: None,
+    };
+    let nested_ordered = BlockKind::ListItem {
+        ordered: true,
+        indent: 2,
+        number: 1,
+        checked: None,
+    };
+    let nested_task = BlockKind::ListItem {
+        ordered: false,
+        indent: 1,
+        number: 0,
+        checked: Some(false),
+    };
+
+    // 无序父级 ← 无序子项：回退到无序同层。
+    let mut h = handler(vec![
+        block(1, unordered_parent.clone(), "parent"),
+        block(2, nested_unordered.clone(), ""),
+    ]);
+    h.apply(&Command::ExitListItem { block: BlockId(2) })
+        .unwrap();
+    assert_eq!(
+        kinds(&h),
+        vec![
+            unordered_parent.clone(),
+            BlockKind::ListItem {
+                ordered: false,
+                indent: 0,
+                number: 0,
+                checked: None,
+            }
+        ]
+    );
+
+    // 有序父级 ← 无序子项：回退到父级有序列表。
+    let mut h = handler(vec![
+        block(1, ordered_parent.clone(), "parent"),
+        block(2, nested_unordered.clone(), ""),
+    ]);
+    h.apply(&Command::ExitListItem { block: BlockId(2) })
+        .unwrap();
+    assert!(matches!(
+        &kinds(&h)[1],
+        BlockKind::ListItem {
+            ordered: true,
+            indent: 0,
+            ..
+        }
+    ));
+
+    // 任务父级 ← 子项：回退为未勾选任务项。
+    let mut h = handler(vec![
+        block(1, task_parent.clone(), "parent"),
+        block(2, nested_task.clone(), ""),
+    ]);
+    h.apply(&Command::ExitListItem { block: BlockId(2) })
+        .unwrap();
+    assert_eq!(
+        kinds(&h)[1],
+        BlockKind::ListItem {
+            ordered: false,
+            indent: 0,
+            number: 0,
+            checked: Some(false),
+        }
+    );
+
+    // 多级：二级项先回退到一级，再回退到顶层，再退出为 Paragraph。
+    let mut h = handler(vec![
+        block(1, unordered_parent.clone(), "parent"),
+        block(2, nested_unordered.clone(), "child"),
+        block(3, nested_ordered.clone(), ""),
+    ]);
+    h.apply(&Command::ExitListItem { block: BlockId(3) })
+        .unwrap();
+    assert!(matches!(
+        &kinds(&h)[2],
+        BlockKind::ListItem {
+            ordered: false,
+            indent: 1,
+            ..
+        }
+    ));
+    h.apply(&Command::ExitListItem { block: BlockId(3) })
+        .unwrap();
+    assert!(matches!(
+        &kinds(&h)[2],
+        BlockKind::ListItem {
+            ordered: false,
+            indent: 0,
+            ..
+        }
+    ));
+    h.apply(&Command::ExitListItem { block: BlockId(3) })
+        .unwrap();
+    assert_eq!(kinds(&h)[2], BlockKind::Paragraph);
+    assert_inv(&h);
+}
+
+#[test]
+fn exit_list_item_rejects_non_list_or_non_empty() {
+    let mut h = handler(vec![para(1, "text")]);
+    assert!(
+        h.apply(&Command::ExitListItem { block: BlockId(1) })
+            .is_err()
+    );
+    let mut h = handler(vec![block(
+        1,
+        BlockKind::ListItem {
+            ordered: false,
+            indent: 1,
+            number: 0,
+            checked: None,
+        },
+        "not empty",
+    )]);
+    assert!(
+        h.apply(&Command::ExitListItem { block: BlockId(1) })
+            .is_err()
+    );
+}

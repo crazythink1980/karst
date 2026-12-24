@@ -314,6 +314,7 @@ impl DocHandler {
             Command::SetListItemChecked { block, checked } => {
                 self.cmd_set_list_item_checked(block, *checked)
             }
+            Command::ExitListItem { block } => self.cmd_exit_list_item(block),
         }
     }
 

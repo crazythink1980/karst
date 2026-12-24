@@ -83,7 +83,7 @@
 
 - **数据模型**：`BlockKind::ListItem { ordered: bool, indent: u8, number: u32 }`。
 - **渲染**：marker 列宽 26px；`•` 或派生编号（`list_item_numbers` 按同层连续项计算）；缩进 `indent × 24px`；marker 颜色 `text.tertiary`。
-- **编辑**：Tab/Shift+Tab 缩进子树；块首输入另一 marker 切换类型；块首 Backspace 先退出列表；空项 Enter 两次退出。
+- **编辑**：Tab/Shift+Tab 缩进子树；块首输入另一 marker 切换类型；块首 Backspace 先退出列表；非空项 Enter 产生同层下一项；空项 Enter 顶层转为普通段落，嵌套项回退到上一级列表（沿用父级列表类型），走 `Command::ExitListItem`（可撤销/进 journal）。
 
 ### 3.4 任务列表（M3a 已实现）
 
@@ -91,7 +91,7 @@
 - **数据模型**：`ListItem` 加 `checked: Option<bool>`。`None` = 普通列表项；`Some(bool)` = 任务项。不变量：`checked.is_some()` 时 `ordered == false`；解析时遇到有序项的任务标记会归一化为无序任务项。
 - **解析**：`Options::ENABLE_TASKLISTS`；解析为带 `checked` 的 ListItem（`Block.text` 不含 `[ ] ` 标记）。
 - **渲染**：手绘 checkbox（14×14px，`radius-sm`；未勾选 `border` 描边 + `bg.content`；勾选 `accent` 填充 + 白勾）+ 文本。点击区域 20×20px。
-- **编辑**：点击 checkbox → `Command::SetListItemChecked`（走撤销栈 + journal）；`Ctrl/Cmd+Shift+Enter` 切换当前项；任务项回车产生新的未勾选任务项。
+- **编辑**：点击 checkbox → `Command::SetListItemChecked`（走撤销栈 + journal）；`Ctrl/Cmd+Shift+Enter` 切换当前项；非空任务项回车产生新的未勾选任务项；空任务项 Enter 顶层转为 Paragraph，嵌套项回退上一级（父级为任务列表则生成未勾选任务项，否则为普通列表项）。
 - **序列化**：`- [ ] ` / `- [x] `；有序任务列表不支持（校验拒绝 `ordered && checked.is_some()`）。
 
 ### 3.5 代码块（Fenced）
