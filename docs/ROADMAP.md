@@ -26,7 +26,7 @@
 
 **M3b（图片 + 附件）已完成（2026-12-24）**：`BlockKind::Image { url, alt }` 与行内 `InlineRunKind::Image`/`InlineImage`、内容寻址 `store_attachment`（SHA-256）、本地 PNG/JPEG 纹理渲染、缺失/远程占位、拖放与剪贴板图片粘贴均已落地；剪贴板使用 egui-winit 的 `Event::PasteImage`，Linux Wayland 拖放由 `karst-shell` 原生 `wl_data_device` 桥接补齐；基准对比见 `BENCH-BASELINE.md`。
 
-当前门禁：**658 个测试全绿**；`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --all-targets -- -D warnings`、基准可运行。系统基线：见 `docs/BENCH-BASELINE.md`。
+当前门禁：**660 个测试全绿**；`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --all-targets -- -D warnings`、基准可运行。系统基线：见 `docs/BENCH-BASELINE.md`。
 
 **优先级调整说明**：原设计把剪藏桥放在 M3、AI 放在 M4；考虑到 Markdown 扩展结构刚刚闭环且编辑器是当前核心使用路径，新计划先完成 Markdown/编辑体验（M3a/M3b–M5），再进入剪藏桥、AI、平台与同步（M6–M9）。如产品优先级改变，可将 M6 剪藏桥整体前移。
 
@@ -166,7 +166,7 @@
 
 **风险**：表格单元格编辑会冲击现有“单块源码 + 网格渲染”双模式，需控制状态机复杂度；跨块选区影响输入/IME/剪切板多个路径，应分步交付。
 
-**进展（2026-12-24）**：编辑体验已完成——数学块 `BlockKind::MathBlock` 与行内数学降级显示；Wikilink `[[页面]]` / `[[页面|显示]]` 解析/渲染/点击跳转（按标题打开笔记）与 `[[` 自动补全弹窗（Enter/Tab 接受、Esc 关闭）；`Ctrl/Cmd+P` 命令面板（保存/切换主题/撤销/重做/打开笔记/清理孤儿附件）；Home/End、Ctrl/Cmd+A、Shift+左右/上下方向键选区扩展、跨块鼠标拖选、双击选词、跨块选区绘制/复制/删除；孤儿附件扫描 → 确认弹窗 → 手动删除（`Vault::orphan_attachments`/`delete_attachments` + Backend + 命令面板）；`AiProposal`/`DiffHunk`/`AiSource`/`ProposalId`/`DiffOp` 纯类型已预置在 `karst-core`；`ParseOptions` 的 `math`/`wikilinks` 已移入 `FULLY_SUPPORTED`。测试 658 个全绿，基准见 `BENCH-BASELINE.md`。
+**进展（2026-12-24）**：编辑体验已完成——数学块 `BlockKind::MathBlock` 与行内数学降级显示；Wikilink `[[页面]]` / `[[页面|显示]]` 解析/渲染/点击跳转（按标题打开笔记）与 `[[` 自动补全弹窗（Enter/Tab 接受、Esc 关闭）；`Ctrl/Cmd+P` 命令面板（保存/切换主题/撤销/重做/打开笔记/清理孤儿附件）；Home/End、Ctrl/Cmd+A、Shift+左右/上下方向键选区扩展、跨块鼠标拖选（含修复行内块按下事件被激活分支吞掉的问题）、双击选词、跨块选区绘制/复制/删除；孤儿附件扫描 → 确认弹窗 → 手动删除（`Vault::orphan_attachments`/`delete_attachments` + Backend + 命令面板）；`AiProposal`/`DiffHunk`/`AiSource`/`ProposalId`/`DiffOp` 纯类型已预置在 `karst-core`；`ParseOptions` 的 `math`/`wikilinks` 已移入 `FULLY_SUPPORTED`。测试 660 个全绿，基准见 `BENCH-BASELINE.md`。
 **仍待后续**：代码块语法高亮（需 `syntect` 依赖，当前离线依赖缓存中没有）、表格单元格编辑、启动/滚动性能基准场景；M4 遗留的远程图片 opt-in/本地缓存与脚注点击跳转。
 
 **可并行前置项**：`AiProposal`、`DiffHunk`、`AiSource`、`ProposalId` 等纯类型可在 M5 或 M6 期间加入 `karst-core`（无需等 M7 开工），以便 M7/M6 的 API 设计稳定。

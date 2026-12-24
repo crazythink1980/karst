@@ -2513,3 +2513,95 @@ fn complete_wikilink_replaces_open_query_and_moves_cursor() {
         })
     );
 }
+
+#[test]
+fn mouse_drag_selects_text_in_paragraph() {
+    let mut v = view(vec![para(1, "hello world")]);
+    let ctx = egui::Context::default();
+    let screen_rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+    let _ = frame_texts(&ctx, &mut v, screen_rect);
+    let start = pos2(40.0, 8.0);
+    let end = pos2(160.0, 8.0);
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        screen_rect,
+        vec![
+            egui::Event::PointerMoved(start),
+            egui::Event::PointerButton {
+                pos: start,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        screen_rect,
+        vec![egui::Event::PointerMoved(end)],
+    );
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        screen_rect,
+        vec![egui::Event::PointerButton {
+            pos: end,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert!(v.selected_text().is_some(), "mouse drag should select text");
+}
+
+#[test]
+fn mouse_drag_crosses_blocks() {
+    let mut v = view(vec![para(1, "first block"), para(2, "second block")]);
+    let ctx = egui::Context::default();
+    let screen_rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+    let _ = frame_texts(&ctx, &mut v, screen_rect);
+    let top2 = v.layout_cache.block_top(BlockId(2)).unwrap();
+    let start = pos2(40.0, 8.0);
+    let end = pos2(60.0, top2 + 8.0);
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        screen_rect,
+        vec![
+            egui::Event::PointerMoved(start),
+            egui::Event::PointerButton {
+                pos: start,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        screen_rect,
+        vec![egui::Event::PointerMoved(end)],
+    );
+    let selection = v
+        .cursor()
+        .selection
+        .clone()
+        .expect("拖到下一块应形成跨块选区");
+    assert_eq!(selection.anchor.block, BlockId(1));
+    assert_eq!(selection.focus.block, BlockId(2));
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        screen_rect,
+        vec![egui::Event::PointerButton {
+            pos: end,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert!(v.selected_text().is_some());
+}

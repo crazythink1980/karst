@@ -97,6 +97,9 @@ impl EditorView {
                         active_before,
                         ui.ctx(),
                     ) {
+                        let inline_text = self
+                            .block_by_id(c.block)
+                            .is_some_and(|block| block.kind.is_text_container());
                         if response.double_clicked() {
                             // 双击选词（同一块内）。
                             if let Some(block) = self.block_by_id(c.block) {
@@ -140,21 +143,28 @@ impl EditorView {
                                 self.session.set_cursor(snapshot);
                                 output.cursor_moved = true;
                             }
-                        } else if !clicked_is_active {
-                            // 点击非当前块：Wikilink 跳转或激活该块（下次布局显示源码）。
-                            let wikilink = if response.clicked() {
-                                self.block_by_id(c.block).and_then(|block| {
+                        } else if inline_text {
+                            // 行内渲染块（Paragraph/Heading/ListItem/Quote/FootnoteDef）：
+                            // 按下即记录选区 anchor，拖动由上面的分支扩展；不切换源码模式。
+                            if response.clicked() {
+                                let wikilink = self.block_by_id(c.block).and_then(|block| {
                                     super::hit_test::wikilink_target_at(block, c.offset)
-                                })
-                            } else {
-                                None
-                            };
-                            self.pointer_anchor = None;
-                            self.pointer_gesture_consumed = true;
-                            if let Some(target) = wikilink {
-                                self.wikilink_request = Some(target);
-                            } else {
-                                self.table_edit_source = clicked_is_table.then_some(c.block);
+                                });
+                                self.pointer_anchor = None;
+                                if let Some(target) = wikilink {
+                                    self.wikilink_request = Some(target);
+                                } else {
+                                    let snapshot = EditorSelectionSnapshot {
+                                        cursor: Some(c),
+                                        selection: None,
+                                    };
+                                    if self.session.cursor() != &snapshot {
+                                        self.session.set_cursor(snapshot);
+                                        output.cursor_moved = true;
+                                    }
+                                }
+                            } else if self.pointer_anchor.is_none() {
+                                self.pointer_anchor = Some(c);
                                 let snapshot = EditorSelectionSnapshot {
                                     cursor: Some(c),
                                     selection: None,
@@ -163,6 +173,19 @@ impl EditorView {
                                     self.session.set_cursor(snapshot);
                                     output.cursor_moved = true;
                                 }
+                            }
+                        } else if !clicked_is_active {
+                            // 点击源码块/表格：激活该块（下次布局显示源码），不做拖选。
+                            self.pointer_anchor = None;
+                            self.pointer_gesture_consumed = true;
+                            self.table_edit_source = clicked_is_table.then_some(c.block);
+                            let snapshot = EditorSelectionSnapshot {
+                                cursor: Some(c),
+                                selection: None,
+                            };
+                            if self.session.cursor() != &snapshot {
+                                self.session.set_cursor(snapshot);
+                                output.cursor_moved = true;
                             }
                         } else if self.pointer_anchor.is_none() || response.clicked() {
                             if !self.is_table_block(c.block) {
