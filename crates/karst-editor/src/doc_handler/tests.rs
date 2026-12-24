@@ -2270,3 +2270,11 @@ fn set_block_kind_to_image_rejects_multiline_text() {
     assert!(err.is_err(), "Image 不允许换行文本");
     assert_inv(&h);
 }
+
+#[test]
+fn split_math_block_creates_paragraph_block() {
+    let mut h = handler(vec![block(1, BlockKind::MathBlock, "$$x$$")]);
+    h.apply(&Command::SplitBlock { at: cur(1, 5) }).unwrap();
+    assert_eq!(kinds(&h), vec![BlockKind::MathBlock, BlockKind::Paragraph]);
+    assert_inv(&h);
+}

@@ -391,7 +391,9 @@ fn compute_block_layout(
             let scale = style.heading_scale[idx];
             (style.font_size * scale, style.line_height * scale, false)
         }
-        BlockKind::CodeBlock { .. } => (style.code_font_size, style.line_height, true),
+        BlockKind::CodeBlock { .. } | BlockKind::MathBlock => {
+            (style.code_font_size, style.line_height, true)
+        }
         BlockKind::Paragraph
         | BlockKind::ListItem { .. }
         | BlockKind::Quote { .. }

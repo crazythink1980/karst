@@ -10,6 +10,7 @@ pub(crate) mod html;
 pub(crate) mod image;
 pub(crate) mod link_ref;
 pub(crate) mod list;
+pub(crate) mod math;
 pub(crate) mod paragraph;
 pub(crate) mod quote;
 pub(crate) mod table;

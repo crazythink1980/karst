@@ -173,6 +173,7 @@ fn block_kind_capabilities_match_structural_rules() {
         BlockKind::FootnoteDef {
             label: "1".to_owned(),
         },
+        BlockKind::MathBlock,
     ];
     let newline_denied = [
         BlockKind::Heading(1),
@@ -201,6 +202,8 @@ fn block_kind_capabilities_match_structural_rules() {
     assert!(BlockKind::Divider.is_divider());
     assert!(BlockKind::CodeBlock { lang: None }.is_source_render());
     assert!(BlockKind::Divider.is_source_render());
+    assert!(BlockKind::MathBlock.is_source_render());
+    assert!(BlockKind::MathBlock.is_math_block());
     assert!(
         BlockKind::Image {
             url: "a".to_owned(),
@@ -320,4 +323,13 @@ fn footnote_def_serde_and_hash_include_label() {
         "content",
     );
     assert_ne!(content_hash(&a), content_hash(&b));
+}
+
+#[test]
+fn math_block_serde_and_tag() {
+    let kind = BlockKind::MathBlock;
+    let json = serde_json::to_string(&kind).unwrap();
+    let back: BlockKind = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, kind);
+    assert_eq!(crate::block::kind_tag(&kind), 9);
 }

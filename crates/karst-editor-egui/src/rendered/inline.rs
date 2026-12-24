@@ -75,7 +75,10 @@ pub(crate) fn format_for(
     }
     match run.kind {
         InlineRunKind::Math => {
-            format.font_id = FontId::monospace(base_size * 0.95);
+            // M5：公式先降级显示源码（等宽 + 代码底色 + 次要文本色），不做排版。
+            format.font_id = FontId::monospace(base_size * 0.9);
+            format.color = palette.text_secondary;
+            format.background = palette.code_bg;
         }
         InlineRunKind::WikiLink | InlineRunKind::Image => {
             format.color = palette.link;

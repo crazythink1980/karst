@@ -289,7 +289,8 @@ fn gen_insert_block(doc: &Document, rng: &mut Rng, next_insert_id: &mut u64) -> 
         BlockKind::CodeBlock { .. }
         | BlockKind::Quote { .. }
         | BlockKind::Table
-        | BlockKind::FootnoteDef { .. } => {
+        | BlockKind::FootnoteDef { .. }
+        | BlockKind::MathBlock => {
             if rng.chance(50) {
                 text = insert_newline_at_random(&text, rng);
             }

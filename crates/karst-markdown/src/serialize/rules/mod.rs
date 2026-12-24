@@ -8,6 +8,7 @@ pub(crate) mod footnote;
 pub(crate) mod heading;
 pub(crate) mod image;
 pub(crate) mod list;
+pub(crate) mod math;
 pub(crate) mod paragraph;
 pub(crate) mod quote;
 pub(crate) mod table;
@@ -29,5 +30,6 @@ pub(crate) fn block_markdown(block: &Block, list_number: Option<u64>) -> String 
         BlockKind::Table => table::markdown(block),
         BlockKind::Image { url, alt } => image::markdown(block, url, alt),
         BlockKind::FootnoteDef { label } => footnote::markdown(block, label),
+        BlockKind::MathBlock => math::markdown(block),
     }
 }

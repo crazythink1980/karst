@@ -219,8 +219,91 @@ impl EditorView {
                         continue;
                     }
                 }
+                // M5：Home/End、Shift+方向键选区扩展、Ctrl/Cmd+A 全选。
+                if let egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } = event
+                {
+                    let shift_only =
+                        modifiers.shift && !modifiers.command && !modifiers.ctrl && !modifiers.alt;
+                    let no_mod = modifiers.is_none();
+                    if shift_only || no_mod {
+                        match key {
+                            egui::Key::Home => {
+                                if self.move_cursor_home_end(false, shift_only) {
+                                    output.cursor_moved = true;
+                                }
+                                continue;
+                            }
+                            egui::Key::End => {
+                                if self.move_cursor_home_end(true, shift_only) {
+                                    output.cursor_moved = true;
+                                }
+                                continue;
+                            }
+                            egui::Key::ArrowLeft if shift_only => {
+                                if self.extend_selection_horizontal(true) {
+                                    output.cursor_moved = true;
+                                }
+                                continue;
+                            }
+                            egui::Key::ArrowRight if shift_only => {
+                                if self.extend_selection_horizontal(false) {
+                                    output.cursor_moved = true;
+                                }
+                                continue;
+                            }
+                            egui::Key::ArrowUp | egui::Key::ArrowDown if shift_only => {
+                                let up = matches!(key, egui::Key::ArrowUp);
+                                let Some(cursor) = self.current_cursor() else {
+                                    continue;
+                                };
+                                let layout_width = render::layout_width_for(ui.available_width());
+                                self.sync_table_edit_mode();
+                                let active = self.source_block_id();
+                                let palette = RenderPalette::from_render_style(&self.render_style);
+                                let reveal = self.reveal_state();
+                                self.refresh_layout(
+                                    &ctx,
+                                    Viewport {
+                                        scroll_y: self.scroll_y,
+                                        height: ui.available_height().max(1.0),
+                                        width: layout_width,
+                                    },
+                                    active,
+                                    palette,
+                                    reveal,
+                                );
+                                if let Some(target) = vertical_cursor(
+                                    self.session.document(),
+                                    &self.layout_cache,
+                                    &cursor,
+                                    up,
+                                ) && self.extend_selection_to(target)
+                                {
+                                    output.cursor_moved = true;
+                                }
+                                continue;
+                            }
+                            _ => {}
+                        }
+                    }
+                    if modifiers.command
+                        && !modifiers.alt
+                        && !modifiers.shift
+                        && matches!(key, egui::Key::A)
+                    {
+                        if self.select_all() {
+                            output.cursor_moved = true;
+                        }
+                        continue;
+                    }
+                }
                 // 带修饰键的按键（Ctrl/Cmd/Alt/Shift 组合）交给 karst-ui 的快捷键层；
-                // M1 在编辑器内忽略（Shift+方向键的选区扩展 M2 加）
+                // 其余修饰键组合在编辑器内忽略。
                 if let egui::Event::Key { modifiers, .. } = event
                     && !modifiers.is_none()
                 {

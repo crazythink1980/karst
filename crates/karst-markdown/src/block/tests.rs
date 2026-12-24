@@ -208,3 +208,25 @@ fn reference_link_definition_is_preserved_as_paragraph() {
     assert_eq!(blocks[1].kind, BlockKind::Paragraph);
     assert_eq!(blocks[1].text, "[ref]: https://example.com");
 }
+
+#[test]
+fn display_math_parses_as_math_block() {
+    let blocks = parse_fragment("$$\nx^2 + y^2\n$$\n");
+    assert_eq!(blocks.len(), 1, "blocks={blocks:?}");
+    assert_eq!(blocks[0].kind, BlockKind::MathBlock);
+    assert!(
+        blocks[0].text.contains("x^2 + y^2"),
+        "text={:?}",
+        blocks[0].text
+    );
+
+    let blocks = parse_fragment("inline $x$ in paragraph\n");
+    assert_eq!(blocks[0].kind, BlockKind::Paragraph);
+
+    let options = ParseOptions {
+        math: false,
+        ..ParseOptions::default()
+    };
+    let blocks = parse_fragment_with("$$\nx\n$$\n", &options);
+    assert_eq!(blocks[0].kind, BlockKind::Paragraph);
+}

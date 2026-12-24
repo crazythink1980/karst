@@ -131,6 +131,10 @@ pub fn init(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) -> UiS
         pending_open: None,
         next_open_request_id: 0,
         pending_restore_cursor: None,
+        palette_open: false,
+        palette_query: String::new(),
+        palette_selected: 0,
+        palette_needs_focus: false,
     }
 }
 
@@ -222,6 +226,10 @@ pub fn init_async(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) 
         pending_open: pending_open.clone(),
         next_open_request_id: u64::from(pending_open.is_some()),
         pending_restore_cursor,
+        palette_open: false,
+        palette_query: String::new(),
+        palette_selected: 0,
+        palette_needs_focus: false,
     };
     match pending_open {
         Some(pending) if target_path.is_some() => backend.submit(Intent::OpenNote {

@@ -23,9 +23,9 @@ pub struct ParseOptions {
     pub task_lists: bool,
     /// 脚注（`[^label]` + 定义块；M4 已完整支持）。
     pub footnotes: bool,
-    /// 数学公式：仅透传到 pulldown-cmark，模型/渲染尚未接入，预留。
+    /// 数学公式（`$...$` / `$$...$$`；M5 降级显示源码）：已完整支持。
     pub math: bool,
-    /// Wikilink：仅透传到 pulldown-cmark，模型/渲染尚未接入，预留。
+    /// Wikilink（`[[页面]]` / `[[页面|显示]]`；M5 解析/渲染）：已完整支持。
     pub wikilinks: bool,
     /// Callout（`> [!NOTE]` 等 5 种 GFM alert；解析为 Quote.callout 并渲染）：已完整支持。
     pub callouts: bool,
@@ -41,8 +41,8 @@ impl Default for ParseOptions {
             subscript: true,
             task_lists: true,
             footnotes: true,
-            math: false,
-            wikilinks: false,
+            math: true,
+            wikilinks: true,
             callouts: true,
         }
     }
@@ -59,11 +59,13 @@ impl ParseOptions {
         "task_lists",
         "footnotes",
         "callouts",
+        "math",
+        "wikilinks",
     ];
     /// 仅部分链路已接入的扩展。
     pub const PARTIAL: &'static [&'static str] = &[];
     /// 仅透传解析器开关、尚未接入模型/渲染/序列化的预留扩展。
-    pub const RESERVED: &'static [&'static str] = &["math", "wikilinks"];
+    pub const RESERVED: &'static [&'static str] = &[];
 
     pub(crate) fn block_cmark_options(&self) -> Options {
         let mut options = Options::empty();
@@ -76,12 +78,8 @@ impl ParseOptions {
         if self.footnotes {
             options.insert(Options::ENABLE_FOOTNOTES);
         }
-        if self.math {
-            options.insert(Options::ENABLE_MATH);
-        }
-        if self.wikilinks {
-            options.insert(Options::ENABLE_WIKILINKS);
-        }
+        // math/wikilinks 是行内语法：块解析只需保留源码，交给行内渲染路径解析，
+        // 避免块解析阶段启用额外扫描带来的基准开销。
         if self.callouts {
             options.insert(Options::ENABLE_GFM);
         }

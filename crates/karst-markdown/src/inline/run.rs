@@ -1,6 +1,6 @@
 //! 行内 run 模型与解析辅助。
 
-use pulldown_cmark::{Event, Tag, TagEnd};
+use pulldown_cmark::{Event, LinkType, Tag, TagEnd};
 
 /// 行内样式位标志。
 ///
@@ -152,6 +152,8 @@ pub(super) struct InlineBuilder {
     link: u32,
     superscript: u32,
     subscript: u32,
+    wiki_links: u32,
+    link_stack: Vec<bool>,
     pending_image: Option<PendingImage>,
 }
 
@@ -279,8 +281,20 @@ impl InlineBuilder {
             }
             Event::Start(Tag::Subscript) => self.subscript += 1,
             Event::End(TagEnd::Subscript) => self.subscript = self.subscript.saturating_sub(1),
-            Event::Start(Tag::Link { .. }) => self.link += 1,
-            Event::End(TagEnd::Link) => self.link = self.link.saturating_sub(1),
+            Event::Start(Tag::Link { link_type, .. }) => {
+                self.link += 1;
+                let is_wiki = matches!(link_type, LinkType::WikiLink { .. });
+                if is_wiki {
+                    self.wiki_links += 1;
+                }
+                self.link_stack.push(is_wiki);
+            }
+            Event::End(TagEnd::Link) => {
+                self.link = self.link.saturating_sub(1);
+                if self.link_stack.pop().unwrap_or(false) {
+                    self.wiki_links = self.wiki_links.saturating_sub(1);
+                }
+            }
             Event::FootnoteReference(label) => {
                 self.push(
                     label.into_string(),
@@ -292,13 +306,12 @@ impl InlineBuilder {
             }
             Event::Text(value) => {
                 let style = self.current_style();
-                self.push(
-                    value.into_string(),
-                    style,
-                    InlineRunKind::Text,
-                    source_start,
-                    source_end,
-                );
+                let kind = if self.wiki_links > 0 {
+                    InlineRunKind::WikiLink
+                } else {
+                    InlineRunKind::Text
+                };
+                self.push(value.into_string(), style, kind, source_start, source_end);
             }
             Event::InlineMath(value) | Event::DisplayMath(value) => {
                 let style = self.current_style();

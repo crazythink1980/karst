@@ -437,6 +437,7 @@ fn format_for_consumes_extended_styles_and_kinds() {
     run.kind = InlineRunKind::Math;
     let math = format_for(&run, 15.0, 24.0, &palette, false, false);
     assert_eq!(math.font_id.family, egui::FontFamily::Monospace);
+    assert_eq!(math.background, palette.code_bg);
 
     run.kind = InlineRunKind::WikiLink;
     let wiki = format_for(&run, 15.0, 24.0, &palette, false, false);

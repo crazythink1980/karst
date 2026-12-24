@@ -10,7 +10,13 @@ pub(super) fn attach_marker_info(runs: &mut [InlineRun], source: &str) {
     for run in runs.iter_mut() {
         if run.is_reveal_marker()
             || (run.style.is_empty()
-                && !matches!(run.kind, InlineRunKind::Image | InlineRunKind::FootnoteRef))
+                && !matches!(
+                    run.kind,
+                    InlineRunKind::Image
+                        | InlineRunKind::FootnoteRef
+                        | InlineRunKind::Math
+                        | InlineRunKind::WikiLink
+                ))
         {
             continue;
         }
@@ -33,6 +39,37 @@ fn marker_info_for_run(run: &InlineRun, source: &str) -> Option<MarkerInfo> {
     let chars: Vec<char> = source.chars().collect();
     let start = run.source_start.min(chars.len());
     let end = run.source_end.min(chars.len());
+    if run.kind == InlineRunKind::Math {
+        // InlineMath/DisplayMath 的源码范围包含 `$` 分隔符。
+        if start < end && chars[start] == '$' {
+            let open_len = if start + 1 < end && chars[start + 1] == '$' {
+                2
+            } else {
+                1
+            };
+            if end >= start + 2 * open_len && chars[end - open_len..end].iter().all(|c| *c == '$') {
+                return Some(MarkerInfo {
+                    before: span("$".repeat(open_len), start, start + open_len),
+                    after: span("$".repeat(open_len), end - open_len, end),
+                });
+            }
+        }
+        return None;
+    }
+    if run.kind == InlineRunKind::WikiLink {
+        let open = (0..start.saturating_sub(1))
+            .rev()
+            .find(|i| chars[*i] == '[' && chars[*i + 1] == '[');
+        let close =
+            (end..chars.len().saturating_sub(1)).find(|i| chars[*i] == ']' && chars[*i + 1] == ']');
+        if let (Some(open), Some(close)) = (open, close) {
+            return Some(MarkerInfo {
+                before: span(chars[open..start].iter().collect(), open, start),
+                after: span(chars[end..close + 2].iter().collect(), end, close + 2),
+            });
+        }
+        return None;
+    }
     if run.kind == InlineRunKind::FootnoteRef {
         if start + 2 <= end
             && chars[start] == '['

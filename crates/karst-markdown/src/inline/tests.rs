@@ -389,3 +389,49 @@ fn autolink_and_multibacktick_code_parse() {
         .expect("多反引号行内代码应解析");
     assert_eq!(code.text, "a ` b");
 }
+
+#[test]
+fn inline_math_parses_with_degraded_markers() {
+    let runs = parse_inline("math $x^2$ end");
+    let math = runs
+        .iter()
+        .find(|run| run.kind == InlineRunKind::Math)
+        .expect("应解析出行内数学");
+    assert_eq!(math.text, "x^2");
+    let info = math.marker.as_ref().expect("数学 run 应带标记元数据");
+    assert_eq!(info.before.text, "$");
+    assert_eq!(info.after.text, "$");
+
+    let options = ParseOptions {
+        math: false,
+        ..ParseOptions::default()
+    };
+    let runs = parse_inline_with("math $x^2$ end", &options);
+    assert!(!runs.iter().any(|run| run.kind == InlineRunKind::Math));
+}
+
+#[test]
+fn wikilink_parses_kind_and_markers() {
+    let runs = parse_inline("see [[Note Name|Display]] and [[Page]] end");
+    let display = runs
+        .iter()
+        .find(|run| run.kind == InlineRunKind::WikiLink && run.text == "Display")
+        .expect("应解析出带显示文本的 wikilink");
+    let info = display.marker.as_ref().expect("wikilink 应带标记元数据");
+    assert_eq!(info.before.text, "[[Note Name|");
+    assert_eq!(info.after.text, "]]");
+    let page = runs
+        .iter()
+        .find(|run| run.kind == InlineRunKind::WikiLink && run.text == "Page")
+        .expect("应解析出 wikilink");
+    let info = page.marker.as_ref().unwrap();
+    assert_eq!(info.before.text, "[[");
+    assert_eq!(info.after.text, "]]");
+
+    let options = ParseOptions {
+        wikilinks: false,
+        ..ParseOptions::default()
+    };
+    let runs = parse_inline_with("[[Page]]", &options);
+    assert!(!runs.iter().any(|run| run.kind == InlineRunKind::WikiLink));
+}

@@ -10,8 +10,8 @@ fn default_options_preserve_existing_behavior() {
     assert!(options.subscript);
     assert!(options.task_lists);
     assert!(options.footnotes);
-    assert!(!options.math);
-    assert!(!options.wikilinks);
+    assert!(options.math);
+    assert!(options.wikilinks);
     assert!(options.callouts);
 }
 
@@ -28,8 +28,10 @@ fn options_declare_supported_partial_and_reserved_matrix() {
             "task_lists",
             "footnotes",
             "callouts",
+            "math",
+            "wikilinks",
         ]
     );
     assert!(ParseOptions::PARTIAL.is_empty());
-    assert_eq!(ParseOptions::RESERVED, &["math", "wikilinks"]);
+    assert!(ParseOptions::RESERVED.is_empty());
 }

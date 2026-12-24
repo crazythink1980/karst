@@ -13,10 +13,12 @@ pub(super) fn translate_enter(ctx: &InputContext<'_>, text_len: usize) -> Option
         // 分隔线上回车：无操作
         BlockKind::Divider => None,
         // 代码块/表格内回车：插入换行（文本允许 \n）
-        BlockKind::CodeBlock { .. } | BlockKind::Table => Some(vec![Command::InsertText {
-            at: cursor,
-            text: "\n".to_owned(),
-        }]),
+        BlockKind::CodeBlock { .. } | BlockKind::Table | BlockKind::MathBlock => {
+            Some(vec![Command::InsertText {
+                at: cursor,
+                text: "\n".to_owned(),
+            }])
+        }
         BlockKind::Paragraph
             if cursor.offset == text_len && (block.text == "---" || block.text == "***") =>
         {

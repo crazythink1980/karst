@@ -120,7 +120,7 @@ pub(crate) fn text_offset_x(block: &Block) -> f32 {
         BlockKind::ListItem { indent, .. } => f32::from(*indent) * 16.0 + LIST_MARKER_WIDTH,
         BlockKind::Quote { callout: Some(_) } => 16.0,
         BlockKind::Quote { callout: None } => 10.0,
-        BlockKind::CodeBlock { .. } => 8.0,
+        BlockKind::CodeBlock { .. } | BlockKind::MathBlock => 8.0,
         // 表格与阅读列左对齐（不再额外右移）。
         BlockKind::Table => 0.0,
         _ => 0.0,
@@ -138,7 +138,9 @@ pub(crate) fn font_and_line_height(block: &Block, style: &Style) -> (FontId, f32
         );
     }
     match &block.kind {
-        BlockKind::CodeBlock { .. } => (FontId::monospace(style.code_font_size), style.line_height),
+        BlockKind::CodeBlock { .. } | BlockKind::MathBlock => {
+            (FontId::monospace(style.code_font_size), style.line_height)
+        }
         _ => (FontId::proportional(style.font_size), style.line_height),
     }
 }

@@ -2344,3 +2344,125 @@ fn insert_markdown_turns_empty_paragraph_into_image_block() {
     );
     assert_eq!(v.document().blocks[0].text, "![图](attachments/a.png)");
 }
+
+#[test]
+fn home_end_shift_arrows_and_ctrl_a_selection() {
+    let mut v = view(vec![para(1, "ab\ncd"), para(2, "efgh")]);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    let editor_id = egui::Id::unique("karst_editor");
+    ctx.memory_mut(|m| m.request_focus(editor_id));
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::Key {
+            key: egui::Key::Home,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    // Home 在 "ab" 行首；End 到行尾（换行前）。
+    v.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(1),
+            offset: 4,
+        }),
+        selection: None,
+    });
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::Key {
+            key: egui::Key::Home,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert_eq!(
+        v.cursor().cursor,
+        Some(Cursor {
+            block: BlockId(1),
+            offset: 3
+        })
+    );
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::Key {
+            key: egui::Key::End,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert_eq!(
+        v.cursor().cursor,
+        Some(Cursor {
+            block: BlockId(1),
+            offset: 5
+        })
+    );
+
+    // Shift+右 扩展选区（同块），继续跨到下一块开头。
+    v.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(1),
+            offset: 3,
+        }),
+        selection: None,
+    });
+    for _ in 0..3 {
+        run_editor_frame(
+            &ctx,
+            &mut v,
+            rect,
+            vec![egui::Event::Key {
+                key: egui::Key::ArrowRight,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::SHIFT,
+            }],
+        );
+    }
+    assert_eq!(v.selected_text().as_deref(), Some("cd"));
+
+    // Ctrl/Cmd+A 全选并复制全部块；Backspace 跨块删除。
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::Key {
+            key: egui::Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        }],
+    );
+    assert_eq!(v.selected_text().as_deref(), Some("ab\ncd\n\nefgh"));
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::Key {
+            key: egui::Key::Backspace,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert_eq!(v.document().blocks.len(), 1);
+    assert_eq!(v.document().blocks[0].text, "");
+    assert!(v.cursor().selection.is_none());
+}

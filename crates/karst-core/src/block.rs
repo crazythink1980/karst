@@ -93,6 +93,8 @@ pub enum BlockKind {
     Image { url: String, alt: String },
     /// 脚注定义（`[^label]: 内容`；M4）：`text` 为定义正文（可多行）。
     FootnoteDef { label: String },
+    /// 数学公式块（`$$ ... $$`；M5）：`text` 保留 LaTeX 源码。
+    MathBlock,
 }
 
 #[derive(Deserialize)]
@@ -153,6 +155,7 @@ impl<'de> Deserialize<'de> for BlockKind {
                     "Quote" => Ok(BlockKind::Quote { callout: None }),
                     "Divider" => Ok(BlockKind::Divider),
                     "Table" => Ok(BlockKind::Table),
+                    "MathBlock" => Ok(BlockKind::MathBlock),
                     other => Err(E::custom(format!("未知 BlockKind 变体：{other}"))),
                 }
             }
@@ -214,6 +217,7 @@ impl<'de> Deserialize<'de> for BlockKind {
                             label: payload.label,
                         })
                     }
+                    "MathBlock" => Ok(BlockKind::MathBlock),
                     other => Err(de::Error::custom(format!("未知 BlockKind 变体：{other}"))),
                 }
             }
@@ -233,6 +237,7 @@ impl BlockKind {
                 | Self::Quote { .. }
                 | Self::Table
                 | Self::FootnoteDef { .. }
+                | Self::MathBlock
         )
     }
 
@@ -310,13 +315,18 @@ impl BlockKind {
         matches!(self, Self::FootnoteDef { .. })
     }
 
-    /// 是否始终以源码布局/绘制显示（代码块、分隔线与图片）。
+    /// 是否为数学公式块。
+    pub fn is_math_block(&self) -> bool {
+        matches!(self, Self::MathBlock)
+    }
+
+    /// 是否始终以源码布局/绘制显示（代码块、分隔线、图片与数学块）。
     ///
     /// 图片在非当前块时由渲染层按纹理/占位绘制；光标进入后显示原始 Markdown 源码。
     pub fn is_source_render(&self) -> bool {
         matches!(
             self,
-            Self::CodeBlock { .. } | Self::Divider | Self::Image { .. }
+            Self::CodeBlock { .. } | Self::Divider | Self::Image { .. } | Self::MathBlock
         )
     }
 }
@@ -331,7 +341,7 @@ pub struct Block {
     pub text: String,
 }
 
-/// 块类型标签（一字节）：Paragraph=0, Heading=1, ListItem=2, CodeBlock=3, Quote=4, Divider=5, Table=6, Image=7, FootnoteDef=8。
+/// 块类型标签（一字节）：Paragraph=0, Heading=1, ListItem=2, CodeBlock=3, Quote=4, Divider=5, Table=6, Image=7, FootnoteDef=8, MathBlock=9。
 pub fn kind_tag(kind: &BlockKind) -> u8 {
     match kind {
         BlockKind::Paragraph => 0,
@@ -343,6 +353,7 @@ pub fn kind_tag(kind: &BlockKind) -> u8 {
         BlockKind::Table => 6,
         BlockKind::Image { .. } => 7,
         BlockKind::FootnoteDef { .. } => 8,
+        BlockKind::MathBlock => 9,
     }
 }
 
@@ -362,6 +373,7 @@ pub fn kind_tag(kind: &BlockKind) -> u8 {
 /// | `Table` | `[6]` |
 /// | `Image { url, alt }` | `[7, url 的 UTF-8 字节..., 0, alt 的 UTF-8 字节..., 0]` |
 /// | `FootnoteDef { label }` | `[8, label 的 UTF-8 字节..., 0]` |
+/// | `MathBlock` | `[9]` |
 ///
 /// 之后直接拼接 `text.as_bytes()`。
 pub fn content_hash(block: &Block) -> u64 {
@@ -422,6 +434,7 @@ fn encode_kind_prefix(kind: &BlockKind, out: &mut Vec<u8>) {
             out.extend_from_slice(label.as_bytes());
             out.push(0);
         }
+        BlockKind::MathBlock => {}
     }
 }
 

@@ -1,30 +1,63 @@
 //! 选区、剪贴板与列表缩进等编辑辅助。
 
-use karst_core::{Block, BlockKind, Command, Cursor, EditorSelectionSnapshot};
+use karst_core::{Block, BlockKind, Command, Cursor, EditorSelectionSnapshot, Selection};
 use karst_markdown::parse_fragment;
 
 use super::EditorView;
 
 impl EditorView {
-    /// 当前同块选区的文本；跨块或空选区返回 `None`。
+    /// 当前选区文本（同块或跨块）；空选区返回 `None`。
     pub(crate) fn selected_text(&self) -> Option<String> {
         let selection = self.session.cursor().selection.as_ref()?;
-        if selection.anchor.block != selection.focus.block {
-            return None;
+        let (start, end) = ordered_selection(self.session.document(), selection)?;
+        let blocks = &self.session.document().blocks;
+        let si = blocks.iter().position(|b| b.id == start.block)?;
+        let ei = blocks.iter().position(|b| b.id == end.block)?;
+        if si == ei {
+            let block = &blocks[si];
+            let len = block.text.chars().count();
+            let lo = start.offset.min(len);
+            let hi = end.offset.min(len);
+            if lo >= hi {
+                return None;
+            }
+            return Some(block.text.chars().skip(lo).take(hi - lo).collect());
         }
-        let block = self
-            .session
-            .document()
-            .blocks
-            .iter()
-            .find(|b| b.id == selection.anchor.block)?;
-        let len = block.text.chars().count();
-        let lo = selection.anchor.offset.min(selection.focus.offset).min(len);
-        let hi = selection.anchor.offset.max(selection.focus.offset).min(len);
-        if lo >= hi {
-            return None;
+        let mut parts: Vec<(BlockKind, String)> = Vec::new();
+        for block in &blocks[si..=ei] {
+            if block.kind.is_divider() {
+                continue;
+            }
+            let chars: Vec<char> = block.text.chars().collect();
+            let len = chars.len();
+            let lo = if block.id == start.block {
+                start.offset.min(len)
+            } else {
+                0
+            };
+            let hi = if block.id == end.block {
+                end.offset.min(len)
+            } else {
+                len
+            };
+            let segment: String = chars[lo..hi].iter().collect();
+            if segment.is_empty() {
+                continue;
+            }
+            parts.push((block.kind.clone(), segment));
         }
-        Some(block.text.chars().skip(lo).take(hi - lo).collect())
+        let mut out = String::new();
+        let mut prev_kind: Option<BlockKind> = None;
+        for (kind, segment) in parts {
+            if !out.is_empty() {
+                let both_list =
+                    prev_kind.as_ref().is_some_and(BlockKind::is_list_item) && kind.is_list_item();
+                out.push_str(if both_list { "\n" } else { "\n\n" });
+            }
+            out.push_str(&segment);
+            prev_kind = Some(kind);
+        }
+        if out.is_empty() { None } else { Some(out) }
     }
 
     pub(crate) fn copy_selection(&self, ctx: &egui::Context) -> bool {
@@ -36,38 +69,27 @@ impl EditorView {
         }
     }
 
-    /// 删除当前同块选区；成功返回是否有文档变更。
+    /// 删除当前选区（同块或跨块）；成功返回是否有文档变更。
     pub(crate) fn delete_selection(&mut self) -> bool {
         let Some(selection) = self.session.cursor().selection.clone() else {
             return false;
         };
-        if selection.anchor.block != selection.focus.block {
+        let Some((start, end)) = ordered_selection(self.session.document(), &selection) else {
+            return false;
+        };
+        if start == end {
             return false;
         }
-        let block_id = selection.anchor.block;
-        let Some(block) = self
-            .session
-            .document()
-            .blocks
-            .iter()
-            .find(|b| b.id == block_id)
-        else {
+        let blocks = &self.session.document().blocks;
+        let Some(s_block) = blocks.iter().find(|b| b.id == start.block) else {
             return false;
         };
-        let len = block.text.chars().count();
-        let lo = selection.anchor.offset.min(selection.focus.offset).min(len);
-        let hi = selection.anchor.offset.max(selection.focus.offset).min(len);
-        if lo >= hi {
+        let Some(e_block) = blocks.iter().find(|b| b.id == end.block) else {
+            return false;
+        };
+        if s_block.kind.is_divider() || e_block.kind.is_divider() {
             return false;
         }
-        let start = Cursor {
-            block: block_id,
-            offset: lo,
-        };
-        let end = Cursor {
-            block: block_id,
-            offset: hi,
-        };
         let changed = self.apply_and_report(vec![Command::DeleteRange { start, end }]);
         if changed {
             self.session.set_cursor(EditorSelectionSnapshot {
@@ -76,6 +98,125 @@ impl EditorView {
             });
         }
         changed
+    }
+
+    /// 选中全文（Ctrl/Cmd+A）：anchor 首块偏移 0，focus 末块末尾。
+    pub(crate) fn select_all(&mut self) -> bool {
+        let blocks = &self.session.document().blocks;
+        let Some(first) = blocks.first() else {
+            return false;
+        };
+        let Some(last) = blocks.last() else {
+            return false;
+        };
+        let anchor = Cursor {
+            block: first.id,
+            offset: 0,
+        };
+        let focus = Cursor {
+            block: last.id,
+            offset: last.text.chars().count(),
+        };
+        let snapshot = EditorSelectionSnapshot {
+            cursor: Some(focus),
+            selection: (anchor != focus).then_some(Selection { anchor, focus }),
+        };
+        if self.session.cursor() == &snapshot {
+            return false;
+        }
+        self.session.set_cursor(snapshot);
+        true
+    }
+
+    /// Shift+左右：以当前选区 anchor（无选区时为光标）为锚点扩展/收缩选区。
+    pub(crate) fn extend_selection_horizontal(&mut self, left: bool) -> bool {
+        let Some(cursor) = self.current_cursor() else {
+            return false;
+        };
+        let anchor = self
+            .session
+            .cursor()
+            .selection
+            .as_ref()
+            .map(|selection| selection.anchor)
+            .unwrap_or(cursor);
+        let target = if left {
+            crate::input::move_cursor_left(self.session.document(), &cursor)
+        } else {
+            crate::input::move_cursor_right(self.session.document(), &cursor)
+        };
+        let Some(target) = target else {
+            return false;
+        };
+        self.set_selection_with_anchor(anchor, target)
+    }
+
+    /// 以 `focus` 为目标扩展选区（Shift+上下方向键用）。
+    pub(crate) fn extend_selection_to(&mut self, focus: Cursor) -> bool {
+        let anchor = self
+            .session
+            .cursor()
+            .selection
+            .as_ref()
+            .map(|selection| selection.anchor)
+            .or_else(|| self.current_cursor())
+            .unwrap_or(focus);
+        self.set_selection_with_anchor(anchor, focus)
+    }
+
+    fn set_selection_with_anchor(&mut self, anchor: Cursor, focus: Cursor) -> bool {
+        let snapshot = EditorSelectionSnapshot {
+            cursor: Some(focus),
+            selection: (anchor != focus).then_some(Selection { anchor, focus }),
+        };
+        if self.session.cursor() == &snapshot {
+            return false;
+        }
+        self.session.set_cursor(snapshot);
+        true
+    }
+
+    /// Home/End：移动到当前逻辑行首/行尾；`extend` 为真时扩展选区。
+    pub(crate) fn move_cursor_home_end(&mut self, to_end: bool, extend: bool) -> bool {
+        let Some(cursor) = self.current_cursor() else {
+            return false;
+        };
+        let Some(block) = self.block_by_id(cursor.block) else {
+            return false;
+        };
+        let chars: Vec<char> = block.text.chars().collect();
+        let len = chars.len();
+        let offset = cursor.offset.min(len);
+        let target_offset = if to_end {
+            chars[offset..]
+                .iter()
+                .position(|c| *c == '\n')
+                .map(|i| offset + i)
+                .unwrap_or(len)
+        } else {
+            chars[..offset]
+                .iter()
+                .rposition(|c| *c == '\n')
+                .map(|i| i + 1)
+                .unwrap_or(0)
+        };
+        let target = Cursor {
+            block: cursor.block,
+            offset: target_offset,
+        };
+        if extend {
+            self.extend_selection_to(target)
+        } else {
+            let snapshot = EditorSelectionSnapshot {
+                cursor: Some(target),
+                selection: None,
+            };
+            if self.session.cursor() == &snapshot {
+                return false;
+            }
+            self.session.set_cursor(snapshot);
+            true
+        }
     }
 
     /// 列表项缩进/反缩进（Tab / Shift+Tab）；子树一起移动。
@@ -336,5 +477,26 @@ impl EditorView {
 
         changed |= self.apply_and_report(commands);
         changed
+    }
+}
+
+/// 按文档顺序归一化选区端点（anchor/focus 可逆序）。
+fn ordered_selection(
+    document: &karst_core::Document,
+    selection: &Selection,
+) -> Option<(Cursor, Cursor)> {
+    let ai = document
+        .blocks
+        .iter()
+        .position(|b| b.id == selection.anchor.block)?;
+    let fi = document
+        .blocks
+        .iter()
+        .position(|b| b.id == selection.focus.block)?;
+    let ordered = ai < fi || (ai == fi && selection.anchor.offset <= selection.focus.offset);
+    if ordered {
+        Some((selection.anchor, selection.focus))
+    } else {
+        Some((selection.focus, selection.anchor))
     }
 }

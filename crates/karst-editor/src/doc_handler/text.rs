@@ -220,6 +220,8 @@ impl DocHandler {
             BlockKind::Image { .. } => BlockKind::Paragraph,
             // 脚注定义回车产生普通段落（正文续写）。
             BlockKind::FootnoteDef { .. } => BlockKind::Paragraph,
+            // 数学块回车退出为普通段落（数学块内 Enter 由输入层插入换行）。
+            BlockKind::MathBlock => BlockKind::Paragraph,
             other => other.clone(),
         };
         let right_text = {

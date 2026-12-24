@@ -2497,3 +2497,54 @@ fn html_paste_replaces_paste_event_with_markdown() {
     );
     out.drop_without_applying_deltas();
 }
+
+#[test]
+fn command_palette_opens_with_ctrl_p_and_runs_filtered_command() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend, &mut state);
+    });
+    out.drop_without_applying_deltas();
+    assert!(!state.palette_open);
+
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: Key::P,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::COMMAND,
+            }],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert!(state.palette_open, "Ctrl/Cmd+P 应打开命令面板");
+
+    state.palette_query = "主题".to_owned();
+    state.palette_selected = 0;
+    let before = state.theme;
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert_ne!(state.theme, before, "过滤后 Enter 应执行切换主题");
+    assert!(!state.palette_open, "执行命令后应关闭命令面板");
+}

@@ -14,6 +14,7 @@ use crate::design::{DesignTokens, Theme};
 mod actions;
 mod format;
 mod init;
+mod palette;
 mod persistence;
 mod render;
 mod shortcuts;
@@ -122,6 +123,11 @@ pub struct UiState {
     next_open_request_id: u64,
     /// 异步初始化时待笔记加载完成后恢复的光标/选区。
     pending_restore_cursor: Option<EditorSelectionSnapshot>,
+    /// 命令面板（M5）：是否打开、查询与选中项。
+    pub(crate) palette_open: bool,
+    pub(crate) palette_query: String,
+    pub(crate) palette_selected: usize,
+    palette_needs_focus: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

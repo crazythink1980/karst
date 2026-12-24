@@ -1,0 +1,229 @@
+//! 命令面板（M5）：Ctrl/Cmd+P 打开，过滤并执行应用命令或切换笔记。
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use egui::{Context, Key, Modifiers};
+
+use crate::backend::Backend;
+use crate::widgets;
+
+use super::persistence::save_current_note;
+use super::{Toast, ToastLevel, UiState};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PaletteAction {
+    Save,
+    ToggleTheme,
+    Undo,
+    Redo,
+    OpenNote(PathBuf),
+}
+
+#[derive(Clone, Debug)]
+struct PaletteEntry {
+    label: String,
+    action: PaletteAction,
+}
+
+fn palette_entries(state: &UiState) -> Vec<PaletteEntry> {
+    let query = state.palette_query.trim().to_lowercase();
+    let matches = |text: &str| query.is_empty() || text.to_lowercase().contains(&query);
+    let mut entries = Vec::new();
+    let commands = [
+        ("保存", "保存当前笔记", PaletteAction::Save),
+        ("切换主题", "切换亮色/暗色主题", PaletteAction::ToggleTheme),
+        ("撤销", "撤销上一步编辑", PaletteAction::Undo),
+        ("重做", "重做上一步编辑", PaletteAction::Redo),
+    ];
+    for (label, hint, action) in commands {
+        if matches(label) || matches(hint) {
+            entries.push(PaletteEntry {
+                label: format!("{label}  ·  {hint}"),
+                action,
+            });
+        }
+    }
+    for note in &state.note_list {
+        let title = if note.title.trim().is_empty() {
+            "无标题笔记"
+        } else {
+            note.title.as_str()
+        };
+        let path = note.path.to_string_lossy();
+        if matches(title) || matches(&path) {
+            entries.push(PaletteEntry {
+                label: format!("打开笔记：{title}"),
+                action: PaletteAction::OpenNote(note.path.clone()),
+            });
+            if entries.len() >= 40 {
+                break;
+            }
+        }
+    }
+    entries
+}
+
+/// 处理 Ctrl/Cmd+P 开关与面板内的 Esc/Up/Down/Enter（在编辑器处理按键前调用）。
+pub(crate) fn handle_palette_shortcut(
+    ctx: &Context,
+    backend: &Arc<dyn Backend>,
+    state: &mut UiState,
+) {
+    let toggle = ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::P));
+    if toggle {
+        if state.palette_open {
+            state.palette_open = false;
+        } else {
+            state.palette_open = true;
+            state.palette_query.clear();
+            state.palette_selected = 0;
+            state.palette_needs_focus = true;
+        }
+        return;
+    }
+    if !state.palette_open {
+        return;
+    }
+
+    let escape = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+    if escape {
+        state.palette_open = false;
+        state.editor.request_focus();
+        return;
+    }
+    let down = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown));
+    let up = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowUp));
+    let entries = palette_entries(state);
+    let len = entries.len();
+    if len > 0 {
+        if down {
+            state.palette_selected = (state.palette_selected + 1) % len;
+        }
+        if up {
+            state.palette_selected = state.palette_selected.saturating_sub(1);
+        }
+        state.palette_selected = state.palette_selected.min(len - 1);
+    } else {
+        state.palette_selected = 0;
+    }
+    let enter = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+    if enter && let Some(entry) = entries.get(state.palette_selected).cloned() {
+        state.palette_open = false;
+        state.editor.request_focus();
+        run_palette_action(ctx, backend, state, entry.action);
+    }
+}
+
+fn run_palette_action(
+    ctx: &Context,
+    backend: &Arc<dyn Backend>,
+    state: &mut UiState,
+    action: PaletteAction,
+) {
+    match action {
+        PaletteAction::Save => match save_current_note(backend, state) {
+            Ok(()) => {
+                state.dirty = false;
+                state.last_doc_changed = None;
+                state.toast = Some(Toast {
+                    message: "已保存".to_owned(),
+                    level: ToastLevel::Info,
+                    created_at: Instant::now(),
+                });
+            }
+            Err(e) => state.error_message = Some(format!("保存失败：{e}")),
+        },
+        PaletteAction::ToggleTheme => state.toggle_theme(ctx),
+        PaletteAction::Undo => match state.editor.undo() {
+            Ok(Some(effects)) if effects.iter().any(|e| e.content_changed) => {
+                state.mark_content_changed();
+            }
+            Ok(_) => {}
+            Err(e) => state.error_message = Some(format!("撤销失败：{e}")),
+        },
+        PaletteAction::Redo => match state.editor.redo() {
+            Ok(Some(effects)) if effects.iter().any(|e| e.content_changed) => {
+                state.mark_content_changed();
+            }
+            Ok(_) => {}
+            Err(e) => state.error_message = Some(format!("重做失败：{e}")),
+        },
+        PaletteAction::OpenNote(path) => {
+            if let Err(e) = state.switch_note(backend, path) {
+                state.error_message = Some(format!("打开笔记失败：{e}"));
+            }
+        }
+    }
+}
+
+/// 渲染命令面板 Modal（在根 UI 之后调用，保证浮于编辑器/侧栏之上）。
+pub(crate) fn render_palette(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
+    if !state.palette_open {
+        return;
+    }
+    let tokens = state.tokens.clone();
+    let entries = palette_entries(state);
+    let len = entries.len();
+    if len == 0 {
+        state.palette_selected = 0;
+    } else {
+        state.palette_selected = state.palette_selected.min(len - 1);
+    }
+    let mut chosen: Option<PaletteAction> = None;
+    let mut query_changed = false;
+    widgets::modal(ctx, &tokens, "karst_command_palette", "命令面板", |ui| {
+        let resp = ui.add(
+            egui::TextEdit::singleline(&mut state.palette_query)
+                .id(egui::Id::unique("karst_palette_input"))
+                .hint_text("输入命令或笔记名...")
+                .desired_width(f32::INFINITY),
+        );
+        if state.palette_needs_focus {
+            resp.request_focus();
+            state.palette_needs_focus = false;
+        }
+        if resp.changed() {
+            query_changed = true;
+        }
+        ui.add_space(8.0);
+        if entries.is_empty() {
+            ui.label(egui::RichText::new("无匹配结果").color(tokens.colors.text_tertiary));
+            return;
+        }
+        egui::ScrollArea::vertical()
+            .max_height(280.0)
+            .show(ui, |ui| {
+                for (index, entry) in entries.iter().enumerate() {
+                    let selected = index == state.palette_selected;
+                    let text = egui::RichText::new(&entry.label).color(if selected {
+                        tokens.colors.accent
+                    } else {
+                        tokens.colors.text_primary
+                    });
+                    let row = egui::Button::new(text)
+                        .fill(if selected {
+                            tokens.colors.accent_weak
+                        } else {
+                            egui::Color32::TRANSPARENT
+                        })
+                        .stroke(egui::Stroke::NONE)
+                        .corner_radius(tokens.radius.sm)
+                        .min_size(egui::vec2(ui.available_width(), 28.0));
+                    if ui.add(row).clicked() {
+                        chosen = Some(entry.action.clone());
+                    }
+                }
+            });
+    });
+    if query_changed {
+        // 查询变化后重新过滤，选中项回到第一条；下一帧生效。
+        state.palette_selected = 0;
+    }
+    if let Some(action) = chosen {
+        state.palette_open = false;
+        state.editor.request_focus();
+        run_palette_action(ctx, backend, state, action);
+    }
+}

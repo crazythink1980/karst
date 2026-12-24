@@ -208,7 +208,9 @@ impl EditorView {
                     0.62,
                 )
             }
-            BlockKind::CodeBlock { .. } => (style.code_font_size, style.line_height, 0.0, 0.62),
+            BlockKind::CodeBlock { .. } | BlockKind::MathBlock => {
+                (style.code_font_size, style.line_height, 0.0, 0.62)
+            }
             BlockKind::Paragraph
             | BlockKind::ListItem { .. }
             | BlockKind::Quote { .. }

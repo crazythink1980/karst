@@ -763,3 +763,11 @@ fn reference_link_definition_roundtrip() {
     assert_eq!(blocks[1].text, "[ref]: https://example.com");
     assert_roundtrip(&fm, &blocks);
 }
+
+#[test]
+fn math_block_roundtrip() {
+    let fm = sample_fm();
+    let blocks = parse_body_with_head("$$\nx^2 + y^2\n$$\n");
+    assert_eq!(blocks[0].kind, BlockKind::MathBlock);
+    assert_roundtrip(&fm, &blocks);
+}

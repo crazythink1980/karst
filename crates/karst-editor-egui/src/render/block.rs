@@ -43,7 +43,7 @@ pub(crate) fn paint_block(
                 Stroke::new(1.0, colors.divider),
             );
         }
-        BlockKind::CodeBlock { .. } | BlockKind::Table => {
+        BlockKind::CodeBlock { .. } | BlockKind::Table | BlockKind::MathBlock => {
             // 源码底色；字体由 font_and_line_height 决定（代码块等宽，表格正文比例字体）
             let bg = Rect::from_min_size(
                 pos,
