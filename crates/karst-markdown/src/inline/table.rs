@@ -20,8 +20,9 @@ pub enum TableAlign {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TableCell {
     pub runs: Vec<InlineRun>,
-    /// 空单元格也需要的源字符偏移（用于点击落点）。
+    /// 单元格在整张表源码中的起止 char 偏移（含两侧空格与边界，用于点击落点/单元格编辑）。
     pub source_start: usize,
+    pub source_end: usize,
 }
 
 /// 解析后的表格。
@@ -74,6 +75,7 @@ pub fn parse_table_with(text: &str, options: &ParseOptions) -> Option<TableData>
                 let cell = TableCell {
                     runs: Vec::new(),
                     source_start,
+                    source_end,
                 };
                 current_cell = Some((cell, InlineBuilder::default()));
             }

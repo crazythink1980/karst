@@ -21,7 +21,7 @@ mod tests;
 pub(crate) use dispatch::rendered_layout_and_paint;
 #[cfg(test)]
 pub(crate) use dispatch::{RenderRoute, route_for};
-pub(crate) use hit_test::rendered_hit_test;
+pub(crate) use hit_test::{rendered_hit_test, table_cell_at};
 pub(crate) use paint::{PaintParams, paint_rendered_block};
 
 /// 当前主题下的渲染颜色。
@@ -104,6 +104,9 @@ pub(crate) struct TableCellPaint {
     /// 渲染文本 char 偏移 → 表格源码 char 偏移
     pub source_map: Vec<usize>,
     pub text_len: usize,
+    /// 单元格在整张表源码中的内容起止 char 偏移（已去掉两侧空白，供单元格编辑替换）。
+    pub char_start: usize,
+    pub char_end: usize,
 }
 
 /// 一个非当前块的渲染结果。

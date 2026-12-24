@@ -435,3 +435,31 @@ fn wikilink_parses_kind_and_markers() {
     let runs = parse_inline_with("[[Page]]", &options);
     assert!(!runs.iter().any(|run| run.kind == InlineRunKind::WikiLink));
 }
+
+#[test]
+fn table_cells_report_source_ranges_for_editing() {
+    let text = "| A | **B** |\n|---|---|\n| 1 | 2 |";
+    let table = parse_table(text).expect("应解析为表格");
+    let chars: Vec<char> = text.chars().collect();
+    let cell = &table.headers[0];
+    assert_eq!(
+        chars[cell.source_start..cell.source_end]
+            .iter()
+            .collect::<String>(),
+        " A "
+    );
+    let cell = &table.headers[1];
+    assert_eq!(
+        chars[cell.source_start..cell.source_end]
+            .iter()
+            .collect::<String>(),
+        " **B** "
+    );
+    let cell = &table.rows[0][1];
+    assert_eq!(
+        chars[cell.source_start..cell.source_end]
+            .iter()
+            .collect::<String>(),
+        " 2 "
+    );
+}

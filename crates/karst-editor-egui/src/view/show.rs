@@ -142,6 +142,7 @@ impl EditorView {
                     continue;
                 }
                 if self.table_edit_source.is_none()
+                    && self.table_cell_edit.is_none()
                     && let Some(cursor) = self.current_cursor()
                     && self.is_table_block(cursor.block)
                 {

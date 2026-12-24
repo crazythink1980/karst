@@ -278,7 +278,8 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
     super::wikilink::render_wikilink_popup(ctx, state);
 
     // IME 允许状态必须覆盖所有文本输入控件：编辑器或搜索框任一持有焦点。
-    let ime_allowed = state.editor.is_focused() || state.search_focused || state.palette_open;
+    let ime_allowed =
+        state.editor.has_text_input_focus() || state.search_focused || state.palette_open;
     state.window_host.set_ime_allowed(ime_allowed);
     if state.search_focused
         && let Some(rect) = state.search_ime_rect

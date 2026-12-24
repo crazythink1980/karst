@@ -1,7 +1,8 @@
 //! Karst 性能基线基准（无外部依赖；`cargo bench -p karst-bench` 或 `-- --quick`）。
 //!
-//! 覆盖 4 个基线场景：10k 块文档打开 + 首次布局、文档切换（LRU 缓存命中 + 渲染帧）、
-//! 大段 Markdown 粘贴、SQLite 索引重建与搜索。输出中位数/最小值，便于跨版本对比。
+//! 覆盖 6 个基线场景：10k 块文档打开 + 首次布局、文档切换（LRU 缓存命中 + 渲染帧）、
+//! 大段 Markdown 粘贴、SQLite 索引重建与搜索、UI 启动（init + 首帧）、长文档滚动重排。
+//! 输出中位数/最小值，便于跨版本对比。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -459,6 +460,114 @@ fn bench_index(quick: bool) {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn bench_startup(quick: bool) {
+    println!("\n[5] 启动（UI init + 首帧）");
+    let doc_blocks = if quick { 800 } else { 3_000 };
+    let markdown = markdown_with_blocks(doc_blocks, 500);
+    let blocks = parse_fragment(&markdown);
+    let mut next = 1u64;
+    let document = assign_block_ids(blocks, &mut next);
+    let path = PathBuf::from("/bench/notes/startup.md");
+    let summary = NoteSummary {
+        id: document.meta.id.clone(),
+        title: "Startup Bench".to_owned(),
+        path: path.clone(),
+        updated: parse_rfc3339_utc("2026-12-19T15:00:00Z").expect("time"),
+        tags: Vec::new(),
+    };
+    let session = SessionState {
+        active_note_path: Some(path.clone()),
+        ..SessionState::default()
+    };
+    let backend: Arc<dyn Backend> = Arc::new(BenchBackend::new(
+        vec![(path, document, BlockIdAllocator::new(next))],
+        vec![summary],
+        session,
+    ));
+    let host: Arc<dyn WindowHost> = Arc::new(BenchHost);
+    let ctx = egui::Context::default();
+    // 预热字体/上下文，避免把首次字体加载计入启动首帧。
+    {
+        let mut warm = init(&backend, host.clone());
+        let out = ctx.run_pass(
+            RawInput {
+                screen_rect: Some(screen()),
+                focused: true,
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, &mut warm),
+        );
+        out.drop_without_applying_deltas();
+    }
+
+    let iterations = if quick { 3 } else { 10 };
+    let mut init_times = measure(iterations, || {
+        let state = init(&backend, host.clone());
+        std::hint::black_box(state);
+    });
+    report("ui init (session+open+list)", &mut init_times);
+
+    let mut first_frame_times = measure(iterations, || {
+        let mut state = init(&backend, host.clone());
+        let out = ctx.run_pass(
+            RawInput {
+                screen_rect: Some(screen()),
+                focused: true,
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, &mut state),
+        );
+        out.drop_without_applying_deltas();
+        std::hint::black_box(state);
+    });
+    report("ui init + first render frame", &mut first_frame_times);
+}
+
+fn bench_scroll_reflow(quick: bool) {
+    println!("\n[6] 长文档滚动重排（滚轮进入新视口后的布局+绘制帧）");
+    let blocks = if quick { 1_500 } else { 5_000 };
+    let markdown = markdown_with_blocks(blocks, 700);
+    let ctx = egui::Context::default();
+    // 预热字体/上下文。
+    editor_frame(&ctx, &mut make_view("warmup\n").0, Vec::new());
+
+    let (mut view, parsed) = make_view(&markdown);
+    editor_frame(&ctx, &mut view, Vec::new());
+    let iterations = if quick { 8 } else { 30 };
+    let step = if quick { 240.0 } else { 360.0 };
+    let center = screen().center();
+    let mut frame_times = Vec::new();
+    let mut scroll_moved = false;
+    for _ in 0..iterations {
+        let before = view.scroll_y();
+        let started = Instant::now();
+        editor_frame(
+            &ctx,
+            &mut view,
+            vec![
+                Event::PointerMoved(center),
+                Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: Vec2::new(0.0, -step),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        frame_times.push(started.elapsed());
+        if view.scroll_y() > before {
+            scroll_moved = true;
+        }
+    }
+    report("scroll wheel + layout/redraw", &mut frame_times);
+    println!(
+        "  blocks={parsed}, scroll_y={:.1}, moved={scroll_moved}",
+        view.scroll_y()
+    );
+    assert!(scroll_moved, "滚动基准应实际改变滚动位置");
+}
+
 fn main() {
     let quick = std::env::args().any(|arg| arg == "--quick");
     println!(
@@ -474,5 +583,7 @@ fn main() {
     bench_document_switch(quick);
     bench_large_paste(quick);
     bench_index(quick);
+    bench_startup(quick);
+    bench_scroll_reflow(quick);
     println!("\n完成。数值受机器/后台负载影响；对比时请在同一环境用同一模式运行。");
 }

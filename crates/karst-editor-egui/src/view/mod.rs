@@ -26,6 +26,7 @@ mod layout;
 mod paint;
 mod selection;
 mod show;
+mod table_edit;
 
 #[cfg(test)]
 mod tests;
@@ -113,6 +114,8 @@ pub struct EditorView {
     /// 表格默认渲染为网格；只有用户点击表格、按 Enter 或开始输入时才进入源码编辑，
     /// 这样打开/粘贴表格时不会因为光标恰好落在表格里而一直显示源码。
     table_edit_source: Option<BlockId>,
+    /// 正在网格内编辑的表格单元格（M5 收尾）。
+    pub(crate) table_cell_edit: Option<table_edit::TableCellEdit>,
 }
 
 impl EditorView {
@@ -162,6 +165,7 @@ impl EditorView {
             pending_click_wikilink: None,
             pending_click_footnote: None,
             table_edit_source: None,
+            table_cell_edit: None,
         }
     }
 
@@ -418,6 +422,11 @@ impl EditorView {
     pub fn is_focused(&self) -> bool {
         self.focused
     }
+
+    /// 编辑器内是否有文本输入焦点（正文编辑器或表格单元格编辑器）。
+    pub fn has_text_input_focus(&self) -> bool {
+        self.focused || self.table_cell_edit.is_some()
+    }
     /// 有效的当前光标：`DocHandler` 的光标若在文档中不存在则回退到首块开头。
     pub(crate) fn current_cursor(&self) -> Option<Cursor> {
         let document = self.session.document();
@@ -505,6 +514,7 @@ impl EditorView {
 
     /// 光标离开表格或表格不再是表格时，退出表格源码编辑状态。
     pub(crate) fn sync_table_edit_mode(&mut self) {
+        self.sync_table_cell_edit();
         if self.session.cursor().selection.is_some() {
             self.table_edit_source = None;
             return;
@@ -519,7 +529,7 @@ impl EditorView {
 
     /// 表格处于网格状态时，编辑类输入自动进入源码编辑模式。
     pub(crate) fn ensure_table_edit_for_event(&mut self, event: &egui::Event) {
-        if self.table_edit_source.is_some() {
+        if self.table_edit_source.is_some() || self.table_cell_edit.is_some() {
             return;
         }
         let Some(cursor) = self.current_cursor() else {

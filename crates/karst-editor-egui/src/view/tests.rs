@@ -1230,7 +1230,7 @@ fn pasting_table_into_empty_note_renders_grid() {
 }
 
 #[test]
-fn escape_leaves_table_source_editing_and_restores_grid() {
+fn escape_leaves_table_cell_editing_and_restores_grid() {
     let mut v = view(vec![
         para(1, "intro"),
         Block {
@@ -1269,13 +1269,17 @@ fn escape_leaves_table_source_editing_and_restores_grid() {
     assert_eq!(
         v.cursor().cursor.map(|c| c.block),
         Some(BlockId(2)),
-        "点击表格后应进入表格源码编辑"
+        "点击表格后应进入表格单元格编辑"
     );
+    assert!(v.table_cell_edit.is_some(), "点击单元格应进入内联编辑");
+    assert_eq!(v.table_edit_source, None, "不应切换到整表源码");
     let texts = frame_texts(&ctx, &mut v, screen_rect);
-    assert!(
-        texts.iter().any(|text| text.contains("|---|---|")),
-        "源码编辑时显示表格源码: {texts:?}"
-    );
+    for cell in ["A", "B", "1", "2"] {
+        assert!(
+            texts.iter().any(|text| text == cell),
+            "单元格编辑时网格仍应渲染 {cell}: {texts:?}"
+        );
+    }
     run_editor_frame(
         &ctx,
         &mut v,
@@ -1288,6 +1292,7 @@ fn escape_leaves_table_source_editing_and_restores_grid() {
             modifiers: egui::Modifiers::NONE,
         }],
     );
+    assert!(v.table_cell_edit.is_none(), "Esc 应退出单元格编辑");
     let texts = frame_texts(&ctx, &mut v, screen_rect);
     for cell in ["A", "B", "1", "2"] {
         assert!(
@@ -1649,13 +1654,13 @@ fn holding_mouse_on_tall_table_grid_does_not_toggle_between_grid_and_source() {
     ];
     run_editor_frame(&ctx, &mut v, screen_rect, events);
     assert_eq!(v.cursor().cursor.map(|c| c.block), Some(BlockId(2)));
-    assert_eq!(v.table_edit_source, Some(BlockId(2)));
+    assert_eq!(v.table_edit_source, None);
     for _ in 0..4 {
         run_editor_frame(&ctx, &mut v, screen_rect, Vec::new());
-        assert_eq!(
-            v.table_edit_source,
-            Some(BlockId(2)),
-            "按住鼠标期间不应在网格与源码编辑间来回切换"
+        assert_eq!(v.table_edit_source, None);
+        assert!(
+            v.table_cell_edit.is_none(),
+            "按住阶段不应提前进入单元格编辑"
         );
         assert_eq!(
             v.cursor().cursor.map(|c| c.block),
@@ -1674,11 +1679,12 @@ fn holding_mouse_on_tall_table_grid_does_not_toggle_between_grid_and_source() {
             modifiers: egui::Modifiers::NONE,
         }],
     );
-    assert_eq!(v.table_edit_source, Some(BlockId(2)));
+    assert!(v.table_cell_edit.is_some(), "松开后应进入单元格编辑");
+    assert_eq!(v.table_edit_source, None);
 }
 
 #[test]
-fn inactive_table_renders_grid_and_click_activates_source() {
+fn inactive_table_renders_grid_and_click_edits_cell() {
     let mut v = view(vec![
         para(1, "intro"),
         Block {
@@ -1713,16 +1719,31 @@ fn inactive_table_renders_grid_and_click_activates_source() {
         },
     ];
     run_editor_frame(&ctx, &mut v, screen_rect, events);
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        screen_rect,
+        vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
     assert_eq!(
         v.cursor().cursor.map(|c| c.block),
         Some(BlockId(2)),
         "点击表格后应激活表格块"
     );
+    assert!(v.table_cell_edit.is_some(), "点击单元格应进入单元格编辑");
+    assert_eq!(v.table_edit_source, None, "不应切换到整表源码");
     let texts = frame_texts(&ctx, &mut v, screen_rect);
-    assert!(
-        texts.iter().any(|text| text.contains("| A | B |")),
-        "激活后表格应显示源码: {texts:?}"
-    );
+    for cell in ["A", "B", "1", "2"] {
+        assert!(
+            texts.iter().any(|text| text == cell),
+            "单元格编辑时网格仍应渲染 {cell}: {texts:?}"
+        );
+    }
 }
 
 #[test]
@@ -3154,4 +3175,77 @@ fn enter_on_empty_nested_list_item_retreats_level_then_exits() {
     assert_eq!(v.document().blocks.len(), 2);
     assert_eq!(v.document().blocks[1].kind, BlockKind::Paragraph);
     assert_eq!(v.document().blocks[1].text, "");
+}
+
+#[test]
+fn table_cell_edit_commits_on_enter_and_undo_restores() {
+    let mut v = view(vec![
+        para(1, "intro"),
+        Block {
+            id: BlockId(2),
+            kind: BlockKind::Table,
+            text: "| A | B |\n|---|---|\n| 1 | 2 |".to_owned(),
+        },
+    ]);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    let top2 = v.layout_cache.block_top(BlockId(2)).unwrap();
+    let pos = pos2(60.0, top2 + 8.0);
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert!(v.table_cell_edit.is_some());
+    run_editor_frame(&ctx, &mut v, rect, vec![egui::Event::Text("Z".to_owned())]);
+    assert!(
+        v.table_cell_edit
+            .as_ref()
+            .is_some_and(|edit| edit.buffer.contains('Z')),
+        "缓冲区应收到键入字符"
+    );
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert!(v.table_cell_edit.is_none(), "Enter 应提交并退出单元格编辑");
+    assert_eq!(
+        v.document().blocks[1].text,
+        "| AZ | B |\n|---|---|\n| 1 | 2 |"
+    );
+    assert_eq!(v.table_edit_source, None);
+    v.undo().unwrap();
+    assert_eq!(
+        v.document().blocks[1].text,
+        "| A | B |\n|---|---|\n| 1 | 2 |"
+    );
 }

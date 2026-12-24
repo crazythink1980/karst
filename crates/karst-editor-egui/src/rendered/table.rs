@@ -32,6 +32,7 @@ pub(crate) fn table_layout_and_paint(
         .max(1);
     let available_width = width.max(1.0);
     let text_len = block.text.chars().count();
+    let source_chars: Vec<char> = block.text.chars().collect();
 
     let mut all_rows: Vec<(bool, &[TableCell])> = Vec::new();
     if !table.headers.is_empty() {
@@ -97,6 +98,21 @@ pub(crate) fn table_layout_and_paint(
         for col in 0..columns {
             let cell = cells.get(col);
             let runs = cell.map(|c| c.runs.as_slice()).unwrap_or(&[]);
+            let (char_start, char_end) = cell
+                .map(|cell| {
+                    let start = cell.source_start.min(source_chars.len());
+                    let end = cell.source_end.min(source_chars.len()).max(start);
+                    let mut start = start;
+                    let mut end = end;
+                    while start < end && source_chars[start].is_whitespace() {
+                        start += 1;
+                    }
+                    while end > start && source_chars[end - 1].is_whitespace() {
+                        end -= 1;
+                    }
+                    (start, end)
+                })
+                .unwrap_or((0, 0));
             let (display, mut source_map) = inline_display(runs, text_len);
             if source_map.len() <= 1 {
                 let source_start = cell.map(|c| c.source_start).unwrap_or(0).min(text_len);
@@ -152,6 +168,8 @@ pub(crate) fn table_layout_and_paint(
                 underline_ranges,
                 source_map,
                 text_len,
+                char_start,
+                char_end,
             });
         }
         rows_paint.push(TableRowPaint {

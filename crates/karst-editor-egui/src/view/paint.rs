@@ -50,9 +50,34 @@ impl EditorView {
 
         // 交互/焦点：整个内容矩形是一个可点击的编辑器区域
         let editor_id = egui::Id::unique("karst_editor");
-        let response = ui.interact(content_rect, editor_id, egui::Sense::click_and_drag());
+        let cell_edit_active = self.table_cell_edit.is_some();
+        // 单元格编辑期间整块区域只做 hover，不注册 click/drag：
+        // 否则整块 interact 会在按住/松开时抢走单元格 TextEdit 的焦点。
+        let response = ui.interact(
+            content_rect,
+            editor_id,
+            if cell_edit_active {
+                egui::Sense::hover()
+            } else {
+                egui::Sense::click_and_drag()
+            },
+        );
         let primary_down = ui.input(|i| i.pointer.primary_down());
-        if response.clicked() || response.is_pointer_button_down_on() {
+        let pointer_consumed_by_cell = cell_edit_active;
+        if cell_edit_active {
+            let clicked = ui.input(|i| i.pointer.any_click());
+            let pointer = ui.input(|i| i.pointer.interact_pos().or_else(|| i.pointer.latest_pos()));
+            if clicked
+                && let Some(pointer) = pointer
+                && let Some(cell_rect) = self.table_cell_edit_rect(content_rect, text_left)
+                && !cell_rect.contains(pointer)
+            {
+                // 点击活动单元格外：提交（进入 undo/journal），退出单元格编辑。
+                self.commit_table_cell_edit(output);
+            }
+        }
+        if !pointer_consumed_by_cell && (response.clicked() || response.is_pointer_button_down_on())
+        {
             ui.memory_mut(|m| m.request_focus(editor_id));
             if let Some(pointer) = response.interact_pointer_pos() {
                 if let Some(block_id) = self.task_checkbox_at(pointer, content_rect, text_left) {
@@ -214,19 +239,57 @@ impl EditorView {
                                 }
                             }
                         } else if !clicked_is_active {
-                            // 点击源码块/表格：激活该块（下次布局显示源码），不做拖选。
+                            // 点击源码块/表格：表格优先进入单元格内联编辑；其它源码块
+                            // 仍激活为整块源码（下次布局切换），不做拖选。
                             self.pointer_anchor = None;
-                            self.pointer_gesture_consumed = true;
                             self.pending_click_wikilink = None;
                             self.pending_click_footnote = None;
-                            self.table_edit_source = clicked_is_table.then_some(c.block);
-                            let snapshot = EditorSelectionSnapshot {
-                                cursor: Some(c),
-                                selection: None,
-                            };
-                            if self.session.cursor() != &snapshot {
-                                self.session.set_cursor(snapshot);
+                            let mut handled_cell = false;
+                            if clicked_is_table && self.table_edit_source.is_none() {
+                                if response.clicked() {
+                                    if let Some(top) = self.layout_cache.block_top(c.block)
+                                        && let Some(block) = self.block_by_id(c.block)
+                                        && let Some(paint) = self.rendered_paints.get(&c.block)
+                                    {
+                                        let block_pos =
+                                            egui::pos2(text_rect.left(), content_rect.top() + top);
+                                        if let Some((row, col)) = rendered::table_cell_at(
+                                            block, paint, pointer, block_pos,
+                                        ) {
+                                            handled_cell =
+                                                self.begin_table_cell_edit(c.block, row, col);
+                                        }
+                                    }
+                                } else {
+                                    // 按住鼠标阶段先保持在网格上，等松开（clicked）再进入
+                                    // 单元格编辑；否则 TextEdit 在点击尚未完成时拿到焦点，
+                                    // 松开事件会立即把焦点清掉。
+                                    handled_cell = true;
+                                }
+                            }
+                            if handled_cell {
+                                if self.table_cell_edit.is_none() {
+                                    // 按住阶段：先把光标落到单元格内，松开后再进入编辑。
+                                    let snapshot = EditorSelectionSnapshot {
+                                        cursor: Some(c),
+                                        selection: None,
+                                    };
+                                    if self.session.cursor() != &snapshot {
+                                        self.session.set_cursor(snapshot);
+                                    }
+                                }
                                 output.cursor_moved = true;
+                            } else {
+                                self.pointer_gesture_consumed = true;
+                                self.table_edit_source = clicked_is_table.then_some(c.block);
+                                let snapshot = EditorSelectionSnapshot {
+                                    cursor: Some(c),
+                                    selection: None,
+                                };
+                                if self.session.cursor() != &snapshot {
+                                    self.session.set_cursor(snapshot);
+                                    output.cursor_moved = true;
+                                }
                             }
                         } else if self.pointer_anchor.is_none() || response.clicked() {
                             if !self.is_table_block(c.block) {
@@ -378,6 +441,9 @@ impl EditorView {
                 );
             }
         }
+
+        // 表格单元格内联编辑器覆盖在网格之上（在块绘制之后、选区/光标之前）。
+        self.paint_table_cell_editor(ui, content_rect, text_left, output);
 
         let snapshot = self.session.cursor().clone();
 
