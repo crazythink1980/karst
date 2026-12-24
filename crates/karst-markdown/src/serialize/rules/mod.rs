@@ -13,17 +13,18 @@ pub(crate) mod paragraph;
 pub(crate) mod quote;
 pub(crate) mod table;
 
-/// 单个块的 Markdown 文本（不含块尾换行）。
-pub(crate) fn block_markdown(block: &Block, list_number: Option<u64>) -> String {
+/// 单个块的 Markdown 文本（不含块尾换行）；`indent_spaces` 为列表项累计缩进列数。
+pub(crate) fn block_markdown(
+    block: &Block,
+    list_number: Option<u64>,
+    indent_spaces: usize,
+) -> String {
     match &block.kind {
         BlockKind::Paragraph => paragraph::markdown(block),
         BlockKind::Heading(level) => heading::markdown(block, *level),
         BlockKind::ListItem {
-            ordered,
-            indent,
-            checked,
-            ..
-        } => list::markdown(block, *ordered, *indent, list_number, *checked),
+            ordered, checked, ..
+        } => list::markdown(block, *ordered, indent_spaces, list_number, *checked),
         BlockKind::CodeBlock { lang } => code_block::markdown(block, lang.as_deref()),
         BlockKind::Quote { callout } => quote::markdown(block, *callout),
         BlockKind::Divider => divider::markdown(),

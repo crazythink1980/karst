@@ -83,6 +83,7 @@
 
 - **数据模型**：`BlockKind::ListItem { ordered: bool, indent: u8, number: u32 }`。
 - **渲染**：marker 列宽 26px；`•` 或派生编号（`list_item_numbers` 按同层连续项计算）；缩进 `indent × 24px`；marker 颜色 `text.tertiary`。
+- **序列化**：列表项缩进按父级列表标记实际宽度累计（有序 `编号位数 + ". "`，无序/任务 `"- "` 宽 2），保证有序多级列表保存重开后仍被解析为同一嵌套层级；相邻列表项单换行连接。
 - **编辑**：Tab/Shift+Tab 缩进子树；块首输入另一 marker 切换类型；块首 Backspace 先退出列表；非空项 Enter 产生同层下一项；空项 Enter 顶层转为普通段落，嵌套项回退到上一级列表（沿用父级列表类型），走 `Command::ExitBlock`（可撤销/进 journal）。
 
 ### 3.4 任务列表（M3a 已实现）

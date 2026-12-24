@@ -771,3 +771,153 @@ fn math_block_roundtrip() {
     assert_eq!(blocks[0].kind, BlockKind::MathBlock);
     assert_roundtrip(&fm, &blocks);
 }
+
+#[test]
+fn ordered_nested_lists_roundtrip_indent() {
+    let fm = sample_fm();
+    let blocks = vec![
+        b(
+            BlockKind::ListItem {
+                ordered: true,
+                indent: 0,
+                number: 1,
+                checked: None,
+            },
+            "one",
+        ),
+        b(
+            BlockKind::ListItem {
+                ordered: true,
+                indent: 1,
+                number: 1,
+                checked: None,
+            },
+            "nested one",
+        ),
+        b(
+            BlockKind::ListItem {
+                ordered: true,
+                indent: 2,
+                number: 1,
+                checked: None,
+            },
+            "deep",
+        ),
+        b(
+            BlockKind::ListItem {
+                ordered: true,
+                indent: 1,
+                number: 2,
+                checked: None,
+            },
+            "nested two",
+        ),
+        b(
+            BlockKind::ListItem {
+                ordered: true,
+                indent: 0,
+                number: 2,
+                checked: None,
+            },
+            "two",
+        ),
+    ];
+    assert_roundtrip(&fm, &blocks);
+}
+
+#[test]
+fn mixed_ordered_unordered_nested_lists_roundtrip_indent() {
+    let fm = sample_fm();
+    let blocks = vec![
+        b(
+            BlockKind::ListItem {
+                ordered: false,
+                indent: 0,
+                number: 0,
+                checked: None,
+            },
+            "parent",
+        ),
+        b(
+            BlockKind::ListItem {
+                ordered: true,
+                indent: 1,
+                number: 1,
+                checked: None,
+            },
+            "child one",
+        ),
+        b(
+            BlockKind::ListItem {
+                ordered: true,
+                indent: 1,
+                number: 2,
+                checked: None,
+            },
+            "child two",
+        ),
+        b(
+            BlockKind::ListItem {
+                ordered: true,
+                indent: 0,
+                number: 1,
+                checked: None,
+            },
+            "ordered parent",
+        ),
+        b(
+            BlockKind::ListItem {
+                ordered: false,
+                indent: 1,
+                number: 0,
+                checked: None,
+            },
+            "bullet child",
+        ),
+        b(
+            BlockKind::ListItem {
+                ordered: false,
+                indent: 0,
+                number: 0,
+                checked: Some(false),
+            },
+            "task parent",
+        ),
+        b(
+            BlockKind::ListItem {
+                ordered: false,
+                indent: 1,
+                number: 0,
+                checked: None,
+            },
+            "task child",
+        ),
+    ];
+    assert_roundtrip(&fm, &blocks);
+}
+
+#[test]
+fn ordered_list_with_multi_digit_parent_roundtrips_nesting() {
+    let fm = sample_fm();
+    let blocks = vec![
+        b(
+            BlockKind::ListItem {
+                ordered: true,
+                indent: 0,
+                number: 10,
+                checked: None,
+            },
+            "ten",
+        ),
+        b(
+            BlockKind::ListItem {
+                ordered: true,
+                indent: 1,
+                number: 1,
+                checked: None,
+            },
+            "child",
+        ),
+    ];
+    assert_roundtrip(&fm, &blocks);
+}

@@ -76,3 +76,50 @@ fn serializes_task_list_and_callout_markers() {
     assert!(out.contains("- [x] done"));
     assert!(out.contains("> [!WARNING]\n> line1\n> line2"), "out={out}");
 }
+
+#[test]
+fn nested_list_indentation_uses_parent_marker_width() {
+    let blocks = vec![
+        block(
+            BlockKind::ListItem {
+                ordered: true,
+                indent: 0,
+                number: 1,
+                checked: None,
+            },
+            "one",
+        ),
+        block(
+            BlockKind::ListItem {
+                ordered: true,
+                indent: 1,
+                number: 1,
+                checked: None,
+            },
+            "child",
+        ),
+        block(
+            BlockKind::ListItem {
+                ordered: true,
+                indent: 2,
+                number: 1,
+                checked: None,
+            },
+            "deep",
+        ),
+        block(
+            BlockKind::ListItem {
+                ordered: true,
+                indent: 0,
+                number: 2,
+                checked: None,
+            },
+            "two",
+        ),
+    ];
+    let out = serialize_body(&blocks);
+    assert!(
+        out.contains("1. one\n   1. child\n      1. deep\n2. two"),
+        "out=\n{out}"
+    );
+}

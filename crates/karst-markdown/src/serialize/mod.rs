@@ -34,6 +34,10 @@ pub fn serialize_body(blocks: &[Block]) -> String {
     let list_numbers = list_item_numbers(blocks);
     let mut out = String::new();
     let mut prev_kind: Option<&BlockKind> = None;
+    // 每层列表父项的实际标记宽度（有序按编号位数 + ". "，无序/任务按 "- "），
+    // 子项缩进取所有祖先宽度之和：CommonMark 要求至少缩进到父项内容列，
+    // 固定 2 空格会让有序列表（"1. " 宽 3）的嵌套在重新解析时丢失。
+    let mut list_marker_widths: Vec<usize> = Vec::new();
     for (i, block) in blocks.iter().enumerate() {
         if i > 0 {
             // 相邻列表项之间只用一个换行（保持同一列表/嵌套关系）；其余块之间空一行
@@ -41,7 +45,31 @@ pub fn serialize_body(blocks: &[Block]) -> String {
                 prev_kind.is_some_and(BlockKind::is_list_item) && block.kind.is_list_item();
             out.push_str(if both_list_items { "\n" } else { "\n\n" });
         }
-        out.push_str(&block_markdown(block, list_numbers[i]));
+        let indent_spaces = match &block.kind {
+            BlockKind::ListItem {
+                ordered, indent, ..
+            } => {
+                let depth = usize::from(*indent);
+                list_marker_widths.truncate(depth);
+                while list_marker_widths.len() < depth {
+                    // 缺失祖先（例如用户直接缩进首项）：按最保守的 2 列补齐。
+                    list_marker_widths.push(2);
+                }
+                let spaces = list_marker_widths.iter().sum();
+                let width = if *ordered {
+                    list_numbers[i].unwrap_or(1).to_string().len() + 2
+                } else {
+                    2
+                };
+                list_marker_widths.push(width);
+                spaces
+            }
+            _ => {
+                list_marker_widths.clear();
+                0
+            }
+        };
+        out.push_str(&block_markdown(block, list_numbers[i], indent_spaces));
         prev_kind = Some(&block.kind);
     }
     out.push('\n');

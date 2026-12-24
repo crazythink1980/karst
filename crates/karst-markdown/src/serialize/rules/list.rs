@@ -5,7 +5,7 @@ use karst_core::Block;
 pub(crate) fn markdown(
     block: &Block,
     ordered: bool,
-    indent: u8,
+    indent_spaces: usize,
     list_number: Option<u64>,
     checked: Option<bool>,
 ) -> String {
@@ -15,10 +15,5 @@ pub(crate) fn markdown(
         None if ordered => format!("{}. ", list_number.unwrap_or(1)),
         None => "- ".to_owned(),
     };
-    format!(
-        "{}{}{}",
-        "  ".repeat(usize::from(indent)),
-        marker,
-        block.text
-    )
+    format!("{}{}{}", " ".repeat(indent_spaces), marker, block.text)
 }
