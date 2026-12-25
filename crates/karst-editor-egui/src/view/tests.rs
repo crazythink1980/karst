@@ -993,7 +993,8 @@ fn markdown_paste_parses_blocks_in_one_journal_batch() {
             },
             BlockKind::CodeBlock {
                 lang: Some("rust".to_owned())
-            }
+            },
+            BlockKind::Paragraph,
         ]
     );
     let texts: Vec<&str> = v
@@ -1002,7 +1003,7 @@ fn markdown_paste_parses_blocks_in_one_journal_batch() {
         .iter()
         .map(|block| block.text.as_str())
         .collect();
-    assert_eq!(texts, vec!["Title", "a", "b", "fn x() {}"]);
+    assert_eq!(texts, vec!["Title", "a", "b", "fn x() {}", ""]);
     let records = v.take_journal_records();
     assert_eq!(records.len(), 1, "整段 Markdown 粘贴应是一个 journal 批次");
     assert!(records[0].cmds.len() > 1);
@@ -1244,12 +1245,14 @@ fn table_renders_by_default_when_cursor_is_on_table() {
 fn pasting_table_into_empty_note_renders_grid() {
     let mut v = view(vec![para(1, "")]);
     assert!(v.paste_text("| A | B |\n|---|---|\n| 1 | 2 |"));
-    let table_id = v.document().blocks[0].id;
     assert_eq!(v.document().blocks[0].kind, BlockKind::Table);
+    assert_eq!(v.document().blocks.len(), 2, "文件末尾表格后应补一个空段落");
+    assert_eq!(v.document().blocks[1].kind, BlockKind::Paragraph);
+    assert_eq!(v.document().blocks[1].text, "");
     assert_eq!(
         v.cursor().cursor.map(|c| c.block),
-        Some(table_id),
-        "粘贴后光标应在表格块末尾"
+        Some(v.document().blocks[1].id),
+        "粘贴表格后光标应落到新增空段落以便继续输入"
     );
     let ctx = egui::Context::default();
     let screen_rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
@@ -1342,18 +1345,24 @@ fn typing_pipe_header_and_enter_converts_to_table_and_selects_grid() {
             modifiers: egui::Modifiers::NONE,
         }],
     );
-    assert_eq!(v.document().blocks.len(), 1);
+    assert_eq!(v.document().blocks.len(), 2, "文件末尾表格后应补一个空段落");
     assert_eq!(v.document().blocks[0].kind, BlockKind::Table);
+    assert_eq!(v.document().blocks[1].kind, BlockKind::Paragraph);
+    assert_eq!(v.document().blocks[1].text, "");
     assert_eq!(
         v.document().blocks[0].text,
-        "|||\n| --- | --- |\n",
-        "回车应自动补分隔行并保留用户表头"
+        "|||\n| --- | --- |\n|  |  |",
+        "回车应自动补分隔行和空数据行并保留用户表头"
     );
     assert_eq!(
         v.table_edit_source, None,
         "手工创建表格后不应自动进入整表源码"
     );
-    assert_eq!(v.selected_block, Some(BlockId(1)), "应选中整个表格");
+    assert_eq!(v.selected_block, None, "光标已落到新增空段落");
+    assert_eq!(
+        v.cursor().cursor.map(|c| c.block),
+        Some(v.document().blocks[1].id)
+    );
     let texts = frame_texts(&ctx, &mut v, screen_rect);
     assert!(
         !texts.iter().any(|text| text.contains("| --- | --- |")),
@@ -1412,13 +1421,15 @@ fn manual_header_then_separator_row_on_enter_merges_to_table() {
             modifiers: egui::Modifiers::NONE,
         }],
     );
-    assert_eq!(v.document().blocks.len(), 1);
+    assert_eq!(v.document().blocks.len(), 2, "文件末尾表格后应补一个空段落");
     assert_eq!(v.document().blocks[0].id, BlockId(1));
     assert_eq!(v.document().blocks[0].kind, BlockKind::Table);
+    assert_eq!(v.document().blocks[1].kind, BlockKind::Paragraph);
+    assert_eq!(v.document().blocks[1].text, "");
     assert_eq!(
         v.document().blocks[0].text,
-        "| a | b |\n|---|---|\n",
-        "分隔行应合并进表头表格"
+        "| a | b |\n|---|---|\n|  |  |",
+        "分隔行应合并进表头表格并补空数据行"
     );
 }
 
@@ -2381,6 +2392,14 @@ fn insert_markdown_turns_empty_paragraph_into_image_block() {
         }
     );
     assert_eq!(v.document().blocks[0].text, "![图](attachments/a.png)");
+    assert_eq!(v.document().blocks.len(), 2, "文件末尾图片后应补一个空段落");
+    assert_eq!(v.document().blocks[1].kind, BlockKind::Paragraph);
+    assert_eq!(v.document().blocks[1].text, "");
+    assert_eq!(
+        v.cursor().cursor.map(|c| c.block),
+        Some(v.document().blocks[1].id),
+        "插入图片后光标应落到新增空段落"
+    );
 }
 
 #[test]
@@ -3785,4 +3804,92 @@ fn escape_and_outside_click_from_cell_edit_keep_grid() {
             "outside={outside}: 应渲染表格网格而非源码: {texts:?}"
         );
     }
+}
+
+#[test]
+fn table_source_enter_twice_exits_to_normal_paragraph() {
+    let mut v = view(vec![Block {
+        id: BlockId(1),
+        kind: BlockKind::Table,
+        text: "| A | B |\n|---|---|\n| 1 | 2 |".to_owned(),
+    }]);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    ctx.memory_mut(|m| m.request_focus(egui::Id::unique("karst_editor")));
+    let ctrl_enter = || {
+        vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers {
+                command: true,
+                ..egui::Modifiers::NONE
+            },
+        }]
+    };
+    run_editor_frame(&ctx, &mut v, rect, ctrl_enter());
+    assert_eq!(v.table_edit_source, Some(BlockId(1)));
+    let enter = || {
+        vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]
+    };
+    // 第一次回车：末尾产生空行，仍在表格源码中。
+    run_editor_frame(&ctx, &mut v, rect, enter());
+    assert!(v.document().blocks[0].text.ends_with('\n'));
+    assert_eq!(v.table_edit_source, Some(BlockId(1)));
+    // 第二次回车：退出表格，下面生成空普通段落。
+    run_editor_frame(&ctx, &mut v, rect, enter());
+    let _ = frame_texts(&ctx, &mut v, rect);
+    assert_eq!(v.document().blocks.len(), 2);
+    assert_eq!(v.document().blocks[0].kind, BlockKind::Table);
+    assert_eq!(v.document().blocks[1].kind, BlockKind::Paragraph);
+    assert_eq!(v.document().blocks[1].text, "");
+    assert_eq!(
+        v.cursor().cursor.map(|c| c.block),
+        Some(v.document().blocks[1].id)
+    );
+    assert_eq!(v.table_edit_source, None);
+    assert_eq!(v.source_block_id(), None, "退出后应回到普通文本输入");
+}
+
+#[test]
+fn code_block_creation_at_end_appends_paragraph_and_keeps_cursor_in_code() {
+    let mut v = view(vec![para(1, "")]);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    ctx.memory_mut(|m| m.request_focus(egui::Id::unique("karst_editor")));
+    for ch in "```".chars() {
+        run_editor_frame(&ctx, &mut v, rect, vec![egui::Event::Text(ch.to_string())]);
+    }
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert_eq!(v.document().blocks.len(), 2);
+    assert_eq!(
+        v.document().blocks[0].kind,
+        BlockKind::CodeBlock { lang: None }
+    );
+    assert_eq!(v.document().blocks[1].kind, BlockKind::Paragraph);
+    assert_eq!(
+        v.cursor().cursor.map(|c| c.block),
+        Some(v.document().blocks[0].id),
+        "创建代码块后光标应留在代码块内"
+    );
 }

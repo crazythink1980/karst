@@ -1,6 +1,6 @@
 //! 选区、剪贴板与列表缩进等编辑辅助。
 
-use karst_core::{Block, BlockKind, Command, Cursor, EditorSelectionSnapshot, Selection};
+use karst_core::{Block, BlockId, BlockKind, Command, Cursor, EditorSelectionSnapshot, Selection};
 use karst_markdown::parse_fragment;
 
 use super::EditorView;
@@ -179,6 +179,7 @@ impl EditorView {
                 }),
                 selection: None,
             });
+            self.ensure_trailing_paragraph_after(last_id, false);
         }
         changed
     }
@@ -483,6 +484,41 @@ impl EditorView {
         self.apply_and_report(commands)
     }
 
+    /// 在文件末尾插入表格/代码/图片等块后，自动补一个空 Paragraph 作为可编辑行。
+    /// 仅当 `block_id` 是文档最后一块且属于需要“退出块”的块类型时生效。
+    pub(crate) fn ensure_trailing_paragraph_after(
+        &mut self,
+        block_id: BlockId,
+        keep_cursor: bool,
+    ) -> bool {
+        let needs = self.session.document().blocks.last().is_some_and(|block| {
+            block.id == block_id && block_needs_trailing_paragraph(&block.kind)
+        });
+        if !needs {
+            return false;
+        }
+        let saved = self.current_cursor();
+        let new_id = self.session.alloc_block_id();
+        let changed = self.apply_and_report(vec![Command::InsertBlock {
+            after: Some(block_id),
+            block: Block {
+                id: new_id,
+                kind: BlockKind::Paragraph,
+                text: String::new(),
+            },
+        }]);
+        if changed
+            && keep_cursor
+            && let Some(saved) = saved
+        {
+            self.session.set_cursor(EditorSelectionSnapshot {
+                cursor: Some(saved),
+                selection: None,
+            });
+        }
+        changed
+    }
+
     pub(crate) fn paste_text(&mut self, text: &str) -> bool {
         let mut changed = self.delete_selection();
         if text.is_empty() {
@@ -542,6 +578,13 @@ impl EditorView {
             return changed;
         }
         let block_id = cursor.block;
+        let at_file_end = suffix.is_empty()
+            && self
+                .session
+                .document()
+                .blocks
+                .last()
+                .is_some_and(|block| block.id == block_id);
         let use_current_as_first = prefix.is_empty();
         let prefix_len = prefix.chars().count();
         let suffix_id = if suffix.is_empty() {
@@ -636,6 +679,17 @@ impl EditorView {
                     text: suffix,
                 },
             });
+        } else if at_file_end && block_needs_trailing_paragraph(&last_kind) {
+            // 插入表格/代码/图片等块且位于文件末尾：同一批次补一个空段落作为可编辑出口。
+            let id = self.session.alloc_block_id();
+            commands.push(Command::InsertBlock {
+                after: Some(last_id),
+                block: Block {
+                    id,
+                    kind: BlockKind::Paragraph,
+                    text: String::new(),
+                },
+            });
         } else if !matches!(last_kind, BlockKind::Divider) {
             // 最后一条命令带 cursor hint；空 InsertText 不改变内容，只把光标放到粘贴末尾。
             commands.push(Command::InsertText {
@@ -650,6 +704,17 @@ impl EditorView {
         changed |= self.apply_and_report(commands);
         changed
     }
+}
+
+fn block_needs_trailing_paragraph(kind: &BlockKind) -> bool {
+    matches!(
+        kind,
+        BlockKind::Table
+            | BlockKind::CodeBlock { .. }
+            | BlockKind::Image { .. }
+            | BlockKind::Divider
+            | BlockKind::MathBlock
+    )
 }
 
 /// 按文档顺序归一化选区端点（anchor/focus 可逆序）。

@@ -168,7 +168,7 @@ impl EditorView {
                         } if modifiers.command && !modifiers.shift && !modifiers.alt => {
                             if let Some(id) = self.selected_block.take() {
                                 if self.is_table_block(id) {
-                                    self.table_edit_source = Some(id);
+                                    self.enter_table_source_mode(id);
                                 } else if self.block_by_id(id).is_some_and(|b| b.kind.is_image()) {
                                     self.image_source = Some(id);
                                 }
@@ -227,8 +227,8 @@ impl EditorView {
                     } = event
                     {
                         if modifiers.command && !modifiers.shift && !modifiers.alt {
-                            // 整表源码逃生通道：Ctrl/Cmd+Enter。
-                            self.table_edit_source = Some(cursor.block);
+                            // 整表源码逃生通道：Ctrl/Cmd+Enter，光标落在源码末尾。
+                            self.enter_table_source_mode(cursor.block);
                             continue;
                         }
                         if modifiers.is_none() {
@@ -493,7 +493,7 @@ impl EditorView {
                 );
                 for action in actions {
                     match action {
-                        EditorAction::ApplyBatch(cmds) => {
+                        EditorAction::ApplyBatch(mut cmds) => {
                             let before_kind = self
                                 .session
                                 .document()
@@ -501,12 +501,13 @@ impl EditorView {
                                 .iter()
                                 .find(|b| b.id == cursor.block)
                                 .map(|b| b.kind.clone());
+                            self.append_trailing_paragraph_to_conversion_batch(&mut cmds);
                             if let Ok(effects) = self.session.apply_batch(cmds)
                                 && effects.iter().any(|e| e.content_changed)
                             {
                                 self.mark_doc_changed(&mut output);
-                                // 手工输入表格转成 Table 后只选中整个表格（网格），
-                                // 不自动进入整表源码；源码需显式 Ctrl/Cmd+Enter。
+                                // 手工输入表格转成 Table 且不在文件末尾时，选中整个表格网格。
+                                // （位于文件末尾时上面的批次已把光标放到新增空段落。）
                                 if let Some(c) = self.current_cursor()
                                     && self.is_table_block(c.block)
                                     && !matches!(before_kind, Some(BlockKind::Table))

@@ -1,13 +1,13 @@
 //! 文本批量输入与行内格式切换辅助。
 
-use karst_core::{BlockKind, Command, Cursor};
+use karst_core::{Block, BlockId, BlockKind, Command, Cursor};
 
 use crate::input::block_allows_newline;
 
 use super::EditorView;
 
 impl EditorView {
-    /// 当前 Enter 是否会走 Divider 自动补空段落（仅 `Paragraph` 且文本为 `---`/`***`、光标在块尾）。
+    /// 当前 Enter 是否会自动补新 Paragraph：Divider 转换，或表格源码末尾空行退出表格。
     pub(crate) fn enter_needs_new_block_id(&self, cursor: &Cursor) -> bool {
         self.session
             .document()
@@ -15,10 +15,64 @@ impl EditorView {
             .iter()
             .find(|b| b.id == cursor.block)
             .is_some_and(|b| {
-                matches!(b.kind, BlockKind::Paragraph)
+                let len = b.text.chars().count();
+                (matches!(b.kind, BlockKind::Paragraph)
                     && (b.text == "---" || b.text == "***")
-                    && cursor.offset == b.text.chars().count()
+                    && cursor.offset == len)
+                    || (matches!(b.kind, BlockKind::Table)
+                        && b.text.ends_with('\n')
+                        && cursor.offset == len)
             })
+    }
+
+    /// 手工输入转换出 Table/CodeBlock 时，如果转换后的块位于文件末尾，
+    /// 在同一批命令里补一个空 Paragraph（表格语义上还要求后续可继续输入）。
+    pub(crate) fn append_trailing_paragraph_to_conversion_batch(
+        &mut self,
+        cmds: &mut Vec<Command>,
+    ) -> bool {
+        let target = cmds.iter().rev().find_map(|command| match command {
+            Command::SetBlockKind { block, kind }
+                if matches!(kind, BlockKind::Table | BlockKind::CodeBlock { .. }) =>
+            {
+                Some((*block, kind.clone()))
+            }
+            _ => None,
+        });
+        let Some((target_id, kind)) = target else {
+            return false;
+        };
+        let blocks = &self.session.document().blocks;
+        let Some(index) = blocks.iter().position(|block| block.id == target_id) else {
+            return false;
+        };
+        let deleted = |id: BlockId| {
+            cmds.iter()
+                .any(|command| matches!(command, Command::DeleteBlock { block } if *block == id))
+        };
+        if !blocks.iter().skip(index + 1).all(|block| deleted(block.id)) {
+            return false;
+        }
+        let new_id = self.session.alloc_block_id();
+        cmds.push(Command::InsertBlock {
+            after: Some(target_id),
+            block: Block {
+                id: new_id,
+                kind: BlockKind::Paragraph,
+                text: String::new(),
+            },
+        });
+        if matches!(kind, BlockKind::CodeBlock { .. }) {
+            // 代码块创建后光标留在代码块内以继续输入代码；空段落只是出口。
+            cmds.push(Command::InsertText {
+                at: Cursor {
+                    block: target_id,
+                    offset: 0,
+                },
+                text: String::new(),
+            });
+        }
+        true
     }
 
     /// 多行文本插入（IME Commit 含 `\n` 且当前块不允许换行时走这里）：

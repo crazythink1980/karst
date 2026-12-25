@@ -40,6 +40,21 @@ fn cell_editor_id(edit: &TableCellEdit) -> egui::Id {
 }
 
 impl EditorView {
+    /// 进入整表源码编辑，并把光标放到表格源码末尾（方便继续输入/两次回车退出）。
+    pub(crate) fn enter_table_source_mode(&mut self, block: BlockId) {
+        let len = self
+            .block_by_id(block)
+            .map(|b| b.text.chars().count())
+            .unwrap_or(0);
+        self.table_cell_edit = None;
+        self.selected_block = None;
+        self.table_edit_source = Some(block);
+        self.session.set_cursor(EditorSelectionSnapshot {
+            cursor: Some(Cursor { block, offset: len }),
+            selection: None,
+        });
+    }
+
     /// 当前是否正在编辑表格单元格（供 IME 允许状态判断）。
     pub fn is_editing_table_cell(&self) -> bool {
         self.table_cell_edit.is_some()

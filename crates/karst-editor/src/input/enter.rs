@@ -2,7 +2,9 @@
 
 use karst_core::{Block, BlockKind, CalloutKind, Command, Cursor};
 
-use super::table::{forms_table_with_previous, table_delimiter_row, table_header_columns};
+use super::table::{
+    forms_table_with_previous, table_delimiter_row, table_empty_row, table_header_columns,
+};
 use super::{InputContext, cursor_at};
 use crate::block_policy::{demotes_to_paragraph_on_backspace, is_trailing_empty_line};
 
@@ -13,13 +15,37 @@ pub(super) fn translate_enter(ctx: &InputContext<'_>, text_len: usize) -> Option
     match &block.kind {
         // 分隔线上回车：无操作
         BlockKind::Divider => None,
-        // 代码块/表格内回车：插入换行（文本允许 \n）
-        BlockKind::CodeBlock { .. } | BlockKind::Table | BlockKind::MathBlock => {
-            Some(vec![Command::InsertText {
-                at: cursor,
-                text: "\n".to_owned(),
-            }])
+        // 代码块/数学块内回车：插入换行（文本允许 \n）。
+        BlockKind::CodeBlock { .. } | BlockKind::MathBlock => Some(vec![Command::InsertText {
+            at: cursor,
+            text: "\n".to_owned(),
+        }]),
+        // 表格源码：在末尾空行再次回车退出表格，转为下方普通段落；
+        // 其余位置回车插入换行（第一次回车形成末尾空行）。
+        BlockKind::Table
+            if cursor.offset == text_len
+                && block.text.ends_with('\n')
+                && let Some(new_id) = ctx.new_block_id =>
+        {
+            Some(vec![
+                Command::DeleteRange {
+                    start: cursor_at(block.id, text_len - 1),
+                    end: cursor,
+                },
+                Command::InsertBlock {
+                    after: Some(block.id),
+                    block: Block {
+                        id: new_id,
+                        kind: BlockKind::Paragraph,
+                        text: String::new(),
+                    },
+                },
+            ])
         }
+        BlockKind::Table => Some(vec![Command::InsertText {
+            at: cursor,
+            text: "\n".to_owned(),
+        }]),
         BlockKind::Paragraph
             if cursor.offset == text_len && (block.text == "---" || block.text == "***") =>
         {
@@ -75,7 +101,9 @@ pub(super) fn translate_enter(ctx: &InputContext<'_>, text_len: usize) -> Option
         {
             let prev = ctx.prev_block.expect("上面已判断存在前块");
             let prev_len = prev.text.chars().count();
-            let appended = format!("\n{}\n", block.text);
+            let columns = table_header_columns(&prev.text).unwrap_or(1);
+            let empty_row = table_empty_row(columns);
+            let appended = format!("\n{}\n{}", block.text, empty_row);
             let new_len = prev_len + appended.chars().count();
             Some(vec![
                 Command::SetBlockKind {
@@ -106,7 +134,8 @@ pub(super) fn translate_enter(ctx: &InputContext<'_>, text_len: usize) -> Option
                 && let Some(columns) = table_header_columns(&block.text) =>
         {
             let delimiter = table_delimiter_row(columns);
-            let appended = format!("\n{delimiter}\n");
+            let empty_row = table_empty_row(columns);
+            let appended = format!("\n{delimiter}\n{empty_row}");
             Some(vec![
                 Command::SetBlockKind {
                     block: block.id,

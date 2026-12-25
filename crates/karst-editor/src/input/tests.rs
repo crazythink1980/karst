@@ -771,7 +771,7 @@ fn enter_on_pipe_header_row_converts_to_table_with_delimiter() {
             },
             Command::InsertText {
                 at: cur(1, 9),
-                text: "\n| --- | --- |\n".to_owned(),
+                text: "\n| --- | --- |\n|  |  |".to_owned(),
             },
         ])
     );
@@ -789,7 +789,7 @@ fn enter_on_three_pipes_creates_two_column_table() {
             },
             Command::InsertText {
                 at: cur(1, 3),
-                text: "\n| --- | --- |\n".to_owned(),
+                text: "\n| --- | --- |\n|  |  |".to_owned(),
             },
         ])
     );
@@ -817,14 +817,57 @@ fn enter_on_separator_row_after_header_merges_into_table() {
             },
             Command::InsertText {
                 at: cur(1, 9),
-                text: "\n|---|---|\n".to_owned(),
+                text: "\n|---|---|\n|  |  |".to_owned(),
             },
             Command::DeleteBlock { block: BlockId(2) },
             Command::InsertText {
-                at: cur(1, 20),
+                at: cur(1, 27),
                 text: String::new(),
             },
         ])
+    );
+}
+
+#[test]
+fn enter_on_table_trailing_empty_line_exits_to_paragraph() {
+    let b = block(1, BlockKind::Table, "| a | b |\n|---|---|\n| 1 | 2 |\n");
+    let c = cur(1, b.text.chars().count());
+    let context = InputContext {
+        block: &b,
+        cursor: &c,
+        selection: None,
+        at_block_start: false,
+        new_block_id: Some(BlockId(99)),
+        prev_block: None,
+    };
+    assert_eq!(
+        translate_input(&context, EditorInput::Enter),
+        Some(vec![
+            Command::DeleteRange {
+                start: cur(1, b.text.chars().count() - 1),
+                end: c,
+            },
+            Command::InsertBlock {
+                after: Some(BlockId(1)),
+                block: Block {
+                    id: BlockId(99),
+                    kind: BlockKind::Paragraph,
+                    text: String::new(),
+                },
+            },
+        ])
+    );
+}
+
+#[test]
+fn enter_on_table_without_trailing_empty_line_inserts_newline() {
+    let b = block(1, BlockKind::Table, "| a | b |\n|---|---|\n| 1 | 2 |");
+    assert_eq!(
+        translate(&b, b.text.chars().count(), EditorInput::Enter),
+        Some(vec![Command::InsertText {
+            at: cur(1, b.text.chars().count()),
+            text: "\n".to_owned(),
+        }])
     );
 }
 

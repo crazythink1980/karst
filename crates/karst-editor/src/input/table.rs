@@ -11,6 +11,15 @@ pub(super) fn table_delimiter_row(columns: usize) -> String {
     row
 }
 
+/// 生成与列数匹配的空数据行（如 `|  |  |`），供手工创建表格时直接得到一个空白数据行。
+pub(super) fn table_empty_row(columns: usize) -> String {
+    let mut row = String::from("|");
+    for _ in 0..columns {
+        row.push_str("  |");
+    }
+    row
+}
+
 /// 判断一个段落文本是否像手工输入的表格表头行（以 `|` 开头和结尾、至少 1 列），
 /// 返回列数。使用与解析器一致的 `parse_table` 校验，避免与真实表格语法不一致。
 pub(super) fn table_header_columns(text: &str) -> Option<usize> {
