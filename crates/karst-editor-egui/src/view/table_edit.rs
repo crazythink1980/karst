@@ -191,6 +191,11 @@ impl EditorView {
         self.table_edit_source = None;
         self.image_source = None;
         if refocus_editor {
+            // 退出后回到“选中整个表格”的网格态：无光标，后续按键由块选中态
+            // 接管（Delete/复制/粘贴/Ctrl+Enter），不会再被网格输入拦截成整表源码。
+            if self.is_table_block(edit.block) {
+                self.selected_block = Some(edit.block);
+            }
             self.request_focus();
         }
         changed
@@ -198,9 +203,13 @@ impl EditorView {
 
     /// 取消单元格编辑（不写入文档）。
     pub(crate) fn cancel_table_cell_edit(&mut self) {
+        let block = self.table_cell_edit.as_ref().map(|edit| edit.block);
         self.table_cell_edit = None;
         self.table_edit_source = None;
         self.image_source = None;
+        if block.is_some_and(|id| self.is_table_block(id)) {
+            self.selected_block = block;
+        }
         self.request_focus();
     }
 
@@ -318,8 +327,16 @@ impl EditorView {
                 TableMove::Right
             };
             let target = self.next_table_cell(block, row, col, direction);
-            self.commit_table_cell_edit_inner(output, false);
-            self.pending_table_cell_move = target.map(|(r, c)| (block, r, c));
+            match target {
+                Some((r, c)) => {
+                    self.commit_table_cell_edit_inner(output, false);
+                    self.pending_table_cell_move = Some((block, r, c));
+                }
+                None => {
+                    // 越过表尾：退出单元格编辑并选中整个表格。
+                    self.commit_table_cell_edit_inner(output, true);
+                }
+            }
             return;
         }
         let Some(edit) = self.table_cell_edit.as_ref() else {

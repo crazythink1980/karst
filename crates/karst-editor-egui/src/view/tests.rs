@@ -3762,6 +3762,18 @@ fn escape_and_outside_click_from_cell_edit_keep_grid() {
             v.source_block_id().is_none(),
             "outside={outside}: 应回到网格渲染"
         );
+        assert_eq!(
+            v.selected_block,
+            Some(BlockId(2)),
+            "outside={outside}: 退出后应回到选中整个表格的网格态"
+        );
+        // 退出后再输入普通字符也不能被表格输入拦截切成整表源码。
+        run_editor_frame(&ctx, &mut v, rect, vec![egui::Event::Text("q".to_owned())]);
+        let _ = frame_texts(&ctx, &mut v, rect);
+        assert!(
+            v.table_edit_source.is_none() && v.source_block_id().is_none(),
+            "outside={outside}: 退出后输入不应重新进入整表源码"
+        );
         assert!(
             texts.iter().any(|text| text.contains('A'))
                 && texts.iter().any(|text| text == "B")
