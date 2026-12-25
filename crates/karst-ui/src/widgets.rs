@@ -438,6 +438,59 @@ pub fn menu_separator(ui: &mut Ui, tokens: &DesignTokens) {
     ui.add_space(4.0);
 }
 
+/// 弹出菜单的全屏遮罩。
+///
+/// 使用 `Order::Middle`：高于主界面（root UI 在 `Order::Background`），低于菜单弹层
+/// （`Order::Foreground`）。遮罩拦截指针与滚轮，点击遮罩返回 true（由调用方关闭菜单）。
+pub fn menu_backdrop(ctx: &Context, tokens: &DesignTokens) -> bool {
+    let mut clicked = false;
+    egui::Area::new(Id::unique("karst_menu_backdrop"))
+        .order(Order::Middle)
+        .fade_in(false)
+        .interactable(true)
+        .fixed_pos(ctx.content_rect().min)
+        .show(ctx, |ui| {
+            ui.set_min_size(ctx.content_rect().size());
+            let rect = ui.max_rect();
+            ui.painter().rect_filled(rect, 0.0, tokens.colors.backdrop);
+            let response = ui.allocate_rect(rect, Sense::click());
+            if response.clicked() {
+                clicked = true;
+            }
+        });
+    clicked
+}
+
+/// 设置弹窗左侧分区导航项：32px 高、hover 底色、选中态 accent 文本与弱背景。
+pub fn nav_item(ui: &mut Ui, tokens: &DesignTokens, label: &str, selected: bool) -> egui::Response {
+    let width = ui.available_width().max(100.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
+    let fill = if response.is_pointer_button_down_on() {
+        tokens.colors.bg_selected
+    } else if response.hovered() {
+        tokens.colors.bg_hover
+    } else if selected {
+        tokens.colors.bg_selected
+    } else {
+        Color32::TRANSPARENT
+    };
+    if fill != Color32::TRANSPARENT {
+        ui.painter().rect_filled(rect, tokens.radius.sm, fill);
+    }
+    ui.painter().text(
+        pos2(rect.left() + 12.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(13.0),
+        if selected {
+            tokens.colors.text_primary
+        } else {
+            tokens.colors.text_secondary
+        },
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// 设置区标题（12px secondary/600）。
 pub fn section_title(ui: &mut Ui, tokens: &DesignTokens, title: &str) {
     ui.label(

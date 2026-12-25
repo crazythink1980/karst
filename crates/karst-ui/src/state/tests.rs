@@ -3676,17 +3676,18 @@ fn settings_values_align_in_one_column() {
     let backend: Arc<dyn Backend> = mock.clone();
     let mut state = init(&backend, host());
     state.open_settings();
+    state.settings_section = SettingsSection::General;
     let ctx = egui::Context::default();
     let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
-    for _ in 0..2 {
-        let out = ctx.run_pass(
+    for _ in 0..3 {
+        let o = ctx.run_pass(
             egui::RawInput {
                 screen_rect: Some(screen),
                 ..Default::default()
             },
             |ctx| render(ctx, &backend, &mut state),
         );
-        out.drop_without_applying_deltas();
+        o.drop_without_applying_deltas();
     }
     let out = ctx.run_pass(
         egui::RawInput {
@@ -3695,38 +3696,26 @@ fn settings_values_align_in_one_column() {
         },
         |ctx| render(ctx, &backend, &mut state),
     );
-    fn collect(shape: &egui::Shape, texts: &mut Vec<(String, Pos2)>) {
-        match shape {
-            egui::Shape::Text(text) => texts.push((text.galley.text().to_owned(), text.pos)),
-            egui::Shape::Vec(shapes) => {
-                for shape in shapes {
-                    collect(shape, texts);
-                }
+    fn pos_of(shapes: &[egui::epaint::ClippedShape], pred: impl Fn(&str) -> bool) -> f32 {
+        fn walk(shape: &egui::Shape, pred: &impl Fn(&str) -> bool) -> Option<f32> {
+            match shape {
+                egui::Shape::Text(text) if pred(text.galley.text()) => Some(text.pos.x),
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| walk(s, pred)),
+                _ => None,
             }
-            _ => {}
         }
-    }
-    let mut texts = Vec::new();
-    for clipped in &out.shapes {
-        collect(&clipped.shape, &mut texts);
-    }
-    out.drop_without_applying_deltas();
-    let x_of = |needle: &str| {
-        texts
+        shapes
             .iter()
-            .find(|(text, _)| text == needle)
-            .map(|(_, pos)| pos.x)
-            .unwrap_or_else(|| panic!("应渲染 {needle}: {texts:?}"))
-    };
-    let value_x = x_of("2");
+            .find_map(|c| walk(&c.shape, &pred))
+            .unwrap_or_else(|| panic!("应找到匹配文本"))
+    }
+    let value_x = pos_of(&out.shapes, |t| t == "2 篇");
+    let vault_x = pos_of(&out.shapes, |t| t.contains("/vault"));
     assert!(
-        (x_of("/vault") - value_x).abs() < 1.0,
-        "Vault 值应与笔记数量值左对齐: {texts:?}"
+        (vault_x - value_x).abs() < 1.0,
+        "Vault 路径应与笔记数量值左对齐: value_x={value_x} vault_x={vault_x}"
     );
-    assert!(
-        (x_of("尚未配置") - value_x).abs() < 1.0,
-        "剪藏占位值应与设置值左对齐: {texts:?}"
-    );
+    out.drop_without_applying_deltas();
 }
 
 #[test]
@@ -3806,4 +3795,153 @@ fn help_window_is_separate_from_settings() {
         !state.help_open && !state.settings_open,
         "Esc 只关闭帮助窗口"
     );
+}
+
+#[test]
+fn menu_popup_draws_backdrop_and_backdrop_click_only_closes_menu() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+    let menu_id = egui::Id::unique("karst_topbar_more_menu");
+
+    // 先打开顶栏菜单并预热两帧。
+    for _ in 0..3 {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::Popup::open_id(ctx, menu_id);
+                render(ctx, &backend, &mut state);
+            },
+        );
+        out.drop_without_applying_deltas();
+    }
+    assert!(egui::Popup::is_any_open(&ctx), "菜单应保持打开");
+    assert!(!state.has_modal(), "菜单不是模态框");
+
+    // 检查遮罩图层低于菜单图层，且绘制了覆盖全屏的半透明遮罩。
+    let out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        },
+        |ctx| {
+            egui::Popup::open_id(ctx, menu_id);
+            render(ctx, &backend, &mut state);
+        },
+    );
+    let backdrop_color = state.tokens.colors.backdrop;
+    fn has_fill(shape: &egui::Shape, color: egui::Color32) -> bool {
+        match shape {
+            egui::Shape::Rect(r) if r.fill == color && r.rect.width() >= 990.0 => true,
+            egui::Shape::Vec(shapes) => shapes.iter().any(|s| has_fill(s, color)),
+            _ => false,
+        }
+    }
+    let has_backdrop = out
+        .shapes
+        .iter()
+        .any(|c| has_fill(&c.shape, backdrop_color));
+    out.drop_without_applying_deltas();
+    assert!(has_backdrop, "弹出菜单时主窗口上方应绘制遮罩");
+
+    // 点击远离菜单的遮罩位置：菜单关闭，模态弹窗不打开。
+    let pos = Pos2::new(500.0, 620.0);
+    for pressed in [true, false] {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                focused: true,
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, &mut state),
+        );
+        out.drop_without_applying_deltas();
+    }
+    assert!(
+        !egui::Popup::is_any_open(&ctx),
+        "点击菜单遮罩应关闭弹出菜单"
+    );
+    assert!(!state.has_modal(), "关闭菜单不应触发任何模态弹窗");
+}
+
+#[test]
+fn settings_segmented_theme_button_switches_theme() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.open_settings();
+    assert_eq!(state.theme, Theme::Light);
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+    for _ in 0..3 {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, &mut state),
+        );
+        out.drop_without_applying_deltas();
+    }
+    fn text_pos(shapes: &[egui::epaint::ClippedShape], target: &str) -> Option<Pos2> {
+        fn walk(shape: &egui::Shape, target: &str) -> Option<Pos2> {
+            match shape {
+                egui::Shape::Text(text) if text.galley.text() == target => {
+                    let rect = text.galley.rect;
+                    Some(Pos2::new(
+                        text.pos.x + rect.width() * 0.5,
+                        text.pos.y + rect.height() * 0.5,
+                    ))
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| walk(s, target)),
+                _ => None,
+            }
+        }
+        shapes.iter().find_map(|c| walk(&c.shape, target))
+    }
+    let out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    let pos = text_pos(&out.shapes, "暗色").expect("应渲染暗色分段按钮");
+    out.drop_without_applying_deltas();
+
+    for pressed in [true, false] {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                focused: true,
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, &mut state),
+        );
+        out.drop_without_applying_deltas();
+    }
+    assert_eq!(state.theme, Theme::Dark, "点击暗色分段按钮应切换主题");
 }

@@ -204,6 +204,7 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
                             topbar_bg,
                         );
                         egui::Popup::menu(&more)
+                            .id(egui::Id::unique("karst_topbar_more_menu"))
                             .frame(widgets::menu_frame(&state.tokens))
                             .show(|ui| {
                                 ui.set_min_width(210.0);
@@ -396,6 +397,15 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
             state.toasts.pop_front();
         }
     });
+
+    // 弹出菜单（顶栏下拉/右键菜单）打开时给主窗口加遮罩；菜单位于 Order::Foreground，
+    // 遮罩位于 Order::Middle，因此不会盖住菜单。点击遮罩仅关闭菜单，不触发主界面点击。
+    if !state.has_modal()
+        && egui::Popup::is_any_open(ctx)
+        && widgets::menu_backdrop(ctx, &state.tokens)
+    {
+        egui::Popup::close_all(ctx);
+    }
 
     if let Some(target) = wikilink_target
         && let Err(e) = state.open_wikilink(backend, &target)

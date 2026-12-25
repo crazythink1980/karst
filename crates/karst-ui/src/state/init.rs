@@ -153,6 +153,7 @@ pub fn init(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) -> UiS
         sidebar_focused: false,
         sidebar_selected: None,
         settings_open: false,
+        settings_section: super::SettingsSection::default(),
         help_open: false,
         modal_was_open: false,
     }
@@ -268,6 +269,7 @@ pub fn init_async(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) 
         sidebar_focused: false,
         sidebar_selected: None,
         settings_open: false,
+        settings_section: super::SettingsSection::default(),
         help_open: false,
         modal_was_open: false,
     };

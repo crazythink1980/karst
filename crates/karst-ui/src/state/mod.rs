@@ -45,6 +45,15 @@ const NOTE_ROW_HEIGHT: f32 = 48.0;
 /// 最近文档 EditorView 缓存容量（含撤销栈/滚动位置）
 const NOTE_CACHE_CAPACITY: usize = 4;
 
+/// 设置弹窗左侧导航分区。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SettingsSection {
+    #[default]
+    Appearance,
+    General,
+    Features,
+}
+
 /// 当前唯一允许显示的模态弹窗（M5.5b：模态互斥）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ModalKind {
@@ -182,6 +191,7 @@ pub struct UiState {
     pub sidebar_selected: Option<NoteId>,
     /// M5.5：设置弹窗（M5.5b 范围，已提前落地，冻结不扩展）。
     pub(crate) settings_open: bool,
+    pub(crate) settings_section: SettingsSection,
     /// 快捷键与帮助独立弹窗。
     pub(crate) help_open: bool,
     /// 上一帧是否已有模态打开（用于打开瞬间清除背景焦点）。
@@ -232,6 +242,7 @@ impl UiState {
     pub(crate) fn open_settings(&mut self) {
         self.close_all_modals();
         self.settings_open = true;
+        self.settings_section = SettingsSection::default();
     }
 
     /// 打开快捷键与帮助独立弹窗（先关闭其它弹窗）。
