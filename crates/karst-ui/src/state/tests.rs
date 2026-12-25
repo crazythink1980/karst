@@ -3257,3 +3257,40 @@ fn settings_and_empty_state_render_without_panic() {
     out.drop_without_applying_deltas();
     assert!(empty.current_note_id.is_none());
 }
+
+#[test]
+fn settings_esc_closes_even_on_short_window() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.settings_open = true;
+    let ctx = egui::Context::default();
+    let screen_rect = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 520.0));
+    let out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen_rect),
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert!(state.settings_open);
+    let escape = egui::Event::Key {
+        key: Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![escape],
+            screen_rect: Some(screen_rect),
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert!(!state.settings_open, "Esc 应关闭设置弹窗");
+}

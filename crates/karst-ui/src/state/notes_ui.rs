@@ -176,140 +176,158 @@ pub(crate) fn render_settings(ctx: &Context, backend: &Arc<dyn Backend>, state: 
     if !state.settings_open {
         return;
     }
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        state.settings_open = false;
+        state.editor.request_focus();
+        return;
+    }
     let tokens = state.tokens.clone();
     let mut close = false;
     let mut toggle = false;
     let mut open_trash = false;
+    let max_height = (ctx.content_rect().height() - 180.0).clamp(200.0, 620.0);
     widgets::modal(ctx, &tokens, "karst_settings", "设置与帮助", |ui| {
         ui.set_min_width(520.0);
-        widgets::card(ui, &tokens, |ui| {
-            ui.label(
-                egui::RichText::new("外观")
-                    .color(tokens.colors.text_primary)
-                    .strong(),
-            );
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                if widgets::button(ui, &tokens, "切换主题", widgets::ButtonVariant::Secondary)
+        egui::ScrollArea::vertical()
+            .max_height(max_height)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                widgets::card(ui, &tokens, |ui| {
+                    ui.label(
+                        egui::RichText::new("外观")
+                            .color(tokens.colors.text_primary)
+                            .strong(),
+                    );
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if widgets::button(
+                            ui,
+                            &tokens,
+                            "切换主题",
+                            widgets::ButtonVariant::Secondary,
+                        )
+                        .clicked()
+                        {
+                            toggle = true;
+                        }
+                        ui.label(
+                            egui::RichText::new(if state.theme == crate::design::Theme::Dark {
+                                "当前：暗色"
+                            } else {
+                                "当前：亮色"
+                            })
+                            .color(tokens.colors.text_secondary),
+                        );
+                    });
+                });
+                ui.add_space(8.0);
+                widgets::card(ui, &tokens, |ui| {
+                    ui.label(
+                        egui::RichText::new("笔记与保存")
+                            .color(tokens.colors.text_primary)
+                            .strong(),
+                    );
+                    ui.add_space(6.0);
+                    ui.label(format!("笔记数量：{}", state.note_list.len()));
+                    if let Some(root) = state.vault_root.as_ref() {
+                        ui.label(
+                            egui::RichText::new(format!("Vault：{}", root.display()))
+                                .color(tokens.colors.text_secondary),
+                        );
+                    }
+                    let status = match &state.save_state {
+                        SaveState::Saved => "已保存",
+                        SaveState::Unsaved => "未保存",
+                        SaveState::Saving => "保存中",
+                        SaveState::Error(_) => "保存失败",
+                        SaveState::Conflict => "外部修改冲突",
+                    };
+                    ui.label(
+                        egui::RichText::new(format!("当前笔记保存状态：{status}"))
+                            .color(tokens.colors.text_secondary),
+                    );
+                    ui.add_space(6.0);
+                    if widgets::button(
+                        ui,
+                        &tokens,
+                        "打开垃圾箱目录",
+                        widgets::ButtonVariant::Secondary,
+                    )
                     .clicked()
-                {
-                    toggle = true;
-                }
-                ui.label(
-                    egui::RichText::new(if state.theme == crate::design::Theme::Dark {
-                        "当前：暗色"
-                    } else {
-                        "当前：亮色"
-                    })
-                    .color(tokens.colors.text_secondary),
-                );
+                    {
+                        open_trash = true;
+                    }
+                });
+                ui.add_space(8.0);
+                widgets::card(ui, &tokens, |ui| {
+                    ui.label(
+                        egui::RichText::new("快捷键与帮助")
+                            .color(tokens.colors.text_primary)
+                            .strong(),
+                    );
+                    ui.add_space(6.0);
+                    for line in [
+                        "Ctrl/Cmd+N  新建笔记",
+                        "Ctrl/Cmd+S  保存当前笔记",
+                        "Ctrl/Cmd+P  命令面板",
+                        "Ctrl/Cmd+Shift+P  笔记属性",
+                        "Ctrl/Cmd+Shift+T  切换主题",
+                        "Ctrl/Cmd+Z  撤销；Ctrl/Cmd+Shift+Z / Ctrl/Cmd+Y  重做",
+                        "Ctrl/Cmd+A  全选；Shift+方向键  扩展选区",
+                        "F2  重命名标题（侧栏选中优先）",
+                        "Delete  删除选中的笔记（侧栏焦点）",
+                        "Ctrl/Cmd+Enter  整表/整图/代码块源码编辑",
+                        "双击表格单元格 / 代码块  进入内容编辑",
+                    ] {
+                        ui.label(egui::RichText::new(line).color(tokens.colors.text_secondary));
+                    }
+                });
+                ui.add_space(8.0);
+                widgets::card(ui, &tokens, |ui| {
+                    ui.label(
+                        egui::RichText::new("剪藏服务（M6 即将支持）")
+                            .color(tokens.colors.text_primary)
+                            .strong(),
+                    );
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new("端口：只读占位（尚未配置）")
+                            .color(tokens.colors.text_tertiary),
+                    );
+                    ui.label(
+                        egui::RichText::new("Token：只读占位（尚未配置）")
+                            .color(tokens.colors.text_tertiary),
+                    );
+                    ui.add_enabled(
+                        false,
+                        egui::Button::new(
+                            egui::RichText::new("复制 Token").color(tokens.colors.text_tertiary),
+                        )
+                        .fill(egui::Color32::TRANSPARENT)
+                        .stroke(egui::Stroke::new(1.0, tokens.colors.border))
+                        .corner_radius(tokens.radius.sm),
+                    );
+                    ui.label(
+                        egui::RichText::new("M6 接入剪藏桥后提供端口、Token 与服务状态。")
+                            .color(tokens.colors.text_tertiary),
+                    );
+                });
+                ui.add_space(8.0);
+                widgets::card(ui, &tokens, |ui| {
+                    ui.label(
+                        egui::RichText::new("AI 排版建议（M7 即将支持）")
+                            .color(tokens.colors.text_primary)
+                            .strong(),
+                    );
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(
+                            "AI 来源、开关与隐私说明将在 M7 提供；当前不暴露未实现配置。",
+                        )
+                        .color(tokens.colors.text_tertiary),
+                    );
+                });
             });
-        });
-        ui.add_space(8.0);
-        widgets::card(ui, &tokens, |ui| {
-            ui.label(
-                egui::RichText::new("笔记与保存")
-                    .color(tokens.colors.text_primary)
-                    .strong(),
-            );
-            ui.add_space(6.0);
-            ui.label(format!("笔记数量：{}", state.note_list.len()));
-            if let Some(root) = state.vault_root.as_ref() {
-                ui.label(
-                    egui::RichText::new(format!("Vault：{}", root.display()))
-                        .color(tokens.colors.text_secondary),
-                );
-            }
-            let status = match &state.save_state {
-                SaveState::Saved => "已保存",
-                SaveState::Unsaved => "未保存",
-                SaveState::Saving => "保存中",
-                SaveState::Error(_) => "保存失败",
-                SaveState::Conflict => "外部修改冲突",
-            };
-            ui.label(
-                egui::RichText::new(format!("当前笔记保存状态：{status}"))
-                    .color(tokens.colors.text_secondary),
-            );
-            ui.add_space(6.0);
-            if widgets::button(
-                ui,
-                &tokens,
-                "打开垃圾箱目录",
-                widgets::ButtonVariant::Secondary,
-            )
-            .clicked()
-            {
-                open_trash = true;
-            }
-        });
-        ui.add_space(8.0);
-        widgets::card(ui, &tokens, |ui| {
-            ui.label(
-                egui::RichText::new("快捷键与帮助")
-                    .color(tokens.colors.text_primary)
-                    .strong(),
-            );
-            ui.add_space(6.0);
-            for line in [
-                "Ctrl/Cmd+N  新建笔记",
-                "Ctrl/Cmd+S  保存当前笔记",
-                "Ctrl/Cmd+P  命令面板",
-                "Ctrl/Cmd+Shift+P  笔记属性",
-                "Ctrl/Cmd+Shift+T  切换主题",
-                "Ctrl/Cmd+Z  撤销；Ctrl/Cmd+Shift+Z / Ctrl/Cmd+Y  重做",
-                "Ctrl/Cmd+A  全选；Shift+方向键  扩展选区",
-                "F2  重命名标题（侧栏选中优先）",
-                "Delete  删除选中的笔记（侧栏焦点）",
-                "Ctrl/Cmd+Enter  整表/整图/代码块源码编辑",
-                "双击表格单元格 / 代码块  进入内容编辑",
-            ] {
-                ui.label(egui::RichText::new(line).color(tokens.colors.text_secondary));
-            }
-        });
-        ui.add_space(8.0);
-        widgets::card(ui, &tokens, |ui| {
-            ui.label(
-                egui::RichText::new("剪藏服务（M6 即将支持）")
-                    .color(tokens.colors.text_primary)
-                    .strong(),
-            );
-            ui.add_space(6.0);
-            ui.label(
-                egui::RichText::new("端口：只读占位（尚未配置）")
-                    .color(tokens.colors.text_tertiary),
-            );
-            ui.label(
-                egui::RichText::new("Token：只读占位（尚未配置）")
-                    .color(tokens.colors.text_tertiary),
-            );
-            ui.add_enabled(
-                false,
-                egui::Button::new(
-                    egui::RichText::new("复制 Token").color(tokens.colors.text_tertiary),
-                )
-                .fill(egui::Color32::TRANSPARENT)
-                .stroke(egui::Stroke::new(1.0, tokens.colors.border))
-                .corner_radius(tokens.radius.sm),
-            );
-            ui.label(
-                egui::RichText::new("M6 接入剪藏桥后提供端口、Token 与服务状态。")
-                    .color(tokens.colors.text_tertiary),
-            );
-        });
-        ui.add_space(8.0);
-        widgets::card(ui, &tokens, |ui| {
-            ui.label(
-                egui::RichText::new("AI 排版建议（M7 即将支持）")
-                    .color(tokens.colors.text_primary)
-                    .strong(),
-            );
-            ui.add_space(6.0);
-            ui.label(
-                egui::RichText::new("AI 来源、开关与隐私说明将在 M7 提供；当前不暴露未实现配置。")
-                    .color(tokens.colors.text_tertiary),
-            );
-        });
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             if widgets::button(ui, &tokens, "关闭", widgets::ButtonVariant::Ghost).clicked() {

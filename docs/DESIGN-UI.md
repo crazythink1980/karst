@@ -345,7 +345,7 @@ impl Theme {
 
 **M5.5b（2026-12-25 完成）**：
 - 顶栏 SaveStatus：`SaveState::{Saved, Unsaved, Saving, Error, Conflict}`（无 Idle；无当前笔记时不显示；冲突覆盖）；writer 异步保存成功发出 `BackendEvent::Saved`，`SaveFailed` 保留错误状态。
-- 设置与帮助弹窗：`widgets::card` 分组（外观 / 笔记与保存 / 快捷键与帮助 / 剪藏 M6 只读占位 / AI M7 只读占位），复制 Token 按钮禁用，不暴露未实现配置；顶栏菜单与命令面板增加“帮助与快捷键”入口。
+- 设置与帮助弹窗：限高 `ScrollArea` 滚动内容并固定底部“关闭”按钮，支持 Esc 关闭；`widgets::card` 分组（外观 / 笔记与保存 / 快捷键与帮助 / 剪藏 M6 只读占位 / AI M7 只读占位），复制 Token 按钮禁用，不暴露未实现配置；顶栏菜单与命令面板增加“帮助与快捷键”入口。
 - 上下文菜单：`egui::Popup::context_menu` + `widgets::menu_frame` + `widgets::button`；笔记行加入“在文件管理器中显示”（`NoteStore::reveal_note_in_file_manager`，Linux `xdg-open` 打开所在目录）。
 - 空/加载/错误：初始 `pending_open` 展示 loading + 文案；无当前笔记展示中央空态与新建 CTA；Toast 改为队列（最多 5 条，顺序显示，3 秒淡出）；持久错误 banner 保留。
 - 自动化：UI 保存状态/Toast 队列/设置与空态渲染测试；App 异步 `Saved` 事件、`CreateNote` 故障注入回滚、删除保留附件、索引创建/更新/删除命中测试。
