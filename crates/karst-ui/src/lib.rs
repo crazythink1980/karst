@@ -26,6 +26,7 @@ pub mod widgets;
 
 pub use backend::{Annotations, Backend, BackendEvent, ChangeKind, Intent, NoteStore, UiError};
 pub use icons::{Icon, icon_button, paint_icon};
+pub use karst_core::NotebookInfo;
 pub use karst_editor_egui::{STRONG_FONT_FAMILY, WindowHost};
 pub use state::{
     AUTO_SAVE_DEBOUNCE, AUTO_SAVE_RETRY_DELAY, Toast, UiState, WINDOW_ID, init, init_async, render,

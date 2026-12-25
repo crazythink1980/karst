@@ -312,6 +312,13 @@ impl Theme {
 - 命令面板补充：新建笔记、重命名、删除、属性、设置等动作，与快捷键共用实现。
 - 帮助/快捷键说明：只列已实现动作；快捷键实现与文档同步。
 
+### 11.3.1 侧栏笔记本树（2026-12-26）
+
+- **数据模型**：`notes/<notebook>/<NoteId>.md`；`notes/` 下每个顶层文件夹是一个笔记本，文件夹内 `.md` 为一篇笔记；根目录旧笔记归入虚拟“未分类”。笔记本图标存于文件夹内 `.karst-notebook.json`（默认 `folder`），支持 `folder/book/briefcase/star/tag/heart` 六种矢量图标。
+- **Vault/App**：`Vault::list_notes`/`orphan_attachments` 递归扫描，`Vault::list_notebooks`/`create_notebook`/`note_path_in` 提供笔记本目录与元数据；notify watcher 改为 `Recursive`；`NoteStore` 增加 `list_notebooks`、`create_notebook`、`create_new_note_in_notebook`；App 默认在首个笔记本（无则新建“笔记”）创建笔记，支持指定笔记本。
+- **侧栏布局（第一张图风格）**：顶部标题“笔记本” + 搜索/新建笔记本图标；每个笔记本为可折叠行（图标 + 名称 + 右侧 `+` 新建该笔记本内笔记）；展开后显示单行笔记（标题 + 右侧相对时间，当前笔记高亮）；笔记本列表底部为“回收站”行；下方为“标签”区（“全部笔记” + 标签行 + 数量，点击筛选，参考第二张图）。搜索框通过搜索图标展开。
+- **新建笔记本**：顶栏菜单/命令面板/侧栏 `+` 打开独立模态（宽度 460）：名称输入 + 六种图标选择 + 错误提示；创建后刷新侧栏并 toast。
+
 ### 11.4 组件与交互规范
 
 | 组件 | 规范 |

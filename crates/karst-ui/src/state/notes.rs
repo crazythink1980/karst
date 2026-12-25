@@ -13,21 +13,68 @@ use super::persistence::save_current_note;
 impl UiState {
     /// 新建空笔记并打开（M5.5a）：当前笔记 dirty 先保存，失败不新建。
     pub fn create_note(&mut self, backend: &Arc<dyn Backend>) -> Result<(), UiError> {
+        let notebook = self.current_notebook_name();
+        self.create_note_in_notebook(backend, notebook.as_deref())
+    }
+
+    /// 当前笔记所属笔记本；根目录旧笔记为 `None`。
+    pub(crate) fn current_notebook_name(&self) -> Option<String> {
+        self.current_note_path
+            .as_ref()
+            .and_then(|path| super::notebooks::notebook_from_path(path, self.vault_root.as_deref()))
+    }
+
+    /// 在指定笔记本（`None` 为根目录“未分类”）内新建并打开笔记。
+    pub fn create_note_in_notebook(
+        &mut self,
+        backend: &Arc<dyn Backend>,
+        notebook: Option<&str>,
+    ) -> Result<(), UiError> {
         if self.conflict.is_some() {
             return Err(UiError::new("存在未解决的外部修改冲突，请先选择处理方式"));
         }
         if self.dirty {
             save_current_note(backend, self)?;
         }
-        let (note_id, path) = backend.create_new_note()?;
+        let (note_id, path) = backend.create_new_note_in_notebook(notebook)?;
         match backend.list_notes() {
             Ok(notes) => self.note_list = notes,
             Err(e) => self.error_message = Some(format!("刷新笔记列表失败：{e}")),
+        }
+        if let Ok(notebooks) = backend.list_notebooks() {
+            self.notebook_list = notebooks;
+        }
+        if let Some(name) = notebook {
+            self.collapsed_notebooks.remove(name);
         }
         self.switch_note(backend, path)?;
         self.sidebar_selected = Some(note_id);
         self.sidebar_focused = false;
         self.clear_search();
+        Ok(())
+    }
+
+    /// 创建笔记本文件夹（带图标）并刷新侧栏列表。
+    pub fn create_notebook(
+        &mut self,
+        backend: &Arc<dyn Backend>,
+        name: &str,
+        icon: &str,
+    ) -> Result<(), UiError> {
+        let info = backend.create_notebook(name, icon)?;
+        match backend.list_notebooks() {
+            Ok(list) => self.notebook_list = list,
+            Err(e) => self.error_message = Some(format!("刷新笔记本列表失败：{e}")),
+        }
+        self.collapsed_notebooks.remove(&info.name);
+        self.new_notebook_open = false;
+        self.new_notebook_name.clear();
+        self.new_notebook_error = None;
+        self.push_toast(
+            format!("已创建笔记本「{}」", info.name),
+            super::ToastLevel::Info,
+        );
+        self.editor.request_focus();
         Ok(())
     }
 

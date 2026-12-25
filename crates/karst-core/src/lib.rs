@@ -40,5 +40,5 @@ pub use hash::fnv1a64;
 pub use ids::{BlockId, NoteId};
 pub use matching::{match_block_ids, match_block_ids_with_batch_alloc};
 pub use note::ParsedNote;
-pub use search::{NoteSummary, SearchHit};
+pub use search::{NoteSummary, NotebookInfo, SearchHit};
 pub use session::{SessionState, WindowSession};

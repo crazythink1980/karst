@@ -19,6 +19,39 @@ pub enum Icon {
     Info,
     Check,
     More,
+    Plus,
+    Folder,
+    FolderOpen,
+    Book,
+    Briefcase,
+    Star,
+    Tag,
+    Heart,
+    Trash,
+    ChevronRight,
+    ChevronDown,
+}
+
+/// 新建笔记本可选的图标（存储名, 中文名）。
+pub const NOTEBOOK_ICON_CHOICES: &[(&str, &str)] = &[
+    ("folder", "文件夹"),
+    ("book", "书本"),
+    ("briefcase", "公文包"),
+    ("star", "星标"),
+    ("tag", "标签"),
+    ("heart", "爱心"),
+];
+
+/// 把笔记本元数据里的图标名映射为矢量图标（未知值回退文件夹）。
+pub fn notebook_icon(name: &str) -> Icon {
+    match name {
+        "book" => Icon::Book,
+        "briefcase" => Icon::Briefcase,
+        "star" => Icon::Star,
+        "tag" => Icon::Tag,
+        "heart" => Icon::Heart,
+        _ => Icon::Folder,
+    }
 }
 
 /// 在 `rect` 内绘制图标（`color` 为线条/填充色，`bg` 用于月牙的镂空）。
@@ -78,6 +111,102 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32, bg:
             for x in [0.28, 0.50, 0.72] {
                 painter.circle_filled(p(x, 0.50), (s * 0.065).max(1.4), color);
             }
+        }
+        Icon::Plus => {
+            painter.line_segment([p(0.50, 0.22), p(0.50, 0.78)], stroke);
+            painter.line_segment([p(0.22, 0.50), p(0.78, 0.50)], stroke);
+        }
+        Icon::Folder | Icon::FolderOpen => {
+            // 文件夹轮廓：顶部小标签 + 主体。
+            let body = Rect::from_min_max(p(0.12, 0.30), p(0.88, 0.80));
+            painter.rect_stroke(body, s * 0.06, stroke, egui::StrokeKind::Inside);
+            painter.rect_stroke(
+                Rect::from_min_max(p(0.12, 0.20), p(0.48, 0.36)),
+                s * 0.04,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            if matches!(icon, Icon::FolderOpen) {
+                painter.line_segment([p(0.16, 0.40), p(0.84, 0.40)], stroke);
+            }
+        }
+        Icon::Book => {
+            let left = Rect::from_min_max(p(0.16, 0.20), p(0.50, 0.82));
+            let right = Rect::from_min_max(p(0.50, 0.20), p(0.84, 0.82));
+            painter.rect_stroke(left, s * 0.04, stroke, egui::StrokeKind::Inside);
+            painter.rect_stroke(right, s * 0.04, stroke, egui::StrokeKind::Inside);
+            painter.line_segment([p(0.50, 0.22), p(0.50, 0.80)], stroke);
+        }
+        Icon::Briefcase => {
+            let body = Rect::from_min_max(p(0.14, 0.32), p(0.86, 0.82));
+            painter.rect_stroke(body, s * 0.07, stroke, egui::StrokeKind::Inside);
+            painter.rect_stroke(
+                Rect::from_min_max(p(0.36, 0.18), p(0.64, 0.34)),
+                s * 0.05,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            painter.line_segment([p(0.16, 0.52), p(0.84, 0.52)], stroke);
+        }
+        Icon::Star => {
+            let mut points = Vec::with_capacity(10);
+            for i in 0..10 {
+                let angle = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * i as f32 / 10.0;
+                let radius = if i % 2 == 0 { 0.36 } else { 0.16 };
+                points.push(Pos2::new(
+                    c.x + angle.cos() * s * radius,
+                    c.y + angle.sin() * s * radius,
+                ));
+            }
+            painter.add(Shape::closed_line(points, stroke));
+        }
+        Icon::Tag => {
+            let points = vec![
+                p(0.16, 0.44),
+                p(0.44, 0.16),
+                p(0.84, 0.16),
+                p(0.84, 0.56),
+                p(0.56, 0.84),
+            ];
+            painter.add(Shape::closed_line(points, stroke));
+            painter.circle_filled(p(0.68, 0.32), (s * 0.045).max(1.2), color);
+        }
+        Icon::Heart => {
+            let points = vec![
+                p(0.50, 0.82),
+                p(0.16, 0.48),
+                p(0.16, 0.30),
+                p(0.30, 0.18),
+                p(0.50, 0.32),
+                p(0.70, 0.18),
+                p(0.84, 0.30),
+                p(0.84, 0.48),
+            ];
+            painter.add(Shape::closed_line(points, stroke));
+        }
+        Icon::Trash => {
+            painter.line_segment([p(0.24, 0.28), p(0.76, 0.28)], stroke);
+            painter.line_segment([p(0.42, 0.18), p(0.58, 0.18)], stroke);
+            painter.rect_stroke(
+                Rect::from_min_max(p(0.28, 0.30), p(0.72, 0.84)),
+                s * 0.04,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            painter.line_segment([p(0.42, 0.42), p(0.42, 0.72)], stroke);
+            painter.line_segment([p(0.58, 0.42), p(0.58, 0.72)], stroke);
+        }
+        Icon::ChevronRight => {
+            painter.add(Shape::line(
+                vec![p(0.36, 0.24), p(0.66, 0.50), p(0.36, 0.76)],
+                stroke,
+            ));
+        }
+        Icon::ChevronDown => {
+            painter.add(Shape::line(
+                vec![p(0.24, 0.36), p(0.50, 0.66), p(0.76, 0.36)],
+                stroke,
+            ));
         }
     }
 }

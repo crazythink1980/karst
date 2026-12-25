@@ -43,6 +43,8 @@ struct MockInner {
     renamed_titles: Vec<(NoteId, String)>,
     tags_updates: Vec<(NoteId, Vec<String>)>,
     property_updates: Vec<(NoteId, String, serde_json::Value)>,
+    notebooks: Vec<karst_core::NotebookInfo>,
+    created_notebooks: Vec<(String, String)>,
 }
 
 struct MockBackend {
@@ -236,6 +238,25 @@ impl crate::backend::NoteStore for MockBackend {
     fn open_trash_dir(&self) -> Result<(), UiError> {
         self.lock().calls.push("open_trash_dir");
         Ok(())
+    }
+
+    fn list_notebooks(&self) -> Result<Vec<karst_core::NotebookInfo>, UiError> {
+        self.lock().calls.push("list_notebooks");
+        Ok(self.lock().notebooks.clone())
+    }
+
+    fn create_notebook(&self, name: &str, icon: &str) -> Result<karst_core::NotebookInfo, UiError> {
+        let mut guard = self.lock();
+        guard.calls.push("create_notebook");
+        guard
+            .created_notebooks
+            .push((name.to_owned(), icon.to_owned()));
+        let info = karst_core::NotebookInfo {
+            name: name.to_owned(),
+            icon: icon.to_owned(),
+        };
+        guard.notebooks.push(info.clone());
+        Ok(info)
     }
 }
 
@@ -2066,13 +2087,18 @@ fn panel_borders_do_not_render_opaque_dark_separator_lines() {
     }
     fn walk(shape: &egui::Shape, dark_lines: &mut Vec<egui::Color32>) {
         match shape {
-            egui::Shape::LineSegment { stroke, .. } => {
-                if stroke.width > 0.0 && is_opaque_dark_neutral(stroke.color) {
+            egui::Shape::LineSegment { stroke, points } => {
+                // 图标笔画也是短线段；面板分隔线通常较长，只检查长线。
+                let len = points[0].distance(points[1]);
+                if len > 60.0 && stroke.width > 0.0 && is_opaque_dark_neutral(stroke.color) {
                     dark_lines.push(stroke.color);
                 }
             }
             egui::Shape::Rect(rect) => {
-                if rect.stroke.width > 0.0 && is_opaque_dark_neutral(rect.stroke.color) {
+                if (rect.rect.width() > 60.0 || rect.rect.height() > 60.0)
+                    && rect.stroke.width > 0.0
+                    && is_opaque_dark_neutral(rect.stroke.color)
+                {
                     dark_lines.push(rect.stroke.color);
                 }
             }
@@ -2320,6 +2346,7 @@ fn search_box_focus_allows_ime() {
     let host = host();
     let backend: Arc<dyn Backend> = mock_with_two_notes();
     let mut state = init(&backend, host.clone());
+    state.search_open = true;
     let ctx = egui::Context::default();
     let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
         render(ctx, &backend, &mut state);
@@ -4046,4 +4073,110 @@ fn settings_navigation_is_vertical_and_content_sits_to_the_right() {
         content.x > appearance.x + 140.0,
         "右侧内容应在导航栏右侧: nav={appearance:?} content={content:?}"
     );
+}
+
+#[test]
+fn notebook_path_helper_maps_folders_and_root() {
+    let root = Path::new("/vault");
+    assert_eq!(
+        super::notebooks::notebook_from_path(Path::new("/vault/notes/工作/a.md"), Some(root)),
+        Some("工作".to_owned())
+    );
+    assert_eq!(
+        super::notebooks::notebook_from_path(Path::new("/vault/notes/a.md"), Some(root)),
+        None
+    );
+    assert_eq!(
+        super::notebooks::notebook_from_path(Path::new("/other/a.md"), Some(root)),
+        None
+    );
+}
+
+#[test]
+fn sidebar_renders_notebook_tree_recycle_bin_and_tags() {
+    let mock = mock_with_two_notes();
+    {
+        let mut inner = mock.lock();
+        inner.vault_root = Some(PathBuf::from("/vault"));
+        let work = karst_core::parse_rfc3339_utc("2026-12-25T15:00:00Z").unwrap();
+        inner.note_list = vec![
+            NoteSummary {
+                id: NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap(),
+                title: "工作计划".to_owned(),
+                path: PathBuf::from("/vault/notes/工作/plan.md"),
+                updated: work,
+                tags: vec!["工作".to_owned()],
+            },
+            NoteSummary {
+                id: NoteId::parse("11111111111111111111111111111111").unwrap(),
+                title: "周报".to_owned(),
+                path: PathBuf::from("/vault/notes/工作/weekly.md"),
+                updated: work,
+                tags: vec!["工作".to_owned(), "每周".to_owned()],
+            },
+            NoteSummary {
+                id: NoteId::parse("22222222222222222222222222222222").unwrap(),
+                title: "旧笔记".to_owned(),
+                path: PathBuf::from("/vault/notes/legacy.md"),
+                updated: work,
+                tags: vec!["旧".to_owned()],
+            },
+        ];
+        inner.notebooks = vec![karst_core::NotebookInfo {
+            name: "工作".to_owned(),
+            icon: "briefcase".to_owned(),
+        }];
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend, &mut state);
+    });
+    let mut texts = Vec::new();
+    for clipped in &out.shapes {
+        collect_shape_texts_local(&clipped.shape, &mut texts);
+    }
+    out.drop_without_applying_deltas();
+    for expected in [
+        "笔记本",
+        "工作",
+        "工作计划",
+        "周报",
+        "未分类",
+        "旧笔记",
+        "回收站",
+        "标签",
+        "全部笔记",
+        "每周",
+    ] {
+        assert!(
+            texts.iter().any(|t| t == expected),
+            "侧栏应渲染 {expected}: {texts:?}"
+        );
+    }
+}
+
+#[test]
+fn new_notebook_modal_creates_with_selected_icon() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.open_new_notebook();
+    state.new_notebook_name = "项目".to_owned();
+    state.new_notebook_icon = "star".to_owned();
+    state
+        .create_notebook(&backend, "项目", "star")
+        .expect("应创建笔记本");
+    assert_eq!(
+        mock.lock().created_notebooks,
+        vec![("项目".to_owned(), "star".to_owned())]
+    );
+    assert!(
+        state
+            .notebook_list
+            .iter()
+            .any(|n| n.name == "项目" && n.icon == "star")
+    );
+    assert!(!state.new_notebook_open);
 }

@@ -41,6 +41,7 @@ pub(crate) enum WriteCmd {
     },
     CreateNote {
         meta: Frontmatter,
+        notebook: Option<String>,
         reply: SyncSender<Result<(), String>>,
     },
     DeleteNote {
@@ -115,10 +116,15 @@ impl WriterHandle {
             .map_err(|_| "等待写线程完成超时".to_owned())?
     }
 
-    pub(crate) fn create_note(&self, meta: Frontmatter) -> Result<(), String> {
+    pub(crate) fn create_note_in(
+        &self,
+        meta: Frontmatter,
+        notebook: Option<String>,
+    ) -> Result<(), String> {
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         self.send(WriteCmd::CreateNote {
             meta,
+            notebook,
             reply: reply_tx,
         })?;
         reply_rx
@@ -221,8 +227,12 @@ impl WriterWorker {
                         let _ = reply.send(result);
                     }
                 }
-                WriteCmd::CreateNote { meta, reply } => {
-                    let result = self.create_note(meta);
+                WriteCmd::CreateNote {
+                    meta,
+                    notebook,
+                    reply,
+                } => {
+                    let result = self.create_note(meta, notebook);
                     let _ = reply.send(result);
                 }
                 WriteCmd::DeleteNote { note_id, reply } => {
@@ -278,13 +288,14 @@ impl WriterWorker {
         }
     }
 
-    fn create_note(&mut self, meta: Frontmatter) -> Result<(), String> {
-        crate::backend::create_note_with_meta(
+    fn create_note(&mut self, meta: Frontmatter, notebook: Option<String>) -> Result<(), String> {
+        crate::backend::create_note_with_meta_in(
             &self.vault,
             &self.index,
             &self.watcher,
             &self.known_hashes,
             meta,
+            notebook.as_deref(),
         )
         .map(|_| ())
         .map_err(|e| e.to_string())

@@ -14,6 +14,7 @@ use super::{ToastLevel, UiState};
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum PaletteAction {
     NewNote,
+    NewNotebook,
     NoteProperties,
     RenameNote,
     DeleteNote,
@@ -39,6 +40,11 @@ fn palette_entries(state: &UiState) -> Vec<PaletteEntry> {
     let mut entries = Vec::new();
     let commands = [
         ("新建笔记", "创建一篇空笔记并打开", PaletteAction::NewNote),
+        (
+            "新建笔记本",
+            "创建带图标的笔记本文件夹",
+            PaletteAction::NewNotebook,
+        ),
         (
             "笔记属性",
             "编辑标题、标签与来源 URL",
@@ -154,6 +160,7 @@ fn run_palette_action(
                 state.error_message = Some(format!("新建笔记失败：{e}"));
             }
         }
+        PaletteAction::NewNotebook => state.open_new_notebook(),
         PaletteAction::NoteProperties => state.open_note_properties(),
         PaletteAction::RenameNote => {
             if let Some(id) = state.current_note_id.clone() {

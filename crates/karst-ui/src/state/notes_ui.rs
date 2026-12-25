@@ -589,6 +589,88 @@ pub(crate) fn render_settings(ctx: &Context, backend: &Arc<dyn Backend>, state: 
     }
 }
 
+/// 新建笔记本弹窗：名称 + 图标选择。
+pub(crate) fn render_new_notebook(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
+    if !state.new_notebook_open {
+        return;
+    }
+    let tokens = state.tokens.clone();
+    let mut create_from_enter = false;
+    let mut create_button = false;
+    let mut cancel = false;
+    let response = widgets::modal_dialog(
+        ctx,
+        &tokens,
+        "karst_new_notebook",
+        "新建笔记本",
+        460.0,
+        true,
+        |ui| {
+            widgets::setting_row(ui, &tokens, "名称", |ui| {
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut state.new_notebook_name)
+                        .id(egui::Id::unique("karst_new_notebook_name"))
+                        .hint_text("例如：工作 / 学习 / 项目")
+                        .desired_width(f32::INFINITY),
+                );
+                if state.new_notebook_needs_focus {
+                    resp.request_focus();
+                    state.new_notebook_needs_focus = false;
+                }
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    create_from_enter = true;
+                }
+            });
+            widgets::setting_row(ui, &tokens, "图标", |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    for (key, label) in crate::icons::NOTEBOOK_ICON_CHOICES {
+                        let resp = widgets::icon_choice(
+                            ui,
+                            &tokens,
+                            crate::icons::notebook_icon(key),
+                            state.new_notebook_icon == *key,
+                        );
+                        if resp.clicked() {
+                            state.new_notebook_icon = (*key).to_owned();
+                        }
+                        resp.on_hover_text(*label);
+                    }
+                });
+            });
+            if let Some(error) = &state.new_notebook_error {
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(error)
+                        .size(12.5)
+                        .color(tokens.colors.error),
+                );
+            }
+        },
+        |ui| {
+            if widgets::button(ui, &tokens, "创建", widgets::ButtonVariant::Primary).clicked() {
+                create_button = true;
+            }
+            ui.add_space(8.0);
+            if widgets::button(ui, &tokens, "取消", widgets::ButtonVariant::Secondary).clicked() {
+                cancel = true;
+            }
+        },
+    );
+    if response.close_requested || cancel {
+        state.new_notebook_open = false;
+        state.new_notebook_error = None;
+        state.editor.request_focus();
+    }
+    if create_from_enter || create_button {
+        let name = state.new_notebook_name.clone();
+        let icon = state.new_notebook_icon.clone();
+        if let Err(e) = state.create_notebook(backend, &name, &icon) {
+            state.new_notebook_error = Some(e.to_string());
+        }
+    }
+}
+
 /// 快捷键与帮助独立弹窗。
 pub(crate) fn render_help(ctx: &Context, state: &mut UiState) {
     if !state.help_open {

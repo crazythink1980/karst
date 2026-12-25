@@ -50,7 +50,7 @@ pub struct VaultWatcher {
 }
 
 impl VaultWatcher {
-    /// 创建 watcher 并开始监听 `<vault>/notes/`（非递归）。
+    /// 创建 watcher 并开始监听 `<vault>/notes/`（递归，支持笔记本子目录）。
     ///
     /// `on_event` 在 notify 的内部 OS 线程上被调用——回调里不要做重活/直接碰 UI；
     /// `karst-app` 应只做"发到 tokio channel"。
@@ -73,7 +73,7 @@ impl VaultWatcher {
             .map_err(crate::error::VaultError::Notify)?;
 
         watcher
-            .watch(&notes_dir, notify::RecursiveMode::NonRecursive)
+            .watch(&notes_dir, notify::RecursiveMode::Recursive)
             .map_err(crate::error::VaultError::Notify)?;
 
         Ok(Self {

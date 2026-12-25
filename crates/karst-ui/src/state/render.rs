@@ -94,6 +94,7 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
     let mut conflict_action: Option<ConflictAction> = None;
     let mut topbar_save = false;
     let mut topbar_new_note = false;
+    let mut topbar_new_notebook = false;
     let mut topbar_properties = false;
     let mut topbar_rename = false;
     let mut topbar_delete = false;
@@ -214,6 +215,11 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
                                 ui.set_max_width(210.0);
                                 if widgets::menu_item(ui, &state.tokens, "新建笔记").clicked() {
                                     topbar_new_note = true;
+                                    ui.close();
+                                }
+                                if widgets::menu_item(ui, &state.tokens, "新建笔记本").clicked()
+                                {
+                                    topbar_new_notebook = true;
                                     ui.close();
                                 }
                                 if widgets::menu_item(ui, &state.tokens, "笔记属性").clicked() {
@@ -425,6 +431,9 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
             state.error_message = Some(format!("新建笔记失败：{e}"));
         }
     }
+    if topbar_new_notebook {
+        state.open_new_notebook();
+    }
     if topbar_properties {
         state.open_note_properties();
     }
@@ -454,6 +463,7 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
         Some(ModalKind::DeleteNote) => super::notes_ui::render_delete_confirm(ctx, backend, state),
         Some(ModalKind::Settings) => super::notes_ui::render_settings(ctx, backend, state),
         Some(ModalKind::Help) => super::notes_ui::render_help(ctx, state),
+        Some(ModalKind::NewNotebook) => super::notes_ui::render_new_notebook(ctx, backend, state),
         Some(ModalKind::OrphanCleanup) => {
             super::attachments::render_orphan_cleanup(ctx, backend, state)
         }

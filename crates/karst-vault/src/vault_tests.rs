@@ -323,3 +323,63 @@ fn orphan_attachments_detects_unreferenced_and_deletes_only_valid_paths() {
     assert!(!vault.root().join(&orphan).is_file());
     assert!(vault.root().join(&referenced).is_file());
 }
+
+#[test]
+fn notebooks_create_folders_and_list_notes_recursively() {
+    let tmp = TempDir::new("vault-notebooks");
+    let vault = Vault::open(tmp.path().to_path_buf()).unwrap();
+    let info = vault.create_notebook("工作", "briefcase").unwrap();
+    assert_eq!(info.name, "工作");
+    assert_eq!(info.icon, "briefcase");
+    assert_eq!(
+        vault.list_notebooks().unwrap(),
+        vec![karst_core::NotebookInfo {
+            name: "工作".to_owned(),
+            icon: "briefcase".to_owned(),
+        }]
+    );
+
+    let fm = fm_with("嵌套笔记", "2026-12-19T15:00:00Z");
+    let path = vault.note_path_in(Some("工作"), &fm.id);
+    let blocks = vec![Block {
+        id: BlockId(1),
+        kind: BlockKind::Paragraph,
+        text: "在笔记本里的正文".to_owned(),
+    }];
+    vault.write_note(&path, &fm, &blocks).unwrap();
+    assert!(path.starts_with(vault.notebook_dir("工作")));
+
+    let notes = vault.list_notes().unwrap();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].title, "嵌套笔记");
+    assert_eq!(notes[0].path, path);
+    assert!(
+        vault.create_notebook("工作", "folder").is_err(),
+        "重名应拒绝"
+    );
+    assert!(
+        vault.create_notebook("../escape", "folder").is_err(),
+        "非法路径应拒绝"
+    );
+}
+
+#[test]
+fn orphan_attachments_scans_notes_in_notebooks() {
+    let tmp = TempDir::new("vault-notebook-orphans");
+    let vault = Vault::open(tmp.path().to_path_buf()).unwrap();
+    vault.create_notebook("工作", "folder").unwrap();
+    let fm = fm_with("附件", "2026-12-19T15:00:00Z");
+    let path = vault.note_path_in(Some("工作"), &fm.id);
+    let blocks = vec![Block {
+        id: BlockId(1),
+        kind: BlockKind::Paragraph,
+        text: "![图](attachments/used.png)".to_owned(),
+    }];
+    vault.write_note(&path, &fm, &blocks).unwrap();
+    let attachments = vault.attachments_dir();
+    fs::create_dir_all(&attachments).unwrap();
+    fs::write(attachments.join("used.png"), b"used").unwrap();
+    fs::write(attachments.join("unused.png"), b"unused").unwrap();
+    let orphans = vault.orphan_attachments().unwrap();
+    assert_eq!(orphans, vec![PathBuf::from("attachments/unused.png")]);
+}

@@ -8,7 +8,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use karst_core::{Block, Frontmatter, NoteId};
+use karst_core::{Block, Frontmatter, NoteId, NotebookInfo};
 use karst_markdown::{inline_display, parse_inline, parse_markdown, serialize_markdown};
 
 pub use karst_core::NoteSummary;
@@ -81,6 +81,87 @@ impl Vault {
             .join(format!("{}.md", safe_file_stem(note_id.as_str())))
     }
 
+    /// 指定笔记本内的笔记路径：`notes/<notebook>/<note-id>.md`；`None` 为根目录旧笔记。
+    pub fn note_path_in(&self, notebook: Option<&str>, note_id: &NoteId) -> PathBuf {
+        match notebook {
+            Some(name) => self
+                .notebook_dir(name)
+                .join(format!("{}.md", safe_file_stem(note_id.as_str()))),
+            None => self.note_path(note_id),
+        }
+    }
+
+    /// 笔记本文件夹路径（名称已校验/清洗）。
+    pub fn notebook_dir(&self, name: &str) -> PathBuf {
+        self.notes_dir().join(notebook_dir_name(name))
+    }
+
+    /// 列出 `notes/` 下的所有笔记本文件夹（按名称排序）；文件夹可包含任意 `.md` 笔记。
+    pub fn list_notebooks(&self) -> Result<Vec<NotebookInfo>, VaultError> {
+        let notes_dir = self.notes_dir();
+        let rd = match fs::read_dir(&notes_dir) {
+            Ok(rd) => rd,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(io_err(&notes_dir, e)),
+        };
+        let mut notebooks = Vec::new();
+        for entry in rd {
+            let entry = entry.map_err(|e| io_err(&notes_dir, e))?;
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if name.starts_with('.') {
+                continue;
+            }
+            let icon = fs::read_to_string(path.join(NOTEBOOK_META_FILE))
+                .ok()
+                .and_then(|text| serde_json::from_str::<NotebookMeta>(&text).ok())
+                .and_then(|meta| meta.icon)
+                .filter(|icon| !icon.trim().is_empty())
+                .unwrap_or_else(|| "folder".to_owned());
+            notebooks.push(NotebookInfo {
+                name: name.to_owned(),
+                icon,
+            });
+        }
+        notebooks.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(notebooks)
+    }
+
+    /// 创建一个笔记本文件夹（可指定图标），返回笔记本信息；名称非法/重复时返回错误。
+    pub fn create_notebook(&self, name: &str, icon: &str) -> Result<NotebookInfo, VaultError> {
+        let name = validate_notebook_name(name)?;
+        let dir = self.notes_dir().join(&name);
+        if dir.exists() {
+            return Err(VaultError::Io {
+                path: dir,
+                source: std::io::Error::new(std::io::ErrorKind::AlreadyExists, "笔记本已存在"),
+            });
+        }
+        fs::create_dir_all(&dir).map_err(|e| io_err(&dir, e))?;
+        let icon = if icon.trim().is_empty() {
+            "folder"
+        } else {
+            icon.trim()
+        };
+        let meta = NotebookMeta {
+            icon: Some(icon.to_owned()),
+        };
+        let text = serde_json::to_vec(&meta).map_err(|e| VaultError::Io {
+            path: dir.join(NOTEBOOK_META_FILE),
+            source: std::io::Error::new(std::io::ErrorKind::InvalidData, e),
+        })?;
+        atomic_write(&dir.join(NOTEBOOK_META_FILE), &text)?;
+        Ok(NotebookInfo {
+            name,
+            icon: icon.to_owned(),
+        })
+    }
+
     /// 把附件字节写入 `attachments/<sha256>.<ext>`（内容寻址、去重、原子写）。
     ///
     /// 返回相对 vault 根目录的路径（如 `attachments/<hash>.png`），供 Markdown 引用。
@@ -107,21 +188,12 @@ impl Vault {
     pub fn orphan_attachments(&self) -> Result<Vec<PathBuf>, VaultError> {
         let mut note_texts: Vec<String> = Vec::new();
         let notes_dir = self.notes_dir();
-        match fs::read_dir(&notes_dir) {
-            Ok(rd) => {
-                for entry in rd {
-                    let entry = entry.map_err(|e| io_err(&notes_dir, e))?;
-                    let path = entry.path();
-                    if path.extension().and_then(|ext| ext.to_str()) != Some("md") {
-                        continue;
-                    }
-                    if let Ok(text) = fs::read_to_string(&path) {
-                        note_texts.push(text);
-                    }
-                }
+        let mut paths = Vec::new();
+        collect_note_files(&notes_dir, &mut paths)?;
+        for path in paths {
+            if let Ok(text) = fs::read_to_string(&path) {
+                note_texts.push(text);
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(io_err(&notes_dir, e)),
         }
         let attachments_dir = self.attachments_dir();
         let mut orphans = Vec::new();
@@ -223,19 +295,11 @@ impl Vault {
     /// 相同时间按路径升序保证确定性）。解析失败的文件被跳过；目录 IO 错误上抛。
     pub fn list_notes(&self) -> Result<Vec<NoteSummary>, VaultError> {
         let notes_dir = self.notes_dir();
-        let rd = match fs::read_dir(&notes_dir) {
-            Ok(rd) => rd,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(io_err(&notes_dir, e)),
-        };
+        let mut paths = Vec::new();
+        collect_note_files(&notes_dir, &mut paths)?;
 
         let mut summaries = Vec::new();
-        for entry in rd {
-            let entry = entry.map_err(|e| io_err(&notes_dir, e))?;
-            let path = entry.path();
-            if !path.is_file() || path.extension().and_then(|e| e.to_str()) != Some("md") {
-                continue;
-            }
+        for path in paths {
             let text = fs::read_to_string(&path).map_err(|e| io_err(&path, e))?;
             let Ok((fm, body)) = karst_markdown::split_frontmatter(&text) else {
                 // 无法解析 frontmatter 的文件不纳入列表（不阻断整体列举）
@@ -258,6 +322,69 @@ impl Vault {
         summaries.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| a.path.cmp(&b.path)));
         Ok(summaries)
     }
+}
+
+const NOTEBOOK_META_FILE: &str = ".karst-notebook.json";
+
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct NotebookMeta {
+    #[serde(default)]
+    icon: Option<String>,
+}
+
+/// 笔记本名称清洗：trim、拒绝空/路径分隔符/隐藏名；允许中文与空格。
+fn validate_notebook_name(raw: &str) -> Result<String, VaultError> {
+    let name = raw.trim();
+    if name.is_empty() {
+        return Err(VaultError::Io {
+            path: PathBuf::new(),
+            source: std::io::Error::new(std::io::ErrorKind::InvalidInput, "笔记本名称不能为空"),
+        });
+    }
+    if name.len() > 80
+        || name.starts_with('.')
+        || name.contains(['/', '\\', '\0'])
+        || name == "."
+        || name == ".."
+    {
+        return Err(VaultError::Io {
+            path: PathBuf::new(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "笔记本名称非法（不能包含 / \\ 或以 . 开头）",
+            ),
+        });
+    }
+    Ok(name.to_owned())
+}
+
+fn notebook_dir_name(raw: &str) -> String {
+    validate_notebook_name(raw).unwrap_or_else(|_| "_".to_owned())
+}
+
+/// 递归收集 `notes/` 下所有 `.md` 笔记（忽略隐藏目录/文件）。
+fn collect_note_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), VaultError> {
+    let rd = match fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(io_err(dir, e)),
+    };
+    for entry in rd {
+        let entry = entry.map_err(|e| io_err(dir, e))?;
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        if path.is_dir() {
+            collect_note_files(&path, out)?;
+        } else if path.extension().and_then(|e| e.to_str()) == Some("md") {
+            out.push(path);
+        }
+    }
+    Ok(())
 }
 
 /// 列表快速路径：只扫描正文行找首个标题或首个非空文本行，避免为取标题解析整篇 Markdown。

@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -7,118 +7,122 @@ use karst_core::SearchHit;
 
 use crate::backend::Backend;
 use crate::design::DesignTokens;
-use crate::icons::Icon;
+use crate::icons::{Icon, notebook_icon, paint_icon};
 use crate::widgets;
 
 use super::format::{derive_document_title, relative_time_label, truncate_to_width};
+use super::notebooks::{UNFILED_NOTEBOOK, notebook_from_path};
 use super::{NOTE_ROW_HEIGHT, SEARCH_DEBOUNCE_MS, UiState};
 
-/// 侧边栏：搜索框 → 标签 chips → 笔记列表/搜索结果。
+/// 侧边栏：笔记本树（文件夹 → 笔记）+ 回收站 + 标签。
 pub(crate) fn render_sidebar(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, state: &mut UiState) {
     let tokens = state.tokens.clone();
-    let resp = widgets::text_edit(ui, &tokens, &mut state.search_query, "搜索...");
-    state.search_focused = resp.has_focus();
-    if state.search_focused {
-        state.sidebar_focused = false;
-    }
-    state.search_ime_rect = Some(resp.rect);
-    ui.add_space(tokens.spacing.sm);
-    if resp.changed() {
-        state.search_deadline = Some(Instant::now() + Duration::from_millis(SEARCH_DEBOUNCE_MS));
-        // 查询文本一变，旧请求的结果即失效；新请求会在防抖到期后分配新 id。
-        state.pending_search_request_id = None;
-        if state.search_query.is_empty() {
-            state.search_results = None;
-        }
-    }
-    let all_tags: BTreeSet<String> = state
-        .note_list
-        .iter()
-        .flat_map(|n| n.tags.iter().cloned())
-        .collect();
-    if !all_tags.is_empty() {
-        ui.horizontal_wrapped(|ui| {
-            for tag in &all_tags {
-                let selected = state.tags_filter.contains(tag);
-                let label = format!("#{tag}");
-                if widgets::chip(ui, &tokens, &label, selected).clicked() {
-                    if selected {
-                        state.tags_filter.retain(|t| t != tag);
-                    } else {
-                        state.tags_filter.push(tag.clone());
-                    }
+    let bg_sidebar = tokens.colors.bg_sidebar;
+
+    // 顶部标题行：笔记本 + 搜索 / 新建笔记本图标（参考第一张图）。
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new("笔记本")
+                .size(14.0)
+                .family(egui::FontFamily::Name(crate::STRONG_FONT_FAMILY.into()))
+                .color(tokens.colors.text_primary),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if crate::icons::icon_button_sized(
+                ui,
+                &tokens,
+                Icon::Plus,
+                "新建笔记本",
+                bg_sidebar,
+                28.0,
+            )
+            .clicked()
+            {
+                state.open_new_notebook();
+            }
+            if crate::icons::icon_button_sized(ui, &tokens, Icon::Search, "搜索", bg_sidebar, 28.0)
+                .clicked()
+            {
+                state.search_open = !state.search_open;
+                if state.search_open {
+                    ui.memory_mut(|m| m.request_focus(egui::Id::unique("karst_search")));
+                } else {
+                    state.clear_search();
                 }
             }
         });
-        ui.add_space(tokens.spacing.xs);
-    }
-
-    let section = if state.search_results.is_some() {
-        "搜索结果"
-    } else {
-        "笔记"
-    };
-    ui.add_space(tokens.spacing.xs);
-    ui.horizontal(|ui| {
-        ui.label(
-            egui::RichText::new(section)
-                .size(11.0)
-                .color(tokens.colors.text_tertiary),
-        );
-        if state.search_results.is_none() {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if widgets::button_sized(
-                    ui,
-                    &tokens,
-                    "+ 新建",
-                    widgets::ButtonVariant::Ghost,
-                    egui::vec2(64.0, 32.0),
-                )
-                .clicked()
-                    && let Err(e) = state.create_note(backend)
-                {
-                    state.error_message = Some(format!("新建笔记失败：{e}"));
-                }
-            });
-        }
     });
-    ui.add_space(tokens.spacing.xs);
+    ui.add_space(4.0);
+
+    if state.search_open {
+        let resp = widgets::text_edit(ui, &tokens, &mut state.search_query, "搜索笔记...");
+        state.search_focused = resp.has_focus();
+        if state.search_focused {
+            state.sidebar_focused = false;
+        }
+        state.search_ime_rect = Some(resp.rect);
+        ui.add_space(tokens.spacing.sm);
+        if resp.changed() {
+            state.search_deadline =
+                Some(Instant::now() + Duration::from_millis(SEARCH_DEBOUNCE_MS));
+            state.pending_search_request_id = None;
+            if state.search_query.is_empty() {
+                state.search_results = None;
+            }
+        }
+    } else {
+        state.search_focused = false;
+    }
 
     if let Some(results) = state.search_results.clone() {
         render_search_results(ui, backend, state, &results);
     } else {
-        render_note_list(ui, backend, state);
+        render_notebook_tree(ui, backend, state);
     }
+
+    render_tags_section(ui, state);
 }
 
-/// 笔记列表（虚拟化 + 标签筛选；点击行切换笔记）。
-pub(crate) fn render_note_list(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, state: &mut UiState) {
+/// 笔记本树：根目录旧笔记归入“未分类”，每个文件夹是一个笔记本，下面列出笔记。
+fn render_notebook_tree(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, state: &mut UiState) {
+    let tokens = state.tokens.clone();
+    let vault_root = state.vault_root.clone();
+
     let filtered = state.filter_notes_by_tags();
-    let total = filtered.len();
-    if total == 0 {
-        if state.tags_filter.is_empty() {
-            widgets::empty_state(
-                ui,
-                &state.tokens,
-                Icon::Note,
-                "还没有笔记",
-                "点击下方按钮新建第一篇笔记",
-            );
-            if widgets::button(
-                ui,
-                &state.tokens,
-                "新建笔记",
-                widgets::ButtonVariant::Primary,
-            )
-            .clicked()
-                && let Err(e) = state.create_note(backend)
-            {
-                state.error_message = Some(format!("新建笔记失败：{e}"));
-            }
-        } else {
-            widgets::empty_state(ui, &state.tokens, Icon::Search, "没有匹配标签的笔记", "");
+    let mut groups: BTreeMap<Option<String>, Vec<karst_core::NoteSummary>> = BTreeMap::new();
+    for note in filtered {
+        let key = notebook_from_path(&note.path, vault_root.as_deref());
+        groups.entry(key).or_default().push(note);
+    }
+
+    let mut defs: Vec<(Option<String>, String, String)> = Vec::new();
+    if let Some(notes) = groups.get(&None) {
+        if !notes.is_empty() {
+            defs.push((None, UNFILED_NOTEBOOK.to_owned(), "folder".to_owned()));
         }
-        return;
+    }
+    for info in &state.notebook_list {
+        defs.push((
+            Some(info.name.clone()),
+            info.name.clone(),
+            info.icon.clone(),
+        ));
+    }
+    // 外部创建、尚未进入 notebook_list 的文件夹也显示出来。
+    for key in groups.keys().flatten() {
+        if !state.notebook_list.iter().any(|info| &info.name == key) {
+            defs.push((Some(key.clone()), key.clone(), "folder".to_owned()));
+        }
+    }
+
+    if defs.is_empty() {
+        widgets::empty_state(
+            ui,
+            &tokens,
+            Icon::Folder,
+            "还没有笔记本",
+            "点击右上角 + 新建笔记本",
+        );
     }
 
     let mut to_open: Option<PathBuf> = None;
@@ -126,65 +130,105 @@ pub(crate) fn render_note_list(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, st
     let mut rename_target: Option<karst_core::NoteId> = None;
     let mut open_properties = false;
     let mut reveal_path: Option<PathBuf> = None;
+    let mut create_in: Option<Option<String>> = None;
     let menu_tokens = state.tokens.clone();
+
     egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show_rows(ui, NOTE_ROW_HEIGHT, total, |ui, range| {
-            for i in range {
-                let Some(note) = filtered.get(i) else {
+        .auto_shrink([false, true])
+        .max_height(ui.available_height() * 0.62)
+        .show(ui, |ui| {
+            for (key, display, icon) in defs {
+                let collapsed = state
+                    .collapsed_notebooks
+                    .contains(key.as_deref().unwrap_or(""));
+                let can_add_note = key.is_some();
+                let (row_resp, plus_resp) =
+                    notebook_row(ui, &tokens, &icon, &display, collapsed, can_add_note);
+                if plus_resp.is_some_and(|resp| resp.clicked()) {
+                    create_in = Some(key.clone());
+                } else if row_resp.clicked() {
+                    let collapse_key = key.clone().unwrap_or_default();
+                    if !state.collapsed_notebooks.remove(&collapse_key) {
+                        state.collapsed_notebooks.insert(collapse_key);
+                    }
+                }
+                if collapsed {
+                    continue;
+                }
+                let Some(notes) = groups.get(&key) else {
                     continue;
                 };
-                let is_current = state.current_note_path.as_ref() == Some(&note.path);
-                let time = relative_time_label(note.updated);
-                let title = if note.title.trim().is_empty() && is_current {
-                    derive_document_title(state.editor.document())
-                } else {
-                    note.title.clone()
-                };
-                let ctx = ui.ctx().clone();
-                let resp = note_row(ui, &ctx, &state.tokens, &title, &time, is_current);
-                let note_path = note.path.clone();
-                let note_id = note.id.clone();
-                egui::Popup::context_menu(&resp)
-                    .frame(widgets::menu_frame(&menu_tokens))
-                    .show(|ui| {
-                        ui.set_min_width(210.0);
-                        ui.set_max_width(210.0);
-                        let menu_item = |ui: &mut egui::Ui, label: &str| {
-                            widgets::menu_item(ui, &menu_tokens, label).clicked()
-                        };
-                        if !is_current && menu_item(ui, "打开") {
-                            to_open = Some(note_path.clone());
-                            ui.close();
+                for note in notes {
+                    let is_current = state.current_note_path.as_ref() == Some(&note.path);
+                    let is_selected = is_current
+                        || (state.sidebar_focused
+                            && state.sidebar_selected.as_ref() == Some(&note.id));
+                    let time = relative_time_label(note.updated);
+                    let title = if note.title.trim().is_empty() && is_current {
+                        derive_document_title(state.editor.document())
+                    } else {
+                        note.title.clone()
+                    };
+                    let ctx = ui.ctx().clone();
+                    let resp = tree_note_row(ui, &ctx, &tokens, &title, &time, is_selected);
+                    let note_path = note.path.clone();
+                    let note_id = note.id.clone();
+                    egui::Popup::context_menu(&resp)
+                        .frame(widgets::menu_frame(&menu_tokens))
+                        .show(|ui| {
+                            ui.set_min_width(210.0);
+                            ui.set_max_width(210.0);
+                            let menu_item = |ui: &mut egui::Ui, label: &str| {
+                                widgets::menu_item(ui, &menu_tokens, label).clicked()
+                            };
+                            if !is_current && menu_item(ui, "打开") {
+                                to_open = Some(note_path.clone());
+                                ui.close();
+                            }
+                            if is_current && menu_item(ui, "属性") {
+                                open_properties = true;
+                                ui.close();
+                            }
+                            if menu_item(ui, "重命名标题") {
+                                rename_target = Some(note_id.clone());
+                                ui.close();
+                            }
+                            if menu_item(ui, "在文件管理器中显示") {
+                                reveal_path = Some(note_path.clone());
+                                ui.close();
+                            }
+                            widgets::menu_separator(ui, &menu_tokens);
+                            if menu_item(ui, "删除") {
+                                to_delete = Some(note_id.clone());
+                                ui.close();
+                            }
+                        });
+                    if resp.clicked() {
+                        state.sidebar_selected = Some(note_id.clone());
+                        state.sidebar_focused = true;
+                        if !is_current {
+                            to_open = Some(note.path.clone());
                         }
-                        if is_current && menu_item(ui, "属性") {
-                            open_properties = true;
-                            ui.close();
-                        }
-                        if menu_item(ui, "重命名标题") {
-                            rename_target = Some(note_id.clone());
-                            ui.close();
-                        }
-                        if menu_item(ui, "在文件管理器中显示") {
-                            reveal_path = Some(note_path.clone());
-                            ui.close();
-                        }
-                        widgets::menu_separator(ui, &menu_tokens);
-                        if menu_item(ui, "删除") {
-                            to_delete = Some(note_id.clone());
-                            ui.close();
-                        }
-                    });
-                if resp.clicked() {
-                    state.sidebar_selected = Some(note_id.clone());
-                    state.sidebar_focused = true;
-                    if !is_current {
-                        to_open = Some(note.path.clone());
                     }
                 }
             }
         });
 
+    // 笔记本列表最下面是回收站。
+    ui.add_space(4.0);
+    let recycle = sidebar_action_row(ui, &tokens, Icon::Trash, "回收站", None, false);
+    if recycle.clicked() {
+        match backend.open_trash_dir() {
+            Ok(()) => state.push_toast("已打开垃圾箱目录", super::ToastLevel::Info),
+            Err(e) => state.error_message = Some(format!("打开垃圾箱目录失败：{e}")),
+        }
+    }
+
+    if let Some(notebook) = create_in {
+        if let Err(e) = state.create_note_in_notebook(backend, notebook.as_deref()) {
+            state.error_message = Some(format!("新建笔记失败：{e}"));
+        }
+    }
     if let Some(path) = to_open {
         if let Err(e) = state.switch_note(backend, path) {
             state.error_message = Some(format!("切换笔记失败：{e}"));
@@ -204,6 +248,254 @@ pub(crate) fn render_note_list(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, st
     {
         state.error_message = Some(format!("在文件管理器中显示失败：{e}"));
     }
+}
+
+/// 标签区（参考第二张图）：全部笔记 + 标签列表 + 每个标签的笔记数量。
+fn render_tags_section(ui: &mut egui::Ui, state: &mut UiState) {
+    let tokens = state.tokens.clone();
+    let total = state.note_list.len();
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for note in &state.note_list {
+        for tag in &note.tags {
+            *counts.entry(tag.clone()).or_default() += 1;
+        }
+    }
+
+    ui.add_space(8.0);
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+    ui.painter()
+        .rect_filled(rect, 0.0, tokens.colors.border_subtle);
+    ui.add_space(6.0);
+    ui.label(
+        egui::RichText::new("标签")
+            .size(11.0)
+            .color(tokens.colors.text_tertiary),
+    );
+    ui.add_space(2.0);
+    let all_selected = state.tags_filter.is_empty();
+    let all = sidebar_action_row(
+        ui,
+        &tokens,
+        Icon::Note,
+        "全部笔记",
+        Some(&total.to_string()),
+        all_selected,
+    );
+    if all.clicked() {
+        state.tags_filter.clear();
+    }
+    if counts.is_empty() {
+        ui.add_space(2.0);
+        ui.label(
+            egui::RichText::new("暂无标签")
+                .size(12.0)
+                .color(tokens.colors.text_tertiary),
+        );
+        return;
+    }
+    for (tag, count) in counts {
+        let selected = state.tags_filter.contains(&tag);
+        let resp = sidebar_action_row(
+            ui,
+            &tokens,
+            Icon::Tag,
+            &tag,
+            Some(&count.to_string()),
+            selected,
+        );
+        if resp.clicked() {
+            if selected {
+                state.tags_filter.retain(|t| t != &tag);
+            } else {
+                state.tags_filter.push(tag);
+            }
+        }
+    }
+}
+
+fn notebook_row(
+    ui: &mut egui::Ui,
+    tokens: &DesignTokens,
+    icon_name: &str,
+    name: &str,
+    collapsed: bool,
+    show_plus: bool,
+) -> (egui::Response, Option<egui::Response>) {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 34.0), egui::Sense::click());
+    let plus_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.right() - 15.0, rect.center().y),
+        egui::vec2(24.0, 24.0),
+    );
+    let plus_resp = show_plus.then(|| {
+        ui.interact(
+            plus_rect,
+            egui::Id::unique(("karst_notebook_add", name)),
+            egui::Sense::click(),
+        )
+    });
+    let hovered = response.hovered() || plus_resp.as_ref().is_some_and(|r| r.hovered());
+    if response.is_pointer_button_down_on()
+        || plus_resp
+            .as_ref()
+            .is_some_and(|r| r.is_pointer_button_down_on())
+    {
+        ui.painter()
+            .rect_filled(rect, tokens.radius.sm, tokens.colors.bg_selected);
+    } else if hovered {
+        ui.painter()
+            .rect_filled(rect, tokens.radius.sm, tokens.colors.bg_hover);
+    }
+
+    let icon = if icon_name == "folder" && !collapsed {
+        Icon::FolderOpen
+    } else {
+        notebook_icon(icon_name)
+    };
+    let icon_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + 15.0, rect.center().y),
+        egui::vec2(16.0, 16.0),
+    );
+    paint_icon(
+        ui.painter(),
+        icon_rect,
+        icon,
+        tokens.colors.text_secondary,
+        tokens.colors.bg_content,
+    );
+    let text_width = (rect.width() - 56.0).max(20.0);
+    let name = truncate_to_width(ui.ctx(), name, egui::FontId::proportional(13.0), text_width);
+    ui.painter().text(
+        egui::pos2(rect.left() + 29.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        name,
+        egui::FontId::proportional(13.0),
+        tokens.colors.text_primary,
+    );
+    if show_plus {
+        let plus_icon = egui::Rect::from_center_size(plus_rect.center(), egui::vec2(14.0, 14.0));
+        paint_icon(
+            ui.painter(),
+            plus_icon,
+            Icon::Plus,
+            if hovered {
+                tokens.colors.text_primary
+            } else {
+                tokens.colors.text_tertiary
+            },
+            tokens.colors.bg_content,
+        );
+    }
+    (
+        response.on_hover_cursor(egui::CursorIcon::PointingHand),
+        plus_resp.map(|r| r.on_hover_cursor(egui::CursorIcon::PointingHand)),
+    )
+}
+
+fn tree_note_row(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    tokens: &DesignTokens,
+    title: &str,
+    time: &str,
+    selected: bool,
+) -> egui::Response {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 32.0), egui::Sense::click());
+    if selected {
+        ui.painter()
+            .rect_filled(rect, tokens.radius.sm, tokens.colors.bg_selected);
+        ui.painter()
+            .rect_filled(rect, tokens.radius.sm, tokens.colors.accent_weak);
+    } else if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, tokens.radius.sm, tokens.colors.bg_hover);
+    }
+    let title = title.trim();
+    let title = if title.is_empty() {
+        "无标题笔记"
+    } else {
+        title
+    };
+    let title_font = if selected {
+        egui::FontId::new(
+            13.5,
+            egui::FontFamily::Name(crate::STRONG_FONT_FAMILY.into()),
+        )
+    } else {
+        egui::FontId::proportional(13.5)
+    };
+    let title_width = (rect.width() - 30.0 - 74.0).max(20.0);
+    let title = truncate_to_width(ctx, title, title_font.clone(), title_width);
+    ui.painter().text(
+        egui::pos2(rect.left() + 28.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        title,
+        title_font,
+        tokens.colors.text_primary,
+    );
+    ui.painter().text(
+        egui::pos2(rect.right() - 8.0, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        time,
+        egui::FontId::proportional(11.0),
+        tokens.colors.text_tertiary,
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn sidebar_action_row(
+    ui: &mut egui::Ui,
+    tokens: &DesignTokens,
+    icon: Icon,
+    label: &str,
+    trailing: Option<&str>,
+    selected: bool,
+) -> egui::Response {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::click());
+    if selected {
+        ui.painter()
+            .rect_filled(rect, tokens.radius.sm, tokens.colors.bg_selected);
+        ui.painter()
+            .rect_filled(rect, tokens.radius.sm, tokens.colors.accent_weak);
+    } else if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, tokens.radius.sm, tokens.colors.bg_hover);
+    }
+    let icon_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + 10.0, rect.center().y),
+        egui::vec2(14.0, 14.0),
+    );
+    paint_icon(
+        ui.painter(),
+        icon_rect,
+        icon,
+        tokens.colors.text_secondary,
+        tokens.colors.bg_content,
+    );
+    ui.painter().text(
+        egui::pos2(rect.left() + 24.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(12.5),
+        if selected {
+            tokens.colors.accent
+        } else {
+            tokens.colors.text_primary
+        },
+    );
+    if let Some(trailing) = trailing {
+        ui.painter().text(
+            egui::pos2(rect.right() - 8.0, rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            trailing,
+            egui::FontId::proportional(11.0),
+            tokens.colors.text_tertiary,
+        );
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// 搜索结果列表（M2 不做高亮；点击 → 打开该笔记）。
@@ -265,7 +557,6 @@ pub(crate) fn note_row(
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(width, NOTE_ROW_HEIGHT), egui::Sense::click());
     if selected {
-        // 暖灰选中底 + accent 弱叠层（避免整块冷蓝）。
         ui.painter()
             .rect_filled(rect, tokens.radius.md, tokens.colors.bg_selected);
         ui.painter()

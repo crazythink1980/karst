@@ -6,8 +6,8 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
 use karst_core::{
-    Block, BlockKind, Command, Document, Frontmatter, NoteId, NoteSummary, ParsedNote,
-    SessionState, match_block_ids_with_batch_alloc,
+    Block, BlockKind, Command, Document, Frontmatter, NoteId, NoteSummary, NotebookInfo,
+    ParsedNote, SessionState, match_block_ids_with_batch_alloc,
 };
 use karst_editor::BlockIdAllocator;
 use karst_index::IndexDb;
@@ -26,30 +26,46 @@ pub(crate) enum CreateFailPoint {
 }
 
 /// 创建指定 frontmatter 的空笔记（M5.5a）；失败回滚文件/index/journal state，不留下半成品。
-pub(crate) fn create_note_with_meta(
+pub(crate) fn create_note_with_meta_in(
     vault: &Vault,
     index: &Arc<Mutex<IndexDb>>,
     watcher: &Arc<VaultWatcher>,
     known_hashes: &Arc<Mutex<HashMap<NoteId, u64>>>,
     meta: Frontmatter,
+    notebook: Option<&str>,
 ) -> Result<(PathBuf, Document, BlockIdAllocator), UiError> {
-    create_note_with_meta_failing(
+    create_note_with_meta_failing_in(
         vault,
         index,
         watcher,
         known_hashes,
         meta,
+        notebook,
         CreateFailPoint::None,
     )
 }
 
 /// `create_note_with_meta` 的可注入故障版本（测试回滚用）。
+#[cfg(test)]
 pub(crate) fn create_note_with_meta_failing(
     vault: &Vault,
     index: &Arc<Mutex<IndexDb>>,
     watcher: &Arc<VaultWatcher>,
     known_hashes: &Arc<Mutex<HashMap<NoteId, u64>>>,
     meta: Frontmatter,
+    fail: CreateFailPoint,
+) -> Result<(PathBuf, Document, BlockIdAllocator), UiError> {
+    create_note_with_meta_failing_in(vault, index, watcher, known_hashes, meta, None, fail)
+}
+
+/// 可指定笔记本与故障注入的创建实现。
+pub(crate) fn create_note_with_meta_failing_in(
+    vault: &Vault,
+    index: &Arc<Mutex<IndexDb>>,
+    watcher: &Arc<VaultWatcher>,
+    known_hashes: &Arc<Mutex<HashMap<NoteId, u64>>>,
+    meta: Frontmatter,
+    notebook: Option<&str>,
     fail: CreateFailPoint,
 ) -> Result<(PathBuf, Document, BlockIdAllocator), UiError> {
     let block_id = {
@@ -61,7 +77,7 @@ pub(crate) fn create_note_with_meta_failing(
         kind: BlockKind::Paragraph,
         text: String::new(),
     };
-    let path = vault.note_path(&meta.id);
+    let path = vault.note_path_in(notebook, &meta.id);
     let blocks = vec![block];
     let hash = vault
         .write_note(&path, &meta, &blocks)
@@ -132,6 +148,21 @@ pub(crate) fn create_note_with_meta_failing(
 }
 
 /// 创建一篇默认空 frontmatter 的新笔记；返回路径、文档与分配器。
+pub(crate) fn default_notebook_name(vault: &Vault) -> Result<String, UiError> {
+    if let Some(first) = vault
+        .list_notebooks()
+        .map_err(to_ui_error)?
+        .into_iter()
+        .next()
+    {
+        return Ok(first.name);
+    }
+    vault
+        .create_notebook("笔记", "folder")
+        .map(|info| info.name)
+        .map_err(to_ui_error)
+}
+
 pub(crate) fn create_empty_note(
     vault: &Vault,
     index: &Arc<Mutex<IndexDb>>,
@@ -139,7 +170,8 @@ pub(crate) fn create_empty_note(
     known_hashes: &Arc<Mutex<HashMap<NoteId, u64>>>,
 ) -> Result<(PathBuf, Document, BlockIdAllocator), UiError> {
     let meta = Frontmatter::new().map_err(to_ui_error)?;
-    create_note_with_meta(vault, index, watcher, known_hashes, meta)
+    let notebook = default_notebook_name(vault)?;
+    create_note_with_meta_in(vault, index, watcher, known_hashes, meta, Some(&notebook))
 }
 
 /// 无 session 目标时选择或创建第一篇笔记（App 方法与后台 OpenInitialNote 共用）。
@@ -254,12 +286,34 @@ fn normalize_tags(tags: Vec<String>) -> Vec<String> {
 
 impl NoteStore for App {
     fn create_new_note(&self) -> Result<(NoteId, PathBuf), UiError> {
+        self.create_new_note_in_notebook(None)
+    }
+
+    fn create_new_note_in_notebook(
+        &self,
+        notebook: Option<&str>,
+    ) -> Result<(NoteId, PathBuf), UiError> {
         self.startup.wait().map_err(UiError::new)?;
         let meta = Frontmatter::new().map_err(to_ui_error)?;
         let id = meta.id.clone();
-        let path = self.vault.note_path(&id);
-        self.writer.create_note(meta).map_err(UiError::new)?;
+        let notebook = match notebook {
+            Some(name) => name.to_owned(),
+            None => default_notebook_name(&self.vault)?,
+        };
+        let path = self.vault.note_path_in(Some(&notebook), &id);
+        self.writer
+            .create_note_in(meta, Some(notebook))
+            .map_err(UiError::new)?;
         Ok((id, path))
+    }
+
+    fn list_notebooks(&self) -> Result<Vec<NotebookInfo>, UiError> {
+        self.vault.list_notebooks().map_err(to_ui_error)
+    }
+
+    fn create_notebook(&self, name: &str, icon: &str) -> Result<NotebookInfo, UiError> {
+        self.startup.wait().map_err(UiError::new)?;
+        self.vault.create_notebook(name, icon).map_err(to_ui_error)
     }
 
     fn delete_note(&self, note_id: &NoteId) -> Result<(), UiError> {

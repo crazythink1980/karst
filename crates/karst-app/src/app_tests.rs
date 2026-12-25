@@ -1054,3 +1054,29 @@ fn async_save_emits_saved_event() {
     }
     assert!(saw_saved, "异步保存成功后应发出 BackendEvent::Saved");
 }
+
+#[test]
+fn create_notebook_and_note_in_notebook_folder() {
+    let (_tmp, app) = setup();
+    let info = app.create_notebook("项目", "star").unwrap();
+    assert_eq!(info.name, "项目");
+    assert_eq!(info.icon, "star");
+    assert_eq!(
+        app.list_notebooks()
+            .unwrap()
+            .iter()
+            .map(|n| (n.name.as_str(), n.icon.as_str()))
+            .collect::<Vec<_>>(),
+        vec![("项目", "star")]
+    );
+    let (id, path) = app.create_new_note_in_notebook(Some("项目")).unwrap();
+    assert_eq!(
+        path.parent()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str()),
+        Some("项目")
+    );
+    assert!(path.is_file());
+    assert!(app.list_notes().unwrap().iter().any(|n| n.id == id));
+    assert!(app.open_note(&path).is_ok());
+}

@@ -14,7 +14,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use karst_core::{
-    Block, Command, Document, Frontmatter, NoteId, NoteSummary, SearchHit, SessionState,
+    Block, Command, Document, Frontmatter, NoteId, NoteSummary, NotebookInfo, SearchHit,
+    SessionState,
 };
 use karst_editor::BlockIdAllocator;
 
@@ -105,6 +106,24 @@ pub trait NoteStore: Send + Sync {
     /// 新建一篇空笔记，返回 `(NoteId, 路径)`；默认实现返回不支持错误。
     fn create_new_note(&self) -> Result<(NoteId, PathBuf), UiError> {
         Err(UiError::new("当前后端不支持新建笔记"))
+    }
+
+    /// 在指定笔记本（`None` 为当前/默认笔记本）内新建空笔记。
+    fn create_new_note_in_notebook(
+        &self,
+        _notebook: Option<&str>,
+    ) -> Result<(NoteId, PathBuf), UiError> {
+        self.create_new_note()
+    }
+
+    /// 列出 `notes/` 下的笔记本（文件夹）。
+    fn list_notebooks(&self) -> Result<Vec<NotebookInfo>, UiError> {
+        Ok(Vec::new())
+    }
+
+    /// 创建笔记本文件夹并指定图标。
+    fn create_notebook(&self, _name: &str, _icon: &str) -> Result<NotebookInfo, UiError> {
+        Err(UiError::new("当前后端不支持新建笔记本"))
     }
 
     /// 删除笔记（移入 `.karst/trash/`，不永久删除，不删附件）。

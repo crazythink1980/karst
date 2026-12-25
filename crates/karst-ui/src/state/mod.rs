@@ -1,11 +1,11 @@
 //! `karst-ui`：单栏编辑界面、侧边栏、搜索、自动保存、冲突处理与界面状态。
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use karst_core::{EditorSelectionSnapshot, NoteId, NoteSummary, SearchHit};
+use karst_core::{EditorSelectionSnapshot, NoteId, NoteSummary, NotebookInfo, SearchHit};
 use karst_editor_egui::EditorView;
 use karst_editor_egui::WindowHost;
 
@@ -16,6 +16,7 @@ mod actions;
 mod attachments;
 mod format;
 mod init;
+mod notebooks;
 mod notes;
 mod notes_ui;
 mod palette;
@@ -59,6 +60,7 @@ pub(crate) enum SettingsSection {
 pub(crate) enum ModalKind {
     Settings,
     Help,
+    NewNotebook,
     Properties,
     DeleteNote,
     Rename,
@@ -126,6 +128,18 @@ pub struct UiState {
     dirty: bool,
     /// 笔记列表（`init` 时 `list_notes`；`NoteList` 事件刷新）
     pub note_list: Vec<NoteSummary>,
+    /// 笔记本列表（`notes/` 下的文件夹，含图标）
+    pub notebook_list: Vec<NotebookInfo>,
+    /// 侧栏折叠的笔记本（key 为笔记本名；空串表示根目录“未分类”）
+    pub collapsed_notebooks: BTreeSet<String>,
+    /// 侧栏搜索框是否展开（第一张图风格：搜索图标切换）
+    pub search_open: bool,
+    /// 新建笔记本弹窗状态
+    pub(crate) new_notebook_open: bool,
+    pub(crate) new_notebook_name: String,
+    pub(crate) new_notebook_icon: String,
+    pub(crate) new_notebook_needs_focus: bool,
+    pub(crate) new_notebook_error: Option<String>,
     /// 侧边栏宽度（session 恢复初始值；每帧从 `SidePanel` 实际宽度更新）
     pub sidebar_width: f32,
     /// 搜索框内容
@@ -216,6 +230,8 @@ impl UiState {
             Some(ModalKind::Properties)
         } else if self.rename_note_id.is_some() {
             Some(ModalKind::Rename)
+        } else if self.new_notebook_open {
+            Some(ModalKind::NewNotebook)
         } else if self.settings_open {
             Some(ModalKind::Settings)
         } else if self.help_open {
@@ -229,6 +245,8 @@ impl UiState {
     pub(crate) fn close_all_modals(&mut self) {
         self.settings_open = false;
         self.help_open = false;
+        self.new_notebook_open = false;
+        self.new_notebook_error = None;
         self.properties_open = false;
         self.confirm_delete_note = None;
         self.rename_note_id = None;
@@ -249,6 +267,16 @@ impl UiState {
     pub(crate) fn open_help(&mut self) {
         self.close_all_modals();
         self.help_open = true;
+    }
+
+    /// 打开新建笔记本弹窗（先关闭其它弹窗）。
+    pub(crate) fn open_new_notebook(&mut self) {
+        self.close_all_modals();
+        self.new_notebook_open = true;
+        self.new_notebook_name.clear();
+        self.new_notebook_icon = "folder".to_owned();
+        self.new_notebook_needs_focus = true;
+        self.new_notebook_error = None;
     }
 
     /// 打开命令面板（先关闭其它弹窗）。

@@ -22,6 +22,19 @@ pub struct NoteSummary {
     pub tags: Vec<String>,
 }
 
+/// 笔记本（`notes/` 下的文件夹）及其图标。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotebookInfo {
+    pub name: String,
+    /// 图标名（`folder`/`book`/`briefcase`/`star`/`tag`/`heart` 等，UI 映射到矢量图标）。
+    #[serde(default = "default_notebook_icon")]
+    pub icon: String,
+}
+
+fn default_notebook_icon() -> String {
+    "folder".to_owned()
+}
+
 /// 全文搜索命中结果。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SearchHit {

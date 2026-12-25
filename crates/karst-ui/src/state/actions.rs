@@ -486,6 +486,9 @@ impl UiState {
             match ev {
                 BackendEvent::NoteList(notes) => {
                     self.note_list = notes;
+                    if let Ok(notebooks) = backend.list_notebooks() {
+                        self.notebook_list = notebooks;
+                    }
                 }
                 BackendEvent::SearchResults { request_id, result } => {
                     if self.pending_search_request_id == Some(request_id) {

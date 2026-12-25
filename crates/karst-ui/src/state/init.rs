@@ -87,13 +87,17 @@ pub fn init(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) -> UiS
         .as_ref()
         .map(|_| editor.document().id().clone());
 
-    let (sidebar_width, note_list) = {
+    let (sidebar_width, note_list, notebook_list) = {
         let w = session.as_ref().map(|s| s.sidebar_width).unwrap_or(0.0);
         let list = backend.list_notes().unwrap_or_else(|e| {
             error_message = Some(format!("读取笔记列表失败：{e}"));
             Vec::new()
         });
-        (w, list)
+        let notebooks = backend.list_notebooks().unwrap_or_else(|e| {
+            error_message = Some(format!("读取笔记本列表失败：{e}"));
+            Vec::new()
+        });
+        (w, list, notebooks)
     };
     UiState {
         editor,
@@ -110,6 +114,14 @@ pub fn init(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) -> UiS
         window_host,
         dirty: false,
         note_list,
+        notebook_list,
+        collapsed_notebooks: std::collections::BTreeSet::new(),
+        search_open: false,
+        new_notebook_open: false,
+        new_notebook_name: String::new(),
+        new_notebook_icon: "folder".to_owned(),
+        new_notebook_needs_focus: false,
+        new_notebook_error: None,
         sidebar_width: if sidebar_width >= 150.0 {
             sidebar_width
         } else {
@@ -197,13 +209,17 @@ pub fn init_async(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) 
     editor.set_window_host(window_host.clone());
     editor.set_attachment_root(vault_root.clone());
 
-    let (sidebar_width, note_list) = {
+    let (sidebar_width, note_list, notebook_list) = {
         let w = session.as_ref().map(|s| s.sidebar_width).unwrap_or(0.0);
         let list = backend.list_notes().unwrap_or_else(|e| {
             error_message = Some(format!("读取笔记列表失败：{e}"));
             Vec::new()
         });
-        (w, list)
+        let notebooks = backend.list_notebooks().unwrap_or_else(|e| {
+            error_message = Some(format!("读取笔记本列表失败：{e}"));
+            Vec::new()
+        });
+        (w, list, notebooks)
     };
 
     let pending_open = Some(PendingOpen {
@@ -226,6 +242,14 @@ pub fn init_async(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) 
         window_host,
         dirty: false,
         note_list,
+        notebook_list,
+        collapsed_notebooks: std::collections::BTreeSet::new(),
+        search_open: false,
+        new_notebook_open: false,
+        new_notebook_name: String::new(),
+        new_notebook_icon: "folder".to_owned(),
+        new_notebook_needs_focus: false,
+        new_notebook_error: None,
         sidebar_width: if sidebar_width >= 150.0 {
             sidebar_width
         } else {

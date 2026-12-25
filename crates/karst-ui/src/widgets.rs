@@ -394,6 +394,47 @@ pub fn menu_item(ui: &mut Ui, tokens: &DesignTokens, label: &str) -> egui::Respo
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// 图标选择按钮（新建笔记本图标选择）：36px 方框，选中 accent 边框/弱背景。
+pub fn icon_choice(
+    ui: &mut Ui,
+    tokens: &DesignTokens,
+    icon: crate::icons::Icon,
+    selected: bool,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(38.0, 38.0), Sense::click());
+    let fill = if selected {
+        tokens.colors.accent_weak
+    } else if response.hovered() {
+        tokens.colors.bg_hover
+    } else {
+        Color32::TRANSPARENT
+    };
+    if fill != Color32::TRANSPARENT {
+        ui.painter().rect_filled(rect, tokens.radius.md, fill);
+    }
+    if selected {
+        ui.painter().rect_stroke(
+            rect,
+            tokens.radius.md,
+            Stroke::new(1.0, tokens.colors.accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let icon_rect = Rect::from_center_size(rect.center(), vec2(18.0, 18.0));
+    crate::icons::paint_icon(
+        ui.painter(),
+        icon_rect,
+        icon,
+        if selected {
+            tokens.colors.accent
+        } else {
+            tokens.colors.text_secondary
+        },
+        tokens.colors.bg_content,
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// 列表行按钮（命令面板/补全候选）：32px 高，hover/active 有 token 化反馈。
 pub fn list_item(
     ui: &mut Ui,
