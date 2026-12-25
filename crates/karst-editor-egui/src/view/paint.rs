@@ -90,7 +90,7 @@ impl EditorView {
         );
         let primary_down = ui.input(|i| i.pointer.primary_down());
         let pointer_consumed_by_cell = cell_edit_active;
-        if cell_edit_active {
+        if cell_edit_active && !self.input_suspended {
             let clicked = ui.input(|i| i.pointer.any_click());
             let pointer = ui.input(|i| i.pointer.interact_pos().or_else(|| i.pointer.latest_pos()));
             if clicked
@@ -117,7 +117,9 @@ impl EditorView {
                 }
             }
         }
-        if !pointer_consumed_by_cell && (response.clicked() || response.is_pointer_button_down_on())
+        if !pointer_consumed_by_cell
+            && !self.input_suspended
+            && (response.clicked() || response.is_pointer_button_down_on())
         {
             ui.memory_mut(|m| m.request_focus(editor_id));
             if let Some(pointer) = response.interact_pointer_pos() {
@@ -511,6 +513,7 @@ impl EditorView {
                         selected: self.focused
                             && active.is_none()
                             && (Some(id) == cursor_block || self.selected_block == Some(id)),
+                        hover_enabled: !self.input_suspended,
                     },
                 );
             } else {

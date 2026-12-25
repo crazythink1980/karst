@@ -293,7 +293,7 @@ impl EditorView {
         text_left: f32,
         output: &mut EditorViewOutput,
     ) {
-        if self.table_cell_edit.is_none() {
+        if self.table_cell_edit.is_none() || self.input_suspended {
             return;
         }
         if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {

@@ -4225,3 +4225,85 @@ fn double_click_code_block_enters_code_editing() {
         "代码块编辑态应显示源码/光标"
     );
 }
+
+#[test]
+fn suspended_editor_does_not_hover_highlight_table_rows() {
+    fn rect_fills(
+        ctx: &egui::Context,
+        v: &mut EditorView,
+        screen_rect: egui::Rect,
+        events: Vec<egui::Event>,
+    ) -> Vec<egui::Color32> {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                events,
+                screen_rect: Some(screen_rect),
+                focused: true,
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.root_ui(|ui| {
+                    let _ = v.show(ui);
+                });
+            },
+        );
+        fn walk(shape: &egui::Shape, out: &mut Vec<egui::Color32>) {
+            match shape {
+                egui::Shape::Rect(rect) => out.push(rect.fill),
+                egui::Shape::Vec(shapes) => {
+                    for shape in shapes {
+                        walk(shape, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut fills = Vec::new();
+        for clipped in &out.shapes {
+            walk(&clipped.shape, &mut fills);
+        }
+        out.drop_without_applying_deltas();
+        fills
+    }
+
+    let mut v = view(vec![
+        para(1, "intro"),
+        Block {
+            id: BlockId(2),
+            kind: BlockKind::Table,
+            text: "| A | B |\n|---|---|\n| 1 | 2 |".to_owned(),
+        },
+    ]);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    let _ = frame_texts(&ctx, &mut v, rect);
+    let top2 = v.layout_cache.block_top(BlockId(2)).unwrap();
+    let hover_pos = pos2(60.0, top2 + 44.0);
+    let hover_bg = v.render_style.hover_bg;
+    let fills = rect_fills(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::PointerMoved(hover_pos)],
+    );
+    assert!(fills.contains(&hover_bg), "未挂起时应绘制表格行 hover 底色");
+
+    v.set_input_suspended(true);
+    let _ = rect_fills(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::PointerMoved(hover_pos)],
+    );
+    let fills = rect_fills(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::PointerMoved(hover_pos)],
+    );
+    assert!(
+        !fills.contains(&hover_bg),
+        "编辑器挂起时（菜单/模态打开）不应响应全局指针绘制表格行 hover"
+    );
+}

@@ -29,6 +29,7 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
     state.refresh_wikilink_suggestions();
     handle_shortcuts(ctx, backend, state);
     let modal_open = state.has_modal();
+    let popup_open = egui::Popup::is_any_open(ctx);
     if modal_open {
         egui::Popup::close_all(ctx);
         if !state.modal_was_open {
@@ -36,7 +37,9 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
             ctx.memory_mut(|m| m.stop_text_input());
         }
     }
-    state.editor.set_input_suspended(modal_open);
+    // 弹出菜单（顶栏下拉/右键菜单）或模态打开时，编辑器整体挂起：不处理指针 hover、
+    // 点击、单元格编辑与滚轮，避免菜单上的鼠标移动穿透到正文。
+    state.editor.set_input_suspended(modal_open || popup_open);
 
     // 搜索防抖（帧检查，不额外定时器）
     if let Some(deadline) = state.search_deadline
@@ -378,6 +381,11 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
                     }
                     return;
                 }
+                // 顶栏/侧栏菜单是在 CentralPanel 之前绘制的：此处再检查一次，
+                // 保证菜单打开的同一帧里编辑器也不会响应鼠标 hover/滚轮。
+                state
+                    .editor
+                    .set_input_suspended(state.has_modal() || egui::Popup::is_any_open(ui.ctx()));
                 let out = state.editor.show(ui);
                 if out.doc_changed || out.cursor_moved {
                     state.sidebar_focused = false;

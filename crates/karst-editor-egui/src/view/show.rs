@@ -601,6 +601,11 @@ impl EditorView {
         let scroll = egui::ScrollArea::vertical()
             .id_salt("karst_editor_scroll")
             .auto_shrink([false, false])
+            .scroll_source(if self.input_suspended {
+                egui::scroll_area::ScrollSource::NONE
+            } else {
+                egui::scroll_area::ScrollSource::default()
+            })
             // 光标跟随键盘输入要立即生效，不做滚动动画。
             .animated(false);
         let _ = scroll.show_viewport(ui, |ui, viewport| {

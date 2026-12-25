@@ -459,6 +459,11 @@ impl EditorView {
         self.input_suspended = suspended;
     }
 
+    /// 当前编辑器输入（键盘/指针 hover/滚轮）是否被菜单或模态弹窗挂起。
+    pub fn is_input_suspended(&self) -> bool {
+        self.input_suspended
+    }
+
     /// 编辑器内是否有文本输入焦点（正文编辑器或表格单元格编辑器）。
     pub fn has_text_input_focus(&self) -> bool {
         self.focused || self.table_cell_edit.is_some()

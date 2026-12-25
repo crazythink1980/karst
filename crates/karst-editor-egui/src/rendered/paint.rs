@@ -21,6 +21,8 @@ pub(crate) struct PaintParams<'a> {
     pub palette: RenderPalette,
     pub list_marker: Option<&'a str>,
     pub selected: bool,
+    /// 菜单/模态/遮罩打开时为 false：不读取全局指针做行 hover 高亮。
+    pub hover_enabled: bool,
 }
 
 /// 绘制一个非当前块（`pos` 为块左上的屏幕坐标）。
@@ -123,17 +125,21 @@ pub(crate) fn paint_rendered_block(
             if params.selected {
                 painter.rect_filled(table_rect, TABLE_RADIUS, palette.accent_weak);
             }
-            let hovered_row = painter
-                .ctx()
-                .input(|input| input.pointer.hover_pos())
-                .filter(|pointer| table_rect.contains(*pointer))
-                .and_then(|pointer| {
-                    let y = pointer.y - text_pos.y;
-                    table
-                        .rows
-                        .iter()
-                        .position(|row| y >= row.y && y < row.y + row.height)
-                });
+            let hovered_row = if params.hover_enabled {
+                painter
+                    .ctx()
+                    .input(|input| input.pointer.hover_pos())
+                    .filter(|pointer| table_rect.contains(*pointer))
+                    .and_then(|pointer| {
+                        let y = pointer.y - text_pos.y;
+                        table
+                            .rows
+                            .iter()
+                            .position(|row| y >= row.y && y < row.y + row.height)
+                    })
+            } else {
+                None
+            };
             for (row_index, row) in table.rows.iter().enumerate() {
                 let row_rect = Rect::from_min_size(
                     egui::pos2(text_pos.x, text_pos.y + row.y),

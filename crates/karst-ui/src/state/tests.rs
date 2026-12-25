@@ -3945,3 +3945,45 @@ fn settings_segmented_theme_button_switches_theme() {
     }
     assert_eq!(state.theme, Theme::Dark, "点击暗色分段按钮应切换主题");
 }
+
+#[test]
+fn open_menu_suspends_editor_input_and_closing_restores_it() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+    let menu_id = egui::Id::unique("karst_topbar_more_menu");
+    for _ in 0..2 {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::Popup::open_id(ctx, menu_id);
+                render(ctx, &backend, &mut state);
+            },
+        );
+        out.drop_without_applying_deltas();
+    }
+    assert!(
+        state.editor.is_input_suspended(),
+        "菜单打开时编辑器应挂起输入，避免鼠标移动/滚轮穿透"
+    );
+    egui::Popup::close_all(&ctx);
+    for _ in 0..2 {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, &mut state),
+        );
+        out.drop_without_applying_deltas();
+    }
+    assert!(
+        !state.editor.is_input_suspended(),
+        "菜单关闭后编辑器应恢复输入"
+    );
+}
