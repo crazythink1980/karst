@@ -186,6 +186,10 @@ impl EditorView {
                 });
             }
         }
+        // 退出单元格编辑的同时必须清掉整表源码/整图源码标记，
+        // 否则原表格会残留在源码态（Esc / 点击表外）。
+        self.table_edit_source = None;
+        self.image_source = None;
         if refocus_editor {
             self.request_focus();
         }
@@ -195,6 +199,8 @@ impl EditorView {
     /// 取消单元格编辑（不写入文档）。
     pub(crate) fn cancel_table_cell_edit(&mut self) {
         self.table_cell_edit = None;
+        self.table_edit_source = None;
+        self.image_source = None;
         self.request_focus();
     }
 

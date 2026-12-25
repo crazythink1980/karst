@@ -480,6 +480,10 @@ impl EditorView {
             return None;
         }
         let cursor = self.current_cursor()?;
+        // 单元格编辑期间永远不要显示整表/整图源码（防御历史状态残留）。
+        if self.table_cell_edit.is_some() {
+            return None;
+        }
         let selection_active = self.session.cursor().selection.is_some();
         let block = self.block_by_id(cursor.block)?;
         if self.is_table_block(cursor.block) {
