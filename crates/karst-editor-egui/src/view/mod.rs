@@ -120,6 +120,8 @@ pub struct EditorView {
     pending_table_cell_move: Option<(BlockId, usize, usize)>,
     /// 图片块整块源码编辑态（点击图片只选中；Ctrl/Cmd+Enter 进入源码）。
     image_source: Option<BlockId>,
+    /// 整块选中态（表格/图片）：单点选中整块、不显示光标，支持 Delete/复制/粘贴。
+    selected_block: Option<BlockId>,
 }
 
 impl EditorView {
@@ -172,6 +174,7 @@ impl EditorView {
             table_cell_edit: None,
             pending_table_cell_move: None,
             image_source: None,
+            selected_block: None,
         }
     }
 
@@ -264,6 +267,10 @@ impl EditorView {
     /// 下一帧请求编辑区键盘焦点（M2.5：主题按钮等不打断写作）。
     pub fn request_focus(&mut self) {
         self.request_initial_focus = true;
+    }
+
+    fn editor_focus_after_block_selection(&mut self) {
+        self.request_focus();
     }
 
     /// 取走本帧点击 Wikilink 产生的跳转目标（`karst-ui` 负责按标题切换笔记）。
@@ -530,6 +537,13 @@ impl EditorView {
                 || !self.block_by_id(id).is_some_and(|b| b.kind.is_image()))
         {
             self.image_source = None;
+        }
+        if let Some(id) = self.selected_block
+            && !self
+                .block_by_id(id)
+                .is_some_and(|b| b.kind.is_table() || b.kind.is_image())
+        {
+            self.selected_block = None;
         }
         if self.session.cursor().selection.is_some() {
             self.table_edit_source = None;

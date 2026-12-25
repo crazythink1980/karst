@@ -116,6 +116,39 @@ fn run_editor_frame(
     out.drop_without_applying_deltas();
 }
 
+fn double_click_at(
+    ctx: &egui::Context,
+    v: &mut EditorView,
+    screen_rect: egui::Rect,
+    pos: egui::Pos2,
+) {
+    for (time, pressed) in [(0.0, true), (0.05, false), (0.10, true), (0.15, false)] {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                time: Some(time),
+                events: vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                screen_rect: Some(screen_rect),
+                focused: true,
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.root_ui(|ui| {
+                    let _ = v.show(ui);
+                });
+            },
+        );
+        out.drop_without_applying_deltas();
+    }
+}
+
 struct CountingMeasurer {
     inner: FixedWidthMeasurer,
     calls: Cell<usize>,
@@ -1244,34 +1277,13 @@ fn escape_leaves_table_cell_editing_and_restores_grid() {
     let _ = frame_texts(&ctx, &mut v, screen_rect);
     let top2 = v.layout_cache.block_top(BlockId(2)).unwrap();
     let pos = pos2(60.0, top2 + 8.0);
-    let events = vec![
-        egui::Event::PointerMoved(pos),
-        egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed: true,
-            modifiers: egui::Modifiers::NONE,
-        },
-    ];
-    run_editor_frame(&ctx, &mut v, screen_rect, events);
-    // 松开鼠标，避免按住状态在后续帧重新激活表格源码编辑。
-    run_editor_frame(
-        &ctx,
-        &mut v,
-        screen_rect,
-        vec![egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: egui::Modifiers::NONE,
-        }],
-    );
+    double_click_at(&ctx, &mut v, screen_rect, pos);
     assert_eq!(
         v.cursor().cursor.map(|c| c.block),
         Some(BlockId(2)),
-        "点击表格后应进入表格单元格编辑"
+        "双击表格后应进入表格单元格编辑"
     );
-    assert!(v.table_cell_edit.is_some(), "点击单元格应进入内联编辑");
+    assert!(v.table_cell_edit.is_some(), "双击单元格应进入内联编辑");
     assert_eq!(v.table_edit_source, None, "不应切换到整表源码");
     let texts = frame_texts(&ctx, &mut v, screen_rect);
     for cell in ["A", "B", "1", "2"] {
@@ -1679,7 +1691,8 @@ fn holding_mouse_on_tall_table_grid_does_not_toggle_between_grid_and_source() {
             modifiers: egui::Modifiers::NONE,
         }],
     );
-    assert!(v.table_cell_edit.is_some(), "松开后应进入单元格编辑");
+    assert_eq!(v.selected_block, Some(BlockId(2)), "单击应选中整个表格");
+    assert!(v.table_cell_edit.is_none(), "单击不应进入单元格编辑");
     assert_eq!(v.table_edit_source, None);
 }
 
@@ -1709,33 +1722,13 @@ fn inactive_table_renders_grid_and_click_edits_cell() {
 
     let top2 = v.layout_cache.block_top(BlockId(2)).unwrap();
     let pos = pos2(60.0, top2 + 8.0);
-    let events = vec![
-        egui::Event::PointerMoved(pos),
-        egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed: true,
-            modifiers: egui::Modifiers::NONE,
-        },
-    ];
-    run_editor_frame(&ctx, &mut v, screen_rect, events);
-    run_editor_frame(
-        &ctx,
-        &mut v,
-        screen_rect,
-        vec![egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: egui::Modifiers::NONE,
-        }],
-    );
+    double_click_at(&ctx, &mut v, screen_rect, pos);
     assert_eq!(
         v.cursor().cursor.map(|c| c.block),
         Some(BlockId(2)),
         "点击表格后应激活表格块"
     );
-    assert!(v.table_cell_edit.is_some(), "点击单元格应进入单元格编辑");
+    assert!(v.table_cell_edit.is_some(), "双击单元格应进入单元格编辑");
     assert_eq!(v.table_edit_source, None, "不应切换到整表源码");
     let texts = frame_texts(&ctx, &mut v, screen_rect);
     for cell in ["A", "B", "1", "2"] {
@@ -3212,31 +3205,7 @@ fn table_cell_edit_commits_on_enter_and_undo_restores() {
     let _ = frame_texts(&ctx, &mut v, rect);
     let top2 = v.layout_cache.block_top(BlockId(2)).unwrap();
     let pos = pos2(60.0, top2 + 8.0);
-    run_editor_frame(
-        &ctx,
-        &mut v,
-        rect,
-        vec![
-            egui::Event::PointerMoved(pos),
-            egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            },
-        ],
-    );
-    run_editor_frame(
-        &ctx,
-        &mut v,
-        rect,
-        vec![egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: egui::Modifiers::NONE,
-        }],
-    );
+    double_click_at(&ctx, &mut v, rect, pos);
     assert!(v.table_cell_edit.is_some());
     run_editor_frame(&ctx, &mut v, rect, vec![egui::Event::Text("Z".to_owned())]);
     assert!(
@@ -3285,31 +3254,7 @@ fn table_cell_tab_moves_right_and_enter_moves_down() {
     let _ = frame_texts(&ctx, &mut v, rect);
     let top2 = v.layout_cache.block_top(BlockId(2)).unwrap();
     let pos = pos2(60.0, top2 + 8.0);
-    run_editor_frame(
-        &ctx,
-        &mut v,
-        rect,
-        vec![
-            egui::Event::PointerMoved(pos),
-            egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            },
-        ],
-    );
-    run_editor_frame(
-        &ctx,
-        &mut v,
-        rect,
-        vec![egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: egui::Modifiers::NONE,
-        }],
-    );
+    double_click_at(&ctx, &mut v, rect, pos);
     assert!(
         v.table_cell_edit
             .as_ref()
@@ -3471,4 +3416,170 @@ fn clicking_image_selects_without_source_and_ctrl_enter_opens_source() {
         }],
     );
     assert_eq!(v.source_block_id(), Some(BlockId(2)));
+}
+
+#[test]
+fn selected_table_has_no_caret_delete_and_undo_and_markdown_copy() {
+    let mut v = view(vec![
+        para(1, "before"),
+        Block {
+            id: BlockId(2),
+            kind: BlockKind::Table,
+            text: "| A | B |\n|---|---|\n| 1 | 2 |".to_owned(),
+        },
+        para(3, "after"),
+    ]);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 400.0));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    let top2 = v.layout_cache.block_top(BlockId(2)).unwrap();
+    let pos = pos2(60.0, top2 + 8.0);
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert_eq!(v.selected_block, Some(BlockId(2)), "单击选中整个表格");
+    let _ = frame_texts(&ctx, &mut v, rect);
+    assert!(v.caret_screen_rect().is_none(), "整块选中时不应显示光标");
+    assert_eq!(
+        v.selected_block_markdown().as_deref(),
+        Some("| A | B |\n|---|---|\n| 1 | 2 |")
+    );
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::Key {
+            key: egui::Key::Delete,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert!(
+        !v.document().blocks.iter().any(|b| b.id == BlockId(2)),
+        "Delete 应删除选中的表格块"
+    );
+    v.undo().unwrap();
+    assert!(v.document().blocks.iter().any(|b| b.id == BlockId(2)));
+}
+
+#[test]
+fn selected_block_paste_replaces_table_and_image() {
+    let mut v = view(vec![image_block(1, "attachments/a.png", "图")]);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 400.0));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    let pos = pos2(60.0, 10.0);
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert_eq!(v.selected_block, Some(BlockId(1)));
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::Paste("![新图](attachments/b.png)".to_owned())],
+    );
+    assert_eq!(
+        v.document().blocks[0].kind,
+        BlockKind::Image {
+            url: "attachments/b.png".to_owned(),
+            alt: "新图".to_owned()
+        }
+    );
+    assert!(v.selected_block.is_none());
+
+    // 表格选中后粘贴 Markdown 表格替换原块（使用新 ctx 避免与前一段点击形成双击）。
+    let ctx = egui::Context::default();
+    let mut v = view(vec![Block {
+        id: BlockId(1),
+        kind: BlockKind::Table,
+        text: "| A | B |\n|---|---|\n| 1 | 2 |".to_owned(),
+    }]);
+    let _ = frame_texts(&ctx, &mut v, rect);
+    let pos = pos2(60.0, 10.0);
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert_eq!(v.selected_block, Some(BlockId(1)), "表格单击应选中块");
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::Paste(
+            "| X | Y |\n|---|---|\n| 3 | 4 |".to_owned(),
+        )],
+    );
+    assert_eq!(
+        v.document().blocks[0].text,
+        "| X | Y |\n|---|---|\n| 3 | 4 |"
+    );
+    assert_eq!(v.document().blocks[0].kind, BlockKind::Table);
 }

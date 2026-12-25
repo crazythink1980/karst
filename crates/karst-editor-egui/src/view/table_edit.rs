@@ -108,6 +108,7 @@ impl EditorView {
         let start = cell.char_start.min(chars.len());
         let end = cell.char_end.min(chars.len()).max(start);
         let buffer: String = chars[start..end].iter().collect();
+        self.selected_block = None;
         self.table_cell_edit = Some(TableCellEdit {
             block,
             row,

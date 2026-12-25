@@ -157,9 +157,30 @@ impl EditorView {
                             self.pointer_gesture_consumed = true;
                             self.pending_click_wikilink = None;
                             self.pending_click_footnote = None;
+                        } else if response.double_clicked() && !inline_text {
+                            // 表格/图片整块选中后双击：表格进入单元格编辑；图片保持选中
+                            //（图片源码由 Ctrl/Cmd+Enter 进入）。
+                            self.pointer_anchor = None;
+                            self.pointer_gesture_consumed = true;
+                            if clicked_is_table
+                                && self.table_edit_source.is_none()
+                                && let Some(top) = self.layout_cache.block_top(c.block)
+                                && let Some(block) = self.block_by_id(c.block)
+                                && let Some(paint) = self.rendered_paints.get(&c.block)
+                            {
+                                let block_pos =
+                                    egui::pos2(text_rect.left(), content_rect.top() + top);
+                                if let Some((row, col)) =
+                                    rendered::table_cell_at(block, paint, pointer, block_pos)
+                                {
+                                    let _ = self.begin_table_cell_edit(c.block, row, col);
+                                    output.cursor_moved = true;
+                                }
+                            }
                         } else if response.dragged()
                             && let Some(anchor) = self.pointer_anchor
                         {
+                            self.selected_block = None;
                             self.pending_click_wikilink = None;
                             self.pending_click_footnote = None;
                             // 跨块拖选：允许焦点块与 anchor 不同（渲染态命中已映射回源码偏移）。
@@ -203,6 +224,7 @@ impl EditorView {
                                 output.cursor_moved = true;
                             }
                         } else if inline_text {
+                            self.selected_block = None;
                             // 行内渲染块（Paragraph/Heading/ListItem/Quote/FootnoteDef）：
                             // 按下即记录选区 anchor，拖动由上面的分支扩展；不切换源码模式。
                             if response.clicked() {
@@ -250,56 +272,35 @@ impl EditorView {
                             self.pointer_anchor = None;
                             self.pending_click_wikilink = None;
                             self.pending_click_footnote = None;
-                            let mut handled_cell = false;
-                            if clicked_is_table && self.table_edit_source.is_none() {
-                                if response.clicked() {
-                                    if let Some(top) = self.layout_cache.block_top(c.block)
-                                        && let Some(block) = self.block_by_id(c.block)
-                                        && let Some(paint) = self.rendered_paints.get(&c.block)
-                                    {
-                                        let block_pos =
-                                            egui::pos2(text_rect.left(), content_rect.top() + top);
-                                        if let Some((row, col)) = rendered::table_cell_at(
-                                            block, paint, pointer, block_pos,
-                                        ) {
-                                            let _ = self.begin_table_cell_edit(c.block, row, col);
-                                        }
-                                    }
-                                    // 点击表格任意位置都只选中/编辑单元格，绝不自动切整表源码；
-                                    // 未命中单元格（边框/留白）也保持网格。
-                                    handled_cell = true;
-                                } else {
-                                    // 按住鼠标阶段先保持在网格上，等松开（clicked）再进入
-                                    // 单元格编辑；否则 TextEdit 在点击尚未完成时拿到焦点，
-                                    // 松开事件会立即把焦点清掉。
-                                    handled_cell = true;
-                                }
-                            }
-                            if handled_cell {
-                                if self.table_cell_edit.is_none() {
-                                    // 按住阶段：先把光标落到单元格内，松开后再进入编辑。
-                                    let snapshot = EditorSelectionSnapshot {
-                                        cursor: Some(c),
-                                        selection: None,
-                                    };
-                                    if self.session.cursor() != &snapshot {
-                                        self.session.set_cursor(snapshot);
-                                    }
-                                }
-                                output.cursor_moved = true;
-                            } else {
+                            let selectable = self.block_by_id(c.block).is_some_and(|block| {
+                                block.kind.is_table() || block.kind.is_image()
+                            });
+                            // 整块选中不改变布局，不锁手势；否则双击的第二次
+                            // release 会被 pointer_gesture_consumed 拦住。
+                            if !selectable {
                                 self.pointer_gesture_consumed = true;
-                                self.table_edit_source = clicked_is_table.then_some(c.block);
-                                let snapshot = EditorSelectionSnapshot {
-                                    cursor: Some(c),
-                                    selection: None,
-                                };
-                                if self.session.cursor() != &snapshot {
-                                    self.session.set_cursor(snapshot);
-                                    output.cursor_moved = true;
-                                }
                             }
+                            if selectable {
+                                // 表格/图片：单击选中整个块（不进入源码/单元格编辑）。
+                                self.table_edit_source = None;
+                                self.image_source = None;
+                                self.table_cell_edit = None;
+                                self.selected_block = Some(c.block);
+                            } else {
+                                self.selected_block = None;
+                                self.table_edit_source = None;
+                                self.image_source = None;
+                            }
+                            let snapshot = EditorSelectionSnapshot {
+                                cursor: Some(c),
+                                selection: None,
+                            };
+                            if self.session.cursor() != &snapshot {
+                                self.session.set_cursor(snapshot);
+                            }
+                            output.cursor_moved = true;
                         } else if self.pointer_anchor.is_none() || response.clicked() {
+                            self.selected_block = None;
                             if !self.is_table_block(c.block) {
                                 self.table_edit_source = None;
                             }
@@ -408,7 +409,9 @@ impl EditorView {
                     &self.image_cache,
                     &self.style,
                     &palette,
-                    self.focused && active.is_none() && Some(id) == cursor_block,
+                    self.focused
+                        && active.is_none()
+                        && (Some(id) == cursor_block || self.selected_block == Some(id)),
                 );
             } else if let Some(paint) = self.rendered_paints.get(&id) {
                 rendered::paint_rendered_block(
@@ -420,7 +423,9 @@ impl EditorView {
                         style: &self.style,
                         palette,
                         list_marker: marker,
-                        selected: self.focused && active.is_none() && Some(id) == cursor_block,
+                        selected: self.focused
+                            && active.is_none()
+                            && (Some(id) == cursor_block || self.selected_block == Some(id)),
                     },
                 );
             } else {
@@ -475,7 +480,7 @@ impl EditorView {
         }
 
         // 光标 + IME preedit + 候选框锚点
-        let caret_rect = if self.focused {
+        let caret_rect = if self.focused && self.selected_block.is_none() {
             self.caret_rect(&snapshot, content_rect, text_left, ui.ctx())
         } else {
             None

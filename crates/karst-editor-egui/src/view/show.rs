@@ -125,6 +125,60 @@ impl EditorView {
         // 1) 键盘 / IME 输入（仅当编辑器持有焦点）
         if self.focused {
             for event in &events {
+                // 整块选中（表格/图片）：不显示光标，不进入普通编辑；支持
+                // Esc 取消、Delete 删除、复制/剪切/粘贴、Ctrl/Cmd+Enter 源码。
+                if self.selected_block.is_some() {
+                    match event {
+                        egui::Event::Copy => {
+                            let _ = self.copy_selected_block(&ctx);
+                        }
+                        egui::Event::Cut => {
+                            if self.copy_selected_block(&ctx) && self.delete_selected_block() {
+                                self.mark_doc_changed(&mut output);
+                            }
+                        }
+                        egui::Event::Paste(text) => {
+                            if self.replace_selected_block_with_markdown(text) {
+                                self.mark_doc_changed(&mut output);
+                            }
+                        }
+                        egui::Event::Key {
+                            key: egui::Key::Escape,
+                            pressed: true,
+                            modifiers,
+                            ..
+                        } if modifiers.is_none() => {
+                            self.selected_block = None;
+                        }
+                        egui::Event::Key {
+                            key: egui::Key::Delete | egui::Key::Backspace,
+                            pressed: true,
+                            modifiers,
+                            ..
+                        } if modifiers.is_none() => {
+                            if self.delete_selected_block() {
+                                self.mark_doc_changed(&mut output);
+                            }
+                        }
+                        egui::Event::Key {
+                            key: egui::Key::Enter,
+                            pressed: true,
+                            modifiers,
+                            ..
+                        } if modifiers.command && !modifiers.shift && !modifiers.alt => {
+                            if let Some(id) = self.selected_block.take() {
+                                if self.is_table_block(id) {
+                                    self.table_edit_source = Some(id);
+                                } else if self.block_by_id(id).is_some_and(|b| b.kind.is_image()) {
+                                    self.image_source = Some(id);
+                                }
+                                self.editor_focus_after_block_selection();
+                            }
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
                 // 表格网格状态：
                 // - Esc 退出表格源码编辑；
                 // - Enter 进入表格源码编辑（本次不插入换行）；

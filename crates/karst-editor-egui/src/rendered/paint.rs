@@ -120,6 +120,9 @@ pub(crate) fn paint_rendered_block(
         }
         RenderedPaint::Table(table) => {
             let table_rect = Rect::from_min_size(text_pos, egui::vec2(table.width, table.height));
+            if params.selected {
+                painter.rect_filled(table_rect, TABLE_RADIUS, palette.accent_weak);
+            }
             let hovered_row = painter
                 .ctx()
                 .input(|input| input.pointer.hover_pos())

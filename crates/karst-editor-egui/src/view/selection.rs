@@ -53,6 +53,136 @@ impl EditorView {
         if out.is_empty() { None } else { Some(out) }
     }
 
+    /// 选中块（表格/图片）的 Markdown 源码。
+    pub(crate) fn selected_block_markdown(&self) -> Option<String> {
+        let id = self.selected_block?;
+        let block = self.block_by_id(id)?;
+        Some(markdown_for_block(block))
+    }
+
+    /// 复制选中的表格/图片块。
+    pub(crate) fn copy_selected_block(&self, ctx: &egui::Context) -> bool {
+        if let Some(text) = self.selected_block_markdown() {
+            ctx.copy_text(text);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// 删除选中的表格/图片块（整块删除，可撤销）。
+    pub(crate) fn delete_selected_block(&mut self) -> bool {
+        let Some(id) = self.selected_block else {
+            return false;
+        };
+        let idx = self
+            .session
+            .document()
+            .blocks
+            .iter()
+            .position(|b| b.id == id);
+        let Some(idx) = idx else {
+            self.selected_block = None;
+            return false;
+        };
+        let blocks = &self.session.document().blocks;
+        let neighbor = if idx > 0 {
+            Some(blocks[idx - 1].id)
+        } else {
+            blocks.get(idx + 1).map(|b| b.id)
+        };
+        self.selected_block = None;
+        self.table_edit_source = None;
+        self.image_source = None;
+        let changed = self.apply_and_report(vec![Command::DeleteBlock { block: id }]);
+        if changed {
+            let blocks = &self.session.document().blocks;
+            let cursor_block = neighbor
+                .filter(|id| blocks.iter().any(|b| b.id == *id))
+                .or_else(|| blocks.first().map(|b| b.id));
+            self.session.set_cursor(EditorSelectionSnapshot {
+                cursor: cursor_block.map(|block| Cursor { block, offset: 0 }),
+                selection: None,
+            });
+        }
+        changed
+    }
+
+    /// 用 Markdown 替换选中的表格/图片块（选中块粘贴）。
+    pub(crate) fn replace_selected_block_with_markdown(&mut self, text: &str) -> bool {
+        let Some(id) = self.selected_block else {
+            return false;
+        };
+        if text.is_empty() {
+            return self.delete_selected_block();
+        }
+        let parsed = parse_fragment(text);
+        if parsed.is_empty() {
+            return false;
+        }
+        let Some(old_len) = self.block_by_id(id).map(|b| b.text.chars().count()) else {
+            self.selected_block = None;
+            return false;
+        };
+        let mut cmds = Vec::new();
+        if old_len > 0 {
+            cmds.push(Command::DeleteRange {
+                start: Cursor {
+                    block: id,
+                    offset: 0,
+                },
+                end: Cursor {
+                    block: id,
+                    offset: old_len,
+                },
+            });
+        }
+        cmds.push(Command::SetBlockKind {
+            block: id,
+            kind: parsed[0].kind.clone(),
+        });
+        if !parsed[0].text.is_empty() {
+            cmds.push(Command::InsertText {
+                at: Cursor {
+                    block: id,
+                    offset: 0,
+                },
+                text: parsed[0].text.clone(),
+            });
+        }
+        let mut last_id = id;
+        for parsed_block in parsed.iter().skip(1) {
+            let new_id = self.session.alloc_block_id();
+            cmds.push(Command::InsertBlock {
+                after: Some(last_id),
+                block: Block {
+                    id: new_id,
+                    kind: parsed_block.kind.clone(),
+                    text: parsed_block.text.clone(),
+                },
+            });
+            last_id = new_id;
+        }
+        let last_len = parsed
+            .last()
+            .map(|block| block.text.chars().count())
+            .unwrap_or(0);
+        self.selected_block = None;
+        self.table_edit_source = None;
+        self.image_source = None;
+        let changed = self.apply_and_report(cmds);
+        if changed {
+            self.session.set_cursor(EditorSelectionSnapshot {
+                cursor: Some(Cursor {
+                    block: last_id,
+                    offset: last_len,
+                }),
+                selection: None,
+            });
+        }
+        changed
+    }
+
     pub(crate) fn copy_selection(&self, ctx: &egui::Context) -> bool {
         if let Some(text) = self.selected_text() {
             ctx.copy_text(text);
