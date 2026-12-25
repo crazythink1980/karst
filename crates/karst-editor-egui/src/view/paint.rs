@@ -78,8 +78,23 @@ impl EditorView {
                 && let Some(cell_rect) = self.table_cell_edit_rect(content_rect, text_left)
                 && !cell_rect.contains(pointer)
             {
-                // 点击活动单元格外：提交（进入 undo/journal），退出单元格编辑。
-                self.commit_table_cell_edit(output);
+                // 点击活动单元格外：优先把编辑态切到同一表格的另一单元格；
+                // 点击表格外才提交并退出。绝不能落回“整表源码”分支。
+                let active_block = self.table_cell_edit.as_ref().map(|edit| edit.block);
+                let target = active_block.and_then(|block_id| {
+                    let top = self.layout_cache.block_top(block_id)?;
+                    let block = self.block_by_id(block_id)?;
+                    let paint = self.rendered_paints.get(&block_id)?;
+                    let block_pos = egui::pos2(text_left, content_rect.top() + top);
+                    rendered::table_cell_at(block, paint, pointer, block_pos)
+                        .map(|(row, col)| (block_id, row, col))
+                });
+                if let Some((block, row, col)) = target {
+                    self.commit_table_cell_edit_inner(output, false);
+                    self.pending_table_cell_move = Some((block, row, col));
+                } else {
+                    self.commit_table_cell_edit_inner(output, true);
+                }
             }
         }
         if !pointer_consumed_by_cell && (response.clicked() || response.is_pointer_button_down_on())

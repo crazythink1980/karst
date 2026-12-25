@@ -136,7 +136,7 @@ impl EditorView {
         self.commit_table_cell_edit_inner(output, true)
     }
 
-    fn commit_table_cell_edit_inner(
+    pub(super) fn commit_table_cell_edit_inner(
         &mut self,
         output: &mut EditorViewOutput,
         refocus_editor: bool,

@@ -3629,3 +3629,62 @@ fn single_click_table_exits_source_mode_and_selects_block() {
     assert_eq!(v.selected_block, Some(BlockId(1)));
     assert_eq!(v.source_block_id(), None, "单击后应回到网格选中态");
 }
+
+#[test]
+fn clicking_another_cell_while_editing_switches_cell_without_source_mode() {
+    let mut v = view(vec![
+        para(1, "intro"),
+        Block {
+            id: BlockId(2),
+            kind: BlockKind::Table,
+            text: "| A | B |\n|---|---|\n| 1 | 2 |".to_owned(),
+        },
+    ]);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    let top2 = v.layout_cache.block_top(BlockId(2)).unwrap();
+    let first = pos2(60.0, top2 + 8.0);
+    double_click_at(&ctx, &mut v, rect, first);
+    assert!(v.table_cell_edit.is_some());
+    run_editor_frame(&ctx, &mut v, rect, vec![egui::Event::Text("Z".to_owned())]);
+    // 点击另一个单元格（第二列）。
+    let second = pos2(260.0, top2 + 8.0);
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![
+            egui::Event::PointerMoved(second),
+            egui::Event::PointerButton {
+                pos: second,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::PointerButton {
+            pos: second,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    let _ = frame_texts(&ctx, &mut v, rect);
+    assert_eq!(
+        v.table_edit_source, None,
+        "点击另一个单元格不应进入整表源码"
+    );
+    assert!(
+        v.table_cell_edit
+            .as_ref()
+            .is_some_and(|e| (e.row, e.col) == (0, 1)),
+        "应把编辑态切到目标单元格: {:?}",
+        v.table_cell_edit
+    );
+}
