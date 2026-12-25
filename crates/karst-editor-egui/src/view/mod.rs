@@ -116,6 +116,8 @@ pub struct EditorView {
     table_edit_source: Option<BlockId>,
     /// 正在网格内编辑的表格单元格（M5 收尾）。
     pub(crate) table_cell_edit: Option<table_edit::TableCellEdit>,
+    /// 提交当前单元格后，下一帧刷新布局再进入的目标单元格（Enter/Tab 移动）。
+    pending_table_cell_move: Option<(BlockId, usize, usize)>,
 }
 
 impl EditorView {
@@ -166,6 +168,7 @@ impl EditorView {
             pending_click_footnote: None,
             table_edit_source: None,
             table_cell_edit: None,
+            pending_table_cell_move: None,
         }
     }
 

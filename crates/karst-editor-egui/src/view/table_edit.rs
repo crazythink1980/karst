@@ -27,6 +27,14 @@ pub(crate) struct TableCellEdit {
     pub request_focus: bool,
 }
 
+#[derive(Clone, Copy)]
+enum TableMove {
+    Right,
+    Left,
+    Down,
+    Up,
+}
+
 fn cell_editor_id(edit: &TableCellEdit) -> egui::Id {
     egui::Id::unique(("karst_table_cell_editor", edit.block.0, edit.row, edit.col))
 }
@@ -35,6 +43,28 @@ impl EditorView {
     /// 当前是否正在编辑表格单元格（供 IME 允许状态判断）。
     pub fn is_editing_table_cell(&self) -> bool {
         self.table_cell_edit.is_some()
+    }
+
+    /// 按源码偏移定位表格单元格（用于在网格上按 Enter 进入当前单元格）。
+    pub(crate) fn table_cell_at_offset(
+        &self,
+        block: BlockId,
+        offset: usize,
+    ) -> Option<(usize, usize)> {
+        let paint = self.rendered_paints.get(&block)?;
+        let RenderedPaint::Table(table) = paint else {
+            return None;
+        };
+        let mut first = None;
+        for (row_index, row) in table.rows.iter().enumerate() {
+            for (col_index, cell) in row.cells.iter().enumerate() {
+                first.get_or_insert((row_index, col_index));
+                if offset >= cell.char_start && offset <= cell.char_end {
+                    return Some((row_index, col_index));
+                }
+            }
+        }
+        first
     }
 
     /// 活动单元格的屏幕矩形（用于绘制覆盖编辑器与点击外部判断）。
@@ -102,11 +132,21 @@ impl EditorView {
 
     /// 提交当前单元格编辑：以 `DeleteRange + InsertText` 批次替换单元格内容。
     pub(crate) fn commit_table_cell_edit(&mut self, output: &mut EditorViewOutput) -> bool {
+        self.commit_table_cell_edit_inner(output, true)
+    }
+
+    fn commit_table_cell_edit_inner(
+        &mut self,
+        output: &mut EditorViewOutput,
+        refocus_editor: bool,
+    ) -> bool {
         let Some(edit) = self.table_cell_edit.take() else {
             return false;
         };
         let Some(block) = self.block_by_id(edit.block) else {
-            self.request_focus();
+            if refocus_editor {
+                self.request_focus();
+            }
             return false;
         };
         let chars: Vec<char> = block.text.chars().collect();
@@ -145,7 +185,9 @@ impl EditorView {
                 });
             }
         }
-        self.request_focus();
+        if refocus_editor {
+            self.request_focus();
+        }
         changed
     }
 
@@ -164,6 +206,54 @@ impl EditorView {
         }
     }
 
+    fn next_table_cell(
+        &self,
+        block: BlockId,
+        row: usize,
+        col: usize,
+        direction: TableMove,
+    ) -> Option<(usize, usize)> {
+        let paint = self.rendered_paints.get(&block)?;
+        let RenderedPaint::Table(table) = paint else {
+            return None;
+        };
+        match direction {
+            TableMove::Right => {
+                if col + 1 < table.rows.get(row).map(|r| r.cells.len()).unwrap_or(0) {
+                    Some((row, col + 1))
+                } else if row + 1 < table.rows.len() && !table.rows[row + 1].cells.is_empty() {
+                    Some((row + 1, 0))
+                } else {
+                    None
+                }
+            }
+            TableMove::Left => {
+                if col > 0 {
+                    Some((row, col - 1))
+                } else if row > 0 {
+                    let prev_col = table.rows[row - 1].cells.len().saturating_sub(1);
+                    Some((row - 1, prev_col))
+                } else {
+                    None
+                }
+            }
+            TableMove::Down => {
+                if row + 1 < table.rows.len() && col < table.rows[row + 1].cells.len() {
+                    Some((row + 1, col))
+                } else {
+                    None
+                }
+            }
+            TableMove::Up => {
+                if row > 0 && col < table.rows[row - 1].cells.len() {
+                    Some((row - 1, col))
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
     /// 绘制并驱动当前活动单元格的单行编辑器。
     pub(crate) fn paint_table_cell_editor(
         &mut self,
@@ -177,6 +267,52 @@ impl EditorView {
         }
         if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
             self.cancel_table_cell_edit();
+            return;
+        }
+        // Enter=下移、Tab=右移、Shift+Tab=左移；在 TextEdit 创建前消费按键，
+        // 避免被单行编辑器的“回车失焦”路径截获。
+        let enter = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+        let tab = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Tab));
+        let shift_tab = ui.input_mut(|i| {
+            i.consume_key(
+                Modifiers {
+                    shift: true,
+                    ..Modifiers::NONE
+                },
+                Key::Tab,
+            )
+        });
+        let shift_enter = ui.input_mut(|i| {
+            i.consume_key(
+                Modifiers {
+                    shift: true,
+                    ..Modifiers::NONE
+                },
+                Key::Enter,
+            )
+        });
+        if enter || tab || shift_tab || shift_enter {
+            let Some((block, row, col)) = self
+                .table_cell_edit
+                .as_ref()
+                .map(|edit| (edit.block, edit.row, edit.col))
+            else {
+                return;
+            };
+            let direction = if enter || shift_enter {
+                if shift_enter {
+                    TableMove::Up
+                } else {
+                    TableMove::Down
+                }
+            } else if shift_tab {
+                TableMove::Left
+            } else {
+                TableMove::Right
+            };
+            let target = self.next_table_cell(block, row, col, direction);
+            self.commit_table_cell_edit_inner(output, false);
+            self.pending_table_cell_move = target.map(|(r, c)| (block, r, c));
             return;
         }
         let Some(edit) = self.table_cell_edit.as_ref() else {

@@ -152,10 +152,23 @@ impl EditorView {
                         modifiers,
                         ..
                     } = event
-                        && modifiers.is_none()
                     {
-                        self.table_edit_source = Some(cursor.block);
-                        continue;
+                        if modifiers.command && !modifiers.shift && !modifiers.alt {
+                            // 整表源码逃生通道：Ctrl/Cmd+Enter。
+                            self.table_edit_source = Some(cursor.block);
+                            continue;
+                        }
+                        if modifiers.is_none() {
+                            // 网格上 Enter：进入当前光标所在单元格的编辑态。
+                            if let Some((row, col)) =
+                                self.table_cell_at_offset(cursor.block, cursor.offset)
+                            {
+                                self.begin_table_cell_edit(cursor.block, row, col);
+                            } else {
+                                self.table_edit_source = Some(cursor.block);
+                            }
+                            continue;
+                        }
                     }
                     self.ensure_table_edit_for_event(event);
                 }

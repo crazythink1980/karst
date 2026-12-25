@@ -3249,3 +3249,142 @@ fn table_cell_edit_commits_on_enter_and_undo_restores() {
         "| A | B |\n|---|---|\n| 1 | 2 |"
     );
 }
+
+#[test]
+fn table_cell_tab_moves_right_and_enter_moves_down() {
+    let mut v = view(vec![
+        para(1, "intro"),
+        Block {
+            id: BlockId(2),
+            kind: BlockKind::Table,
+            text: "| A | B |\n|---|---|\n| 1 | 2 |".to_owned(),
+        },
+    ]);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    let top2 = v.layout_cache.block_top(BlockId(2)).unwrap();
+    let pos = pos2(60.0, top2 + 8.0);
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert!(
+        v.table_cell_edit
+            .as_ref()
+            .is_some_and(|e| (e.row, e.col) == (0, 0))
+    );
+    // Tab → 右侧单元格。
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    run_editor_frame(&ctx, &mut v, rect, Vec::new());
+    assert!(
+        v.table_cell_edit
+            .as_ref()
+            .is_some_and(|e| (e.row, e.col) == (0, 1)),
+        "Tab 应移动到右侧单元格: {:?}",
+        v.table_cell_edit
+    );
+    // Enter → 下一行同列。
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    run_editor_frame(&ctx, &mut v, rect, Vec::new());
+    assert!(
+        v.table_cell_edit
+            .as_ref()
+            .is_some_and(|e| (e.row, e.col) == (1, 1)),
+        "Enter 应移动到下一行同列: {:?}",
+        v.table_cell_edit
+    );
+    // 最后一行 Enter → 结束编辑回到网格。
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    run_editor_frame(&ctx, &mut v, rect, Vec::new());
+    assert!(v.table_cell_edit.is_none(), "越过表尾应结束单元格编辑");
+    assert_eq!(v.table_edit_source, None);
+}
+
+#[test]
+fn ctrl_enter_opens_whole_table_source_mode() {
+    let mut v = view(vec![Block {
+        id: BlockId(1),
+        kind: BlockKind::Table,
+        text: "| A | B |\n|---|---|\n| 1 | 2 |".to_owned(),
+    }]);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    assert!(v.table_edit_source.is_none());
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers {
+                command: true,
+                ..egui::Modifiers::NONE
+            },
+        }],
+    );
+    assert_eq!(v.table_edit_source, Some(BlockId(1)));
+    let texts = frame_texts(&ctx, &mut v, rect);
+    assert!(
+        texts.iter().any(|text| text.contains("| A | B |")),
+        "Ctrl+Enter 应切到整表源码: {texts:?}"
+    );
+}

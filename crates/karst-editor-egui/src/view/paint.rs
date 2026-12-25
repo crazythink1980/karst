@@ -38,6 +38,12 @@ impl EditorView {
             palette,
             reveal_before.clone(),
         );
+        if self.table_cell_edit.is_none()
+            && self.table_edit_source.is_none()
+            && let Some((block, row, col)) = self.pending_table_cell_move.take()
+        {
+            self.begin_table_cell_edit(block, row, col);
+        }
         let total_height = self.layout_cache.total_height();
 
         let (content_rect, _) = ui.allocate_exact_size(

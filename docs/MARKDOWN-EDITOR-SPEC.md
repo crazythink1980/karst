@@ -125,7 +125,7 @@
 
 - **数据模型**：`BlockKind::Table`；`text` 保留**原始 Markdown 表格源码**。
 - **渲染**：网格——表头行 `bg.sidebar` + `text.secondary`；单元格 `radius-sm` + 内边距 `space-2`；列对齐按分隔行（`:---` / `:---:` / `---:`）；单元格内行内 Markdown 渲染。
-- **编辑（M5 已实现单元格内联编辑）**：默认网格渲染；点击单元格 → 该单元格进入单行内联编辑（网格保持，活动单元格覆盖 `TextEdit`），Enter/点击外部提交（`DeleteRange+InsertText` 批次，可撤销/journal），Esc 取消；空/缺失单元格或键盘激活仍回退整表源码编辑（Enter/输入/Esc）。
+- **编辑（M5 最小语义）**：默认网格渲染；点击单元格 → 该单元格进入单行**源码**编辑（网格保持，活动单元格覆盖 `TextEdit`，光标限制在单元格内）；`Enter` 下移、`Tab` 右移、`Shift+Tab` 左移、`Shift+Enter` 上移，越过表尾结束编辑并回到网格；`Esc`/点击表外退出（提交当前单元格，走 `DeleteRange+InsertText` 批次，可撤销/journal）；整表源码编辑保留为逃生通道：表格聚焦时 `Ctrl/Cmd+Enter` 或表格创建时的整表源码模式；空/缺失单元格回退整表源码。
 
 ### 3.10 数学块（M5 已实现降级显示）
 
