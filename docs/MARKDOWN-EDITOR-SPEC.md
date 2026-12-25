@@ -125,7 +125,7 @@
 
 - **数据模型**：`BlockKind::Table`；`text` 保留**原始 Markdown 表格源码**。
 - **渲染**：网格——表头行 `bg.sidebar` + `text.secondary`；单元格 `radius-sm` + 内边距 `space-2`；列对齐按分隔行（`:---` / `:---:` / `---:`）；单元格内行内 Markdown 渲染。
-- **编辑（M5 最小语义）**：默认网格渲染；点击单元格 → 该单元格进入单行**源码**编辑（网格保持，活动单元格覆盖 `TextEdit`，光标限制在单元格内）；`Enter` 下移、`Tab` 右移、`Shift+Tab` 左移、`Shift+Enter` 上移，越过表尾结束编辑并回到网格；`Esc`/点击表外退出（提交当前单元格，走 `DeleteRange+InsertText` 批次，可撤销/journal）；整表源码编辑保留为逃生通道：表格聚焦时 `Ctrl/Cmd+Enter` 或表格创建时的整表源码模式；空/缺失单元格回退整表源码。
+- **编辑（M5 最小语义）**：默认网格渲染；点击表格任意位置只选中/进入单元格编辑，**不会自动切换整表源码**（未命中单元格的边框/留白也保持网格）；点击单元格 → 该单元格进入单行**源码**编辑（网格保持，活动单元格覆盖 `TextEdit`，光标限制在单元格内）；`Enter` 下移、`Tab` 右移、`Shift+Tab` 左移、`Shift+Enter` 上移，越过表尾结束编辑并回到网格；`Esc`/点击表外退出（提交当前单元格，走 `DeleteRange+InsertText` 批次，可撤销/journal）；整表源码编辑保留为逃生通道：表格聚焦时 `Ctrl/Cmd+Enter` 或表格创建时的整表源码模式；空/缺失单元格回退整表源码。
 
 ### 3.10 数学块（M5 已实现降级显示）
 
@@ -220,7 +220,7 @@ pub struct InlineRun {
   - 块级本地图片：`image` crate 解码（启用 PNG/JPEG）→ `ctx.load_texture`；按 URL 缓存 `TextureHandle`；宽度自适应容器（不超过原图宽度），高度按宽高比；解码在首次进入视口布局时同步完成。
   - 块级占位：缺失附件 / 未配置附件根目录 / 远程 URL / 解码失败均绘制占位卡片（alt + 状态文案）；远程 URL 默认不下载（opt-in 与本地缓存待后续：当前离线依赖无 HTTP/TLS 客户端）。
   - 行内图片：当前渲染 alt 文本（链接色 + 下划线）+ 光标进入时灰色揭示 `![` / `](url)`；行内位图绘制留待后续。
-  - 当前图片块：光标进入时显示 `![alt](url)` 源码，离开恢复图片/占位渲染。
+  - 图片块默认按图片/占位渲染；点击只选中图片（显示选中描边），不自动切源码；图片获得焦点后按 `Ctrl/Cmd+Enter` 才显示 `![alt](url)` 源码，`Esc` 退出源码恢复渲染。
 - **粘贴图片**：egui-winit 在剪贴板无文本、只有图片时生成 `Event::PasteImage(ColorImage)`（内部使用 `arboard::get_image`）；`karst-ui` 把 `ColorImage` 转为 RGBA8 → PNG → `attachments/<sha256>.png` → 插入图片语法。
 - **拖放**：拖入 PNG/JPEG 文件 → 写入 `attachments/` → 插入独立图片语法；其它文件 → 写入附件并插入链接；拖入 `.md` 导入尚未实现。X11/Windows/macOS 经 winit `DroppedFile`；Linux Wayland 由 `karst-shell::wayland_dnd` 原生桥接（winit 0.30 Wayland 后端不派发 `DroppedFile`），解析 `text/uri-list` 后注入 egui `RawInput.dropped_files`，复用同一 UI 处理。
 - **附件**：SHA-256 内容寻址（`attachments/<sha256>.<ext>`）；扩展名清洗、去重、原子写；不自动删除（孤儿清理工具 M5）。

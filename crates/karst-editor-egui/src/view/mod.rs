@@ -118,6 +118,8 @@ pub struct EditorView {
     pub(crate) table_cell_edit: Option<table_edit::TableCellEdit>,
     /// 提交当前单元格后，下一帧刷新布局再进入的目标单元格（Enter/Tab 移动）。
     pending_table_cell_move: Option<(BlockId, usize, usize)>,
+    /// 图片块整块源码编辑态（点击图片只选中；Ctrl/Cmd+Enter 进入源码）。
+    image_source: Option<BlockId>,
 }
 
 impl EditorView {
@@ -169,6 +171,7 @@ impl EditorView {
             table_edit_source: None,
             table_cell_edit: None,
             pending_table_cell_move: None,
+            image_source: None,
         }
     }
 
@@ -471,6 +474,7 @@ impl EditorView {
         }
         let cursor = self.current_cursor()?;
         let selection_active = self.session.cursor().selection.is_some();
+        let block = self.block_by_id(cursor.block)?;
         if self.is_table_block(cursor.block) {
             // 拖选经过表格时不进入源码编辑，避免布局切换导致选区焦点来回跳动。
             if selection_active {
@@ -478,9 +482,12 @@ impl EditorView {
             }
             return (self.table_edit_source == Some(cursor.block)).then_some(cursor.block);
         }
-        let block = self.block_by_id(cursor.block)?;
-        if selection_active && block.kind.is_image() {
-            return None;
+        if block.kind.is_image() {
+            // 图片默认按渲染块显示；点击只选中，Ctrl/Cmd+Enter 才切源码。
+            if selection_active {
+                return None;
+            }
+            return (self.image_source == Some(cursor.block)).then_some(cursor.block);
         }
         match &block.kind {
             // 代码块/分隔线保留源码模式；行内块一律渲染 + 灰色揭示（M2.5 Bear 规则）。
@@ -518,6 +525,12 @@ impl EditorView {
     /// 光标离开表格或表格不再是表格时，退出表格源码编辑状态。
     pub(crate) fn sync_table_edit_mode(&mut self) {
         self.sync_table_cell_edit();
+        if let Some(id) = self.image_source
+            && (self.current_cursor().map(|c| c.block) != Some(id)
+                || !self.block_by_id(id).is_some_and(|b| b.kind.is_image()))
+        {
+            self.image_source = None;
+        }
         if self.session.cursor().selection.is_some() {
             self.table_edit_source = None;
             return;

@@ -140,6 +140,7 @@ pub(crate) fn image_block_layout(state: &ImageState, width: f32, style: &Style) 
 }
 
 /// 绘制非当前图片块：本地图片画纹理；缺失/未解析/远程/解码失败画占位卡片。
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_image_block(
     painter: &Painter,
     block: &Block,
@@ -148,13 +149,14 @@ pub(crate) fn paint_image_block(
     cache: &HashMap<String, ImageState>,
     style: &Style,
     palette: &RenderPalette,
+    selected: bool,
 ) {
     let Some((url, alt)) = block_image_data(block) else {
         return;
     };
     let available_width = layout.width.max(1.0);
     let content_height = (layout.height - style.paragraph_gap).max(style.line_height);
-    match cache.get(&url) {
+    let highlight_rect = match cache.get(&url) {
         Some(ImageState::Ready { texture, size }) if size.x > 0.0 => {
             let display_width = size.x.min(available_width);
             let display_height = size.y * (display_width / size.x);
@@ -165,6 +167,7 @@ pub(crate) fn paint_image_block(
                 Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                 Color32::WHITE,
             );
+            rect
         }
         other => {
             let status = match other {
@@ -200,6 +203,15 @@ pub(crate) fn paint_image_block(
                 rect.top() + ((content_height - galley.size().y) * 0.5).max(4.0),
             );
             painter.galley(text_pos, galley, palette.text_secondary);
+            rect
         }
+    };
+    if selected {
+        painter.rect_stroke(
+            highlight_rect.expand(1.0),
+            4.0,
+            egui::Stroke::new(1.5, palette.accent),
+            egui::StrokeKind::Inside,
+        );
     }
 }

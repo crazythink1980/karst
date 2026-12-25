@@ -262,10 +262,12 @@ impl EditorView {
                                         if let Some((row, col)) = rendered::table_cell_at(
                                             block, paint, pointer, block_pos,
                                         ) {
-                                            handled_cell =
-                                                self.begin_table_cell_edit(c.block, row, col);
+                                            let _ = self.begin_table_cell_edit(c.block, row, col);
                                         }
                                     }
+                                    // 点击表格任意位置都只选中/编辑单元格，绝不自动切整表源码；
+                                    // 未命中单元格（边框/留白）也保持网格。
+                                    handled_cell = true;
                                 } else {
                                     // 按住鼠标阶段先保持在网格上，等松开（clicked）再进入
                                     // 单元格编辑；否则 TextEdit 在点击尚未完成时拿到焦点，
@@ -406,6 +408,7 @@ impl EditorView {
                     &self.image_cache,
                     &self.style,
                     &palette,
+                    self.focused && active.is_none() && Some(id) == cursor_block,
                 );
             } else if let Some(paint) = self.rendered_paints.get(&id) {
                 rendered::paint_rendered_block(

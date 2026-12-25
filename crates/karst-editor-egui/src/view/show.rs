@@ -136,9 +136,28 @@ impl EditorView {
                     ..
                 } = event
                     && modifiers.is_none()
-                    && self.table_edit_source.is_some()
+                    && (self.table_edit_source.is_some() || self.image_source.is_some())
                 {
                     self.table_edit_source = None;
+                    self.image_source = None;
+                    continue;
+                }
+                // 图片块：点击只选中，获得焦点后 Ctrl/Cmd+Enter 才进入整图源码。
+                if let Some(cursor) = self.current_cursor()
+                    && self
+                        .block_by_id(cursor.block)
+                        .is_some_and(|b| b.kind.is_image())
+                    && let egui::Event::Key {
+                        key: egui::Key::Enter,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } = event
+                    && modifiers.command
+                    && !modifiers.shift
+                    && !modifiers.alt
+                {
+                    self.image_source = Some(cursor.block);
                     continue;
                 }
                 if self.table_edit_source.is_none()
@@ -164,9 +183,8 @@ impl EditorView {
                                 self.table_cell_at_offset(cursor.block, cursor.offset)
                             {
                                 self.begin_table_cell_edit(cursor.block, row, col);
-                            } else {
-                                self.table_edit_source = Some(cursor.block);
                             }
+                            // 未命中单元格时也保持网格，不自动进入整表源码。
                             continue;
                         }
                     }

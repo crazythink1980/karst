@@ -2338,17 +2338,37 @@ fn missing_and_remote_images_fall_back_to_placeholders() {
 }
 
 #[test]
-fn image_block_shows_source_when_active() {
+fn image_block_shows_rendered_until_ctrl_enter_source() {
     let mut v = view(vec![image_block(1, "attachments/a.png", "图")]);
     let ctx = egui::Context::default();
     let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
     run_editor_frame(&ctx, &mut v, rect, Vec::new());
     let layout = v.layout_cache.block_layout(BlockId(1)).unwrap();
     assert!(
-        !layout.lines.is_empty(),
-        "光标所在图片块应显示源码布局（含文本行盒）"
+        layout.lines.is_empty(),
+        "光标所在图片块默认仍应渲染图片，而非整图源码"
     );
-    assert!(v.image_cache.is_empty(), "活跃图片块不需要加载纹理");
+    assert!(!v.image_cache.is_empty(), "渲染态应加载图片纹理或占位状态");
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers {
+                command: true,
+                ..egui::Modifiers::NONE
+            },
+        }],
+    );
+    let layout = v.layout_cache.block_layout(BlockId(1)).unwrap();
+    assert!(
+        !layout.lines.is_empty(),
+        "Ctrl/Cmd+Enter 后图片块才显示整图源码布局"
+    );
 }
 
 #[test]
@@ -3387,4 +3407,68 @@ fn ctrl_enter_opens_whole_table_source_mode() {
         texts.iter().any(|text| text.contains("| A | B |")),
         "Ctrl+Enter 应切到整表源码: {texts:?}"
     );
+}
+
+#[test]
+fn clicking_image_selects_without_source_and_ctrl_enter_opens_source() {
+    let mut v = view(vec![
+        para(1, "intro"),
+        image_block(2, "attachments/missing.png", "图"),
+    ]);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 400.0));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    let top2 = v.layout_cache.block_top(BlockId(2)).unwrap();
+    let pos = pos2(60.0, top2 + 12.0);
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert_eq!(v.cursor().cursor.map(|c| c.block), Some(BlockId(2)));
+    assert_eq!(v.source_block_id(), None, "点击图片只选中，不显示源码");
+    assert!(
+        v.layout_cache
+            .block_layout(BlockId(2))
+            .is_some_and(|layout| layout.lines.is_empty()),
+        "点击图片后仍应为图片渲染布局"
+    );
+    // 再点击表格空白/边框也不应进入整表源码。
+    run_editor_frame(&ctx, &mut v, rect, Vec::new());
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers {
+                command: true,
+                ..egui::Modifiers::NONE
+            },
+        }],
+    );
+    assert_eq!(v.source_block_id(), Some(BlockId(2)));
 }
