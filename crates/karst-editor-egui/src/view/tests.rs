@@ -3583,3 +3583,49 @@ fn selected_block_paste_replaces_table_and_image() {
     );
     assert_eq!(v.document().blocks[0].kind, BlockKind::Table);
 }
+
+#[test]
+fn single_click_table_exits_source_mode_and_selects_block() {
+    let mut v = view(vec![Block {
+        id: BlockId(1),
+        kind: BlockKind::Table,
+        text: "| A | B |\n|---|---|\n| 1 | 2 |".to_owned(),
+    }]);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    // 先进入整表源码态（模拟 Ctrl+Enter 或手工创建表格后的状态）。
+    v.table_edit_source = Some(BlockId(1));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    assert_eq!(v.source_block_id(), Some(BlockId(1)));
+    // 单击表格任意位置：应退出源码并选中整个表格。
+    let pos = pos2(60.0, 10.0);
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert_eq!(v.table_edit_source, None);
+    assert_eq!(v.selected_block, Some(BlockId(1)));
+    assert_eq!(v.source_block_id(), None, "单击后应回到网格选中态");
+}

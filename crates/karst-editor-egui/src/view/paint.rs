@@ -129,7 +129,29 @@ impl EditorView {
                         let inline_text = self
                             .block_by_id(c.block)
                             .is_some_and(|block| block.kind.is_text_container());
-                        if response.double_clicked() && inline_text {
+                        let block_element = self
+                            .block_by_id(c.block)
+                            .is_some_and(|block| block.kind.is_table() || block.kind.is_image());
+                        // 表格/图片的单击优先级最高：无论之前是否处于源码态，都退出源码
+                        // 并选中整个块（双击才进入表格单元格编辑 / 图片保持选中）。
+                        if block_element && response.clicked() && !response.double_clicked() {
+                            self.pointer_anchor = None;
+                            self.pointer_gesture_consumed = true;
+                            self.pending_click_wikilink = None;
+                            self.pending_click_footnote = None;
+                            self.table_edit_source = None;
+                            self.image_source = None;
+                            self.table_cell_edit = None;
+                            self.selected_block = Some(c.block);
+                            let snapshot = EditorSelectionSnapshot {
+                                cursor: Some(c),
+                                selection: None,
+                            };
+                            if self.session.cursor() != &snapshot {
+                                self.session.set_cursor(snapshot);
+                            }
+                            output.cursor_moved = true;
+                        } else if response.double_clicked() && inline_text {
                             // 双击选词（行内文本块）。
                             if let Some(block) = self.block_by_id(c.block) {
                                 let (lo, hi) =
