@@ -586,17 +586,12 @@ pub fn modal_dialog(
         });
 
     let close_requested = if dismissible {
-        // 以弹窗内容矩形为界判断遮罩点击，避免下层 UI 先截获指针时丢失关闭请求。
-        let clicked_outside = ctx.input(|i| {
-            i.pointer.any_click()
-                && i.pointer
-                    .interact_pos()
-                    .is_some_and(|pos| !modal.response.rect.contains(pos))
-        });
-        close_button_clicked || clicked_outside || modal.should_close()
+        close_button_clicked || modal.should_close()
     } else {
         close_button_clicked
     };
+    // 新模态 Area 需要下一帧才能进入 egui 图层顺序并绘制，主动请求一次重绘。
+    ctx.request_repaint();
     ModalDialogResponse { close_requested }
 }
 

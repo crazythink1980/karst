@@ -3419,14 +3419,16 @@ fn clicking_modal_backdrop_closes_dismissible_modal() {
     state.open_settings();
     let ctx = egui::Context::default();
     let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
-    let out = ctx.run_pass(
-        egui::RawInput {
-            screen_rect: Some(screen),
-            ..Default::default()
-        },
-        |ctx| render(ctx, &backend, &mut state),
-    );
-    out.drop_without_applying_deltas();
+    for _ in 0..2 {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, &mut state),
+        );
+        out.drop_without_applying_deltas();
+    }
     assert!(state.settings_open);
     let pos = Pos2::new(10.0, 10.0);
     for pressed in [true, false] {
@@ -3551,4 +3553,54 @@ fn modal_blocks_background_search_text_input() {
     );
     out.drop_without_applying_deltas();
     assert_eq!(state.search_query, "", "模态打开时背景搜索框不应接收文本");
+}
+
+#[test]
+fn opening_modal_does_not_immediately_close_from_opening_click() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+    let pos = Pos2::new(10.0, 10.0);
+    // 打开弹窗的点击按下发生在菜单上。
+    let out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            events: vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    // 菜单项被激活，弹窗打开；同一帧稍后到达的是这次点击的 release。
+    state.open_settings();
+    let out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            events: vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert!(
+        state.settings_open,
+        "打开弹窗的点击不应被当成遮罩点击而立即关闭"
+    );
 }
