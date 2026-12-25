@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use karst_core::{Block, Command, Frontmatter, NoteId, ParsedNote, fnv1a64};
+use karst_core::{Block, Command, CommandHandler, Frontmatter, NoteId, ParsedNote, fnv1a64};
 use karst_index::IndexDb;
 use karst_ui::BackendEvent;
 use karst_ui::backend::Waker;
@@ -38,6 +38,20 @@ pub(crate) enum WriteCmd {
     Discard {
         note_id: NoteId,
         reply: Option<SyncSender<Result<(), String>>>,
+    },
+    CreateNote {
+        meta: Frontmatter,
+        reply: SyncSender<Result<(), String>>,
+    },
+    DeleteNote {
+        note_id: NoteId,
+        reply: SyncSender<Result<(), String>>,
+    },
+    UpdateMeta {
+        note_id: NoteId,
+        key: String,
+        value: karst_core::serde_json::Value,
+        reply: SyncSender<Result<(), String>>,
     },
     Barrier {
         reply: SyncSender<Result<(), String>>,
@@ -100,6 +114,17 @@ impl WriterHandle {
             .recv_timeout(Duration::from_secs(30))
             .map_err(|_| "等待写线程完成超时".to_owned())?
     }
+
+    pub(crate) fn create_note(&self, meta: Frontmatter) -> Result<(), String> {
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        self.send(WriteCmd::CreateNote {
+            meta,
+            reply: reply_tx,
+        })?;
+        reply_rx
+            .recv_timeout(Duration::from_secs(30))
+            .map_err(|_| "等待新建笔记超时".to_owned())?
+    }
 }
 
 impl Drop for WriterHandle {
@@ -135,6 +160,11 @@ impl WriterWorker {
                     WriteCmd::Save {
                         reply: Some(reply), ..
                     } => {
+                        let _ = reply.send(Err(error));
+                    }
+                    WriteCmd::CreateNote { reply, .. }
+                    | WriteCmd::DeleteNote { reply, .. }
+                    | WriteCmd::UpdateMeta { reply, .. } => {
                         let _ = reply.send(Err(error));
                     }
                     _ => {}
@@ -184,6 +214,23 @@ impl WriterWorker {
                         let _ = reply.send(result);
                     }
                 }
+                WriteCmd::CreateNote { meta, reply } => {
+                    let result = self.create_note(meta);
+                    let _ = reply.send(result);
+                }
+                WriteCmd::DeleteNote { note_id, reply } => {
+                    let result = self.delete_note(&note_id);
+                    let _ = reply.send(result);
+                }
+                WriteCmd::UpdateMeta {
+                    note_id,
+                    key,
+                    value,
+                    reply,
+                } => {
+                    let result = self.update_meta(&note_id, &key, value);
+                    let _ = reply.send(result);
+                }
                 WriteCmd::Barrier { reply } => {
                     let sync = self
                         .journal
@@ -222,6 +269,111 @@ impl WriterWorker {
         {
             f();
         }
+    }
+
+    fn create_note(&mut self, meta: Frontmatter) -> Result<(), String> {
+        crate::backend::create_note_with_meta(
+            &self.vault,
+            &self.index,
+            &self.watcher,
+            &self.known_hashes,
+            meta,
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
+
+    fn note_path_for_id(&self, note_id: &NoteId) -> Result<PathBuf, String> {
+        let notes = self
+            .vault
+            .list_notes()
+            .map_err(|e| format!("读取笔记列表失败：{e}"))?;
+        notes
+            .into_iter()
+            .find(|note| &note.id == note_id)
+            .map(|note| note.path)
+            .ok_or_else(|| format!("找不到笔记：{note_id}"))
+    }
+
+    fn delete_note(&mut self, note_id: &NoteId) -> Result<(), String> {
+        let path = self.note_path_for_id(note_id)?;
+        let (fm, blocks) = self
+            .vault
+            .read_note(&path)
+            .map_err(|e| format!("读取待删除笔记失败：{e}"))?;
+        let trash_dir = self.vault.trash_dir();
+        std::fs::create_dir_all(&trash_dir).map_err(|e| format!("创建垃圾箱目录失败：{e}"))?;
+        let stamp = karst_core::now_utc().timestamp_millis();
+        let mut counter = 0u32;
+        let target = loop {
+            let name = if counter == 0 {
+                format!("{}-{stamp}.md", note_id.as_str())
+            } else {
+                format!("{}-{stamp}-{counter}.md", note_id.as_str())
+            };
+            let candidate = trash_dir.join(name);
+            if !candidate.exists() {
+                break candidate;
+            }
+            counter += 1;
+        };
+        // 先原子写 trash 副本；失败时原文件保留。
+        self.vault
+            .write_note(&target, &fm, &blocks)
+            .map_err(|e| format!("写入垃圾箱副本失败：{e}"))?;
+        std::fs::remove_file(&path).map_err(|e| format!("删除原笔记失败：{e}"))?;
+        {
+            let mut db = self.index.lock().expect("index 锁可用");
+            db.remove_note(note_id)
+                .map_err(|e| format!("移除索引失败：{e}"))?;
+        }
+        self.known_hashes
+            .lock()
+            .expect("known_hashes 锁可用")
+            .remove(note_id);
+        let _ = self.journal.clear(note_id);
+        let _ = self.vault.journal_clear(note_id);
+        let _ = self.vault.journal_state_clear(note_id);
+        Ok(())
+    }
+
+    fn update_meta(
+        &mut self,
+        note_id: &NoteId,
+        key: &str,
+        value: karst_core::serde_json::Value,
+    ) -> Result<(), String> {
+        let path = self.note_path_for_id(note_id)?;
+        let (document, block_ids) =
+            crate::backend::load_note(&self.vault, &self.index, &self.known_hashes, &path)
+                .map_err(|e| e.to_string())?;
+        let mut handler = karst_editor::DocHandler::new(document, block_ids);
+        handler
+            .apply(&Command::SetMeta {
+                key: key.to_owned(),
+                value,
+            })
+            .map_err(|e| format!("更新属性失败：{e}"))?;
+        let document = handler.document().clone();
+        let hash = self
+            .vault
+            .write_note(&path, &document.meta, &document.blocks)
+            .map_err(|e| format!("写入笔记失败：{e}"))?;
+        self.watcher.register_recent_write(&path, hash);
+        self.known_hashes
+            .lock()
+            .expect("known_hashes 锁可用")
+            .insert(note_id.clone(), hash);
+        let parsed = ParsedNote {
+            frontmatter: document.meta.clone(),
+            blocks: document.blocks.clone(),
+        };
+        {
+            let mut db = self.index.lock().expect("index 锁可用");
+            db.upsert_from_parsed(note_id, &path, &parsed, hash)
+                .map_err(|e| format!("更新索引失败：{e}"))?;
+        }
+        Ok(())
     }
 
     fn save(

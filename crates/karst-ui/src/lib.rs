@@ -24,7 +24,7 @@ pub mod icons;
 pub mod state;
 pub mod widgets;
 
-pub use backend::{Backend, BackendEvent, ChangeKind, Intent, UiError};
+pub use backend::{Annotations, Backend, BackendEvent, ChangeKind, Intent, NoteStore, UiError};
 pub use icons::{Icon, icon_button, paint_icon};
 pub use karst_editor_egui::{STRONG_FONT_FAMILY, WindowHost};
 pub use state::{

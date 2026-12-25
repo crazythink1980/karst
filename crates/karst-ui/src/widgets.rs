@@ -346,3 +346,89 @@ pub fn modal(
 #[cfg(test)]
 #[path = "widgets_tests.rs"]
 mod tests;
+
+/// 标签 chips 编辑器（M5.5a）：chips 删除、输入框添加、Enter/逗号提交、空输入 Backspace 删除、
+/// 从已有标签中自动补全。返回标签列表是否有变更。
+pub fn tag_chips_editor(
+    ui: &mut Ui,
+    tokens: &DesignTokens,
+    tags: &mut Vec<String>,
+    input: &mut String,
+    all_tags: &[String],
+) -> bool {
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        let mut remove: Option<usize> = None;
+        for (index, tag) in tags.iter().enumerate() {
+            if chip(ui, tokens, &format!("#{tag} ×"), true).clicked() {
+                remove = Some(index);
+            }
+        }
+        if let Some(index) = remove {
+            tags.remove(index);
+            changed = true;
+        }
+    });
+    let resp = ui.add(
+        egui::TextEdit::singleline(input)
+            .id(Id::unique("karst_tag_input"))
+            .hint_text("输入标签，回车添加")
+            .desired_width(f32::INFINITY),
+    );
+    if resp.has_focus()
+        && input.is_empty()
+        && ui.input(|i| i.key_pressed(egui::Key::Backspace))
+        && tags.pop().is_some()
+    {
+        changed = true;
+    }
+    let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    if enter || input.contains(',') || input.contains('，') {
+        let raw = std::mem::take(input);
+        for candidate in normalize_tag_text(&raw) {
+            if !tags.iter().any(|existing| existing == &candidate) {
+                tags.push(candidate);
+                changed = true;
+            }
+        }
+        if enter {
+            resp.request_focus();
+        }
+    }
+    let query = input.trim().trim_start_matches('#').to_lowercase();
+    let suggestions: Vec<String> = all_tags
+        .iter()
+        .filter(|tag| {
+            !tags.iter().any(|existing| existing == *tag)
+                && (query.is_empty() || tag.to_lowercase().contains(&query))
+        })
+        .take(8)
+        .cloned()
+        .collect();
+    if !suggestions.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            for tag in &suggestions {
+                if chip(ui, tokens, &format!("#{tag}"), false).clicked()
+                    && !tags.iter().any(|existing| existing == tag)
+                {
+                    tags.push(tag.clone());
+                    input.clear();
+                    changed = true;
+                }
+            }
+        });
+    }
+    changed
+}
+
+fn normalize_tag_text(input: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw in input.split([',', '，', '\n']) {
+        let tag = raw.trim().trim_start_matches('#').trim();
+        if tag.is_empty() || out.iter().any(|existing| existing == tag) {
+            continue;
+        }
+        out.push(tag.to_owned());
+    }
+    out
+}

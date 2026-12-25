@@ -77,6 +77,7 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
     let mut topbar_save = false;
     let mut topbar_new_note = false;
     let mut topbar_properties = false;
+    let mut topbar_rename = false;
     let mut topbar_delete = false;
     let mut topbar_settings = false;
     let mut wikilink_target: Option<String> = None;
@@ -145,6 +146,10 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
                             }
                             if ui.button("笔记属性").clicked() {
                                 topbar_properties = true;
+                                ui.close();
+                            }
+                            if ui.button("重命名标题").clicked() {
+                                topbar_rename = true;
                                 ui.close();
                             }
                             if ui.button("删除当前笔记").clicked() {
@@ -272,6 +277,9 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
                     return;
                 }
                 let out = state.editor.show(ui);
+                if out.doc_changed || out.cursor_moved {
+                    state.sidebar_focused = false;
+                }
                 if out.doc_changed {
                     state.mark_content_changed();
                 }
@@ -301,16 +309,20 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
     if topbar_properties {
         state.open_note_properties();
     }
-    if topbar_delete && let Some(path) = state.current_note_path.clone() {
-        state.begin_delete_note(path);
+    if topbar_rename && let Some(id) = state.current_note_id.clone() {
+        state.open_rename_note(id);
+    }
+    if topbar_delete && let Some(id) = state.current_note_id.clone() {
+        state.begin_delete_note(id);
     }
     if topbar_settings {
         state.settings_open = true;
     }
 
     super::notes_ui::render_note_properties(ctx, state);
+    super::notes_ui::render_rename_note(ctx, backend, state);
     super::notes_ui::render_delete_confirm(ctx, backend, state);
-    super::notes_ui::render_settings(ctx, state);
+    super::notes_ui::render_settings(ctx, backend, state);
     super::attachments::render_orphan_cleanup(ctx, backend, state);
     super::palette::render_palette(ctx, backend, state);
     super::wikilink::render_wikilink_popup(ctx, state);

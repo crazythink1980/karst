@@ -9,8 +9,87 @@ use super::persistence::save_current_note;
 use super::{Toast, ToastLevel, UiState};
 
 pub(crate) fn handle_shortcuts(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
+    // 必须早于命令面板处理：Ctrl/Cmd+Shift+P 不能被 Ctrl/Cmd+P 的 consume_key 吃掉。
+    let properties = ctx.input_mut(|i| {
+        i.consume_key(
+            Modifiers {
+                shift: true,
+                ..Modifiers::COMMAND
+            },
+            Key::P,
+        )
+    });
+    if properties
+        && state.current_note_id.is_some()
+        && state.confirm_delete_note.is_none()
+        && state.rename_note_id.is_none()
+    {
+        state.open_note_properties();
+    }
     super::palette::handle_palette_shortcut(ctx, backend, state);
     super::wikilink::handle_wikilink_shortcut(ctx, state);
+    let modal_open = state.confirm_delete_note.is_some()
+        || state.properties_open
+        || state.rename_note_id.is_some()
+        || state.settings_open;
+    if !modal_open {
+        // F2：侧栏选中项优先，否则当前笔记。
+        let rename = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F2));
+        if rename {
+            let target = if state.sidebar_focused {
+                state.sidebar_selected.clone()
+            } else {
+                state.current_note_id.clone()
+            };
+            if let Some(id) = target {
+                state.open_rename_note(id);
+            }
+        }
+        // 侧栏最小键盘导航：上下选择、Enter 打开、Delete 删除（仅侧栏焦点）。
+        if state.sidebar_focused && !state.search_focused {
+            let down = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown));
+            let up = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowUp));
+            if down || up {
+                let filtered = state.filter_notes_by_tags();
+                if !filtered.is_empty() {
+                    let current = state
+                        .sidebar_selected
+                        .as_ref()
+                        .and_then(|id| filtered.iter().position(|note| &note.id == id));
+                    let next = if down {
+                        match current {
+                            Some(index) => (index + 1).min(filtered.len() - 1),
+                            None => 0,
+                        }
+                    } else {
+                        match current {
+                            Some(index) => index.saturating_sub(1),
+                            None => filtered.len() - 1,
+                        }
+                    };
+                    state.sidebar_selected = Some(filtered[next].id.clone());
+                }
+            }
+            let enter = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+            if enter
+                && let Some(id) = state.sidebar_selected.clone()
+                && let Some(path) = state
+                    .note_list
+                    .iter()
+                    .find(|note| note.id == id)
+                    .map(|note| note.path.clone())
+            {
+                if let Err(e) = state.switch_note(backend, path) {
+                    state.error_message = Some(format!("打开笔记失败：{e}"));
+                }
+                state.sidebar_focused = false;
+            }
+            let delete = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Delete));
+            if delete && let Some(id) = state.sidebar_selected.clone() {
+                state.begin_delete_note(id);
+            }
+        }
+    }
     let redo_shift = ctx.input_mut(|i| {
         i.consume_key(
             Modifiers {

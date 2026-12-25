@@ -12,20 +12,20 @@ use karst_core::{
 use karst_editor::BlockIdAllocator;
 use karst_index::IndexDb;
 use karst_ui::backend::Waker;
-use karst_ui::{Backend, BackendEvent, Intent, UiError};
+use karst_ui::{Annotations, Backend, BackendEvent, Intent, NoteStore, UiError};
 use karst_vault::{JournalState, Vault, VaultWatcher};
 
 use crate::app::App;
 use crate::writer::WriteCmd;
 
-/// 创建一篇空笔记并写入 vault/index/journal state；返回路径、文档与分配器。
-pub(crate) fn create_empty_note(
+/// 创建指定 frontmatter 的空笔记（M5.5a）；失败回滚文件/index/journal state，不留下半成品。
+pub(crate) fn create_note_with_meta(
     vault: &Vault,
     index: &Arc<Mutex<IndexDb>>,
     watcher: &Arc<VaultWatcher>,
     known_hashes: &Arc<Mutex<HashMap<NoteId, u64>>>,
+    meta: Frontmatter,
 ) -> Result<(PathBuf, Document, BlockIdAllocator), UiError> {
-    let meta = Frontmatter::new().map_err(to_ui_error)?;
     let block_id = {
         let mut db = index.lock().expect("index 锁可用");
         db.alloc_block_id(&meta.id).map_err(to_ui_error)?
@@ -40,23 +40,39 @@ pub(crate) fn create_empty_note(
     let hash = vault
         .write_note(&path, &meta, &blocks)
         .map_err(to_ui_error)?;
-    watcher.register_recent_write(&path, hash);
-    known_hashes
-        .lock()
-        .expect("known_hashes 锁可用")
-        .insert(meta.id.clone(), hash);
+    let rollback = || {
+        let _ = std::fs::remove_file(&path);
+        let _ = vault.journal_state_clear(&meta.id);
+        if let Ok(mut db) = index.lock() {
+            let _ = db.remove_note(&meta.id);
+        }
+        known_hashes
+            .lock()
+            .expect("known_hashes 锁可用")
+            .remove(&meta.id);
+    };
     let parsed = ParsedNote {
         frontmatter: meta.clone(),
         blocks: blocks.clone(),
     };
-    let journal_hash = vault
-        .journal_fingerprint(&parsed.frontmatter.id)
-        .map_err(to_ui_error)?;
-    let next_block_id = {
+    let journal_hash = match vault.journal_fingerprint(&parsed.frontmatter.id) {
+        Ok(hash) => hash,
+        Err(e) => {
+            rollback();
+            return Err(to_ui_error(e));
+        }
+    };
+    let next_block_id = match (|| -> Result<u64, UiError> {
         let mut db = index.lock().expect("index 锁可用");
         db.upsert_from_parsed(&parsed.frontmatter.id, &path, &parsed, hash)
             .map_err(to_ui_error)?;
-        db.next_block_id().map_err(to_ui_error)?
+        db.next_block_id().map_err(to_ui_error)
+    })() {
+        Ok(next) => next,
+        Err(e) => {
+            rollback();
+            return Err(e);
+        }
     };
     let state = JournalState {
         saved_md_hash: hash,
@@ -65,14 +81,31 @@ pub(crate) fn create_empty_note(
         block_ids: parsed.blocks.iter().map(|block| block.id.0).collect(),
         next_block_id: Some(next_block_id),
     };
-    vault
-        .journal_state_write(&parsed.frontmatter.id, &state)
-        .map_err(to_ui_error)?;
+    if let Err(e) = vault.journal_state_write(&parsed.frontmatter.id, &state) {
+        rollback();
+        return Err(to_ui_error(e));
+    }
+    watcher.register_recent_write(&path, hash);
+    known_hashes
+        .lock()
+        .expect("known_hashes 锁可用")
+        .insert(meta.id.clone(), hash);
     let document = Document {
         meta,
         blocks: blocks.clone(),
     };
     Ok((path, document, BlockIdAllocator::new(next_block_id)))
+}
+
+/// 创建一篇默认空 frontmatter 的新笔记；返回路径、文档与分配器。
+pub(crate) fn create_empty_note(
+    vault: &Vault,
+    index: &Arc<Mutex<IndexDb>>,
+    watcher: &Arc<VaultWatcher>,
+    known_hashes: &Arc<Mutex<HashMap<NoteId, u64>>>,
+) -> Result<(PathBuf, Document, BlockIdAllocator), UiError> {
+    let meta = Frontmatter::new().map_err(to_ui_error)?;
+    create_note_with_meta(vault, index, watcher, known_hashes, meta)
 }
 
 /// 无 session 目标时选择或创建第一篇笔记（App 方法与后台 OpenInitialNote 共用）。
@@ -150,6 +183,119 @@ pub(crate) fn restore_blocks_with_index(
     Ok(blocks)
 }
 
+impl App {
+    fn update_note_meta(
+        &self,
+        note_id: &NoteId,
+        key: &str,
+        value: karst_core::serde_json::Value,
+    ) -> Result<(), UiError> {
+        self.startup.wait().map_err(UiError::new)?;
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        self.writer
+            .call(
+                WriteCmd::UpdateMeta {
+                    note_id: note_id.clone(),
+                    key: key.to_owned(),
+                    value,
+                    reply: reply_tx,
+                },
+                reply_rx,
+            )
+            .map_err(UiError::new)
+    }
+}
+
+fn normalize_tags(tags: Vec<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw in tags {
+        let tag = raw.trim().trim_start_matches('#').trim();
+        if tag.is_empty() || out.iter().any(|existing| existing == tag) {
+            continue;
+        }
+        out.push(tag.to_owned());
+    }
+    out
+}
+
+impl NoteStore for App {
+    fn create_new_note(&self) -> Result<(NoteId, PathBuf), UiError> {
+        self.startup.wait().map_err(UiError::new)?;
+        let meta = Frontmatter::new().map_err(to_ui_error)?;
+        let id = meta.id.clone();
+        let path = self.vault.note_path(&id);
+        self.writer.create_note(meta).map_err(UiError::new)?;
+        Ok((id, path))
+    }
+
+    fn delete_note(&self, note_id: &NoteId) -> Result<(), UiError> {
+        self.startup.wait().map_err(UiError::new)?;
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        self.writer
+            .call(
+                WriteCmd::DeleteNote {
+                    note_id: note_id.clone(),
+                    reply: reply_tx,
+                },
+                reply_rx,
+            )
+            .map_err(UiError::new)
+    }
+
+    fn rename_note_title(&self, note_id: &NoteId, new_title: &str) -> Result<(), UiError> {
+        self.update_note_meta(
+            note_id,
+            "title",
+            karst_core::serde_json::Value::String(new_title.to_owned()),
+        )
+    }
+
+    fn open_trash_dir(&self) -> Result<(), UiError> {
+        let trash_dir = self.vault.trash_dir();
+        std::fs::create_dir_all(&trash_dir)
+            .map_err(|e| UiError::new(format!("创建垃圾箱目录失败：{e}")))?;
+        #[cfg(target_os = "linux")]
+        {
+            std::process::Command::new("xdg-open")
+                .arg(&trash_dir)
+                .spawn()
+                .map_err(|e| {
+                    UiError::new(format!(
+                        "打开垃圾箱目录失败（{}）：{e}",
+                        trash_dir.display()
+                    ))
+                })?;
+            Ok(())
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            Err(UiError::new(format!(
+                "当前平台不支持自动打开垃圾箱，请手动打开：{}",
+                trash_dir.display()
+            )))
+        }
+    }
+}
+
+impl Annotations for App {
+    fn set_tags(&self, note_id: &NoteId, tags: Vec<String>) -> Result<(), UiError> {
+        self.update_note_meta(
+            note_id,
+            "tags",
+            karst_core::serde_json::json!(normalize_tags(tags)),
+        )
+    }
+
+    fn set_property(
+        &self,
+        note_id: &NoteId,
+        key: &str,
+        value: karst_core::serde_json::Value,
+    ) -> Result<(), UiError> {
+        self.update_note_meta(note_id, key, value)
+    }
+}
+
 impl Backend for App {
     /// 读笔记并根据 index 恢复 BlockId（M2 核心改进：不再全部重排）。
     fn open_note(&self, path: &Path) -> Result<(Document, BlockIdAllocator), UiError> {
@@ -165,41 +311,6 @@ impl Backend for App {
     fn first_or_create_note_path(&self) -> Result<PathBuf, UiError> {
         self.startup.wait().map_err(UiError::new)?;
         first_or_create_note_path(&self.vault, &self.index, &self.watcher, &self.known_hashes)
-    }
-
-    fn create_note(&self) -> Result<(PathBuf, Document, BlockIdAllocator), UiError> {
-        self.startup.wait().map_err(UiError::new)?;
-        create_empty_note(&self.vault, &self.index, &self.watcher, &self.known_hashes)
-    }
-
-    fn delete_note(&self, path: &Path) -> Result<(), UiError> {
-        self.startup.wait().map_err(UiError::new)?;
-        // 先等待排队中的保存/journal 完成，避免删除后又被后台保存写回。
-        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        self.writer
-            .call(WriteCmd::Barrier { reply: reply_tx }, reply_rx)
-            .map_err(UiError::new)?;
-        let (meta, _blocks, _hash) = self.vault.read_note_with_hash(path).map_err(to_ui_error)?;
-        let trash_dir = self.vault.root().join(".karst").join("trash");
-        std::fs::create_dir_all(&trash_dir)
-            .map_err(|e| UiError::new(format!("创建垃圾箱目录失败：{e}")))?;
-        let file_name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("note.md");
-        let stamp = karst_core::now_utc().timestamp_millis();
-        let target = trash_dir.join(format!("{stamp}-{file_name}"));
-        std::fs::rename(path, &target).map_err(|e| UiError::new(format!("移入垃圾箱失败：{e}")))?;
-        {
-            let mut db = self.index.lock().expect("index 锁可用");
-            db.remove_note(&meta.id).map_err(to_ui_error)?;
-        }
-        self.known_hashes
-            .lock()
-            .expect("known_hashes 锁可用")
-            .remove(&meta.id);
-        let _ = self.vault.journal_clear(&meta.id);
-        Ok(())
     }
 
     fn load_session(&self, window_id: &str) -> Result<Option<SessionState>, UiError> {

@@ -126,6 +126,16 @@ impl Vault {
         }
     }
 
+    /// 删除 `.karst/journal/<note-id>.state`（笔记删除时清理；不存在视为成功）。
+    pub fn journal_state_clear(&self, note_id: &NoteId) -> Result<(), VaultError> {
+        let path = self.journal_state_path(note_id);
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(io_err(&path, e)),
+        }
+    }
+
     /// `.karst/journal/<note-id>.state`：自动保存防重文件（DESIGN.md §10.3 的 M2 形态）。
     pub fn journal_state_path(&self, note_id: &NoteId) -> PathBuf {
         self.journal_dir()

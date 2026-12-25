@@ -98,8 +98,48 @@ pub enum BackendEvent {
 /// `karst-app` 的后台任务（搜索/notify 消费）完成后调用它唤醒事件循环。
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
+/// 笔记存储能力（M5.5a）：新建/删除/重命名/打开垃圾箱。
+pub trait NoteStore: Send + Sync {
+    /// 新建一篇空笔记，返回 `(NoteId, 路径)`；默认实现返回不支持错误。
+    fn create_new_note(&self) -> Result<(NoteId, PathBuf), UiError> {
+        Err(UiError::new("当前后端不支持新建笔记"))
+    }
+
+    /// 删除笔记（移入 `.karst/trash/`，不永久删除，不删附件）。
+    fn delete_note(&self, _note_id: &NoteId) -> Result<(), UiError> {
+        Err(UiError::new("当前后端不支持删除笔记"))
+    }
+
+    /// 只修改笔记 frontmatter 标题，不移动文件。
+    fn rename_note_title(&self, _note_id: &NoteId, _new_title: &str) -> Result<(), UiError> {
+        Err(UiError::new("当前后端不支持重命名笔记标题"))
+    }
+
+    /// 打开 `.karst/trash/` 目录（恢复入口提示）。
+    fn open_trash_dir(&self) -> Result<(), UiError> {
+        Err(UiError::new("当前后端不支持打开垃圾箱目录"))
+    }
+}
+
+/// 笔记元数据注解能力（M5.5a）：当前打开笔记由编辑器 `SetMeta` 批次处理，
+/// 这些方法用于非当前笔记/后续剪藏与 AI 的持久化更新。
+pub trait Annotations: Send + Sync {
+    fn set_tags(&self, _note_id: &NoteId, _tags: Vec<String>) -> Result<(), UiError> {
+        Err(UiError::new("当前后端不支持设置标签"))
+    }
+
+    fn set_property(
+        &self,
+        _note_id: &NoteId,
+        _key: &str,
+        _value: karst_core::serde_json::Value,
+    ) -> Result<(), UiError> {
+        Err(UiError::new("当前后端不支持设置笔记属性"))
+    }
+}
+
 /// 应用层后端（`karst-app::App` 实现）。
-pub trait Backend: Send + Sync {
+pub trait Backend: Send + Sync + NoteStore + Annotations {
     /// 按路径同步打开一篇笔记：返回文档与初始 `BlockIdAllocator`
     /// （实现以空 old 调 `match_block_ids` 生成全部 BlockId）。
     fn open_note(&self, path: &Path) -> Result<(Document, BlockIdAllocator), UiError>;
@@ -107,18 +147,6 @@ pub trait Backend: Send + Sync {
     /// 没有可用 session 目标时选一篇要打开的笔记：返回 `notes/` 中 `updated` 最新的一篇；
     /// 若一篇都没有则新建空笔记（`Frontmatter::new()` + 空 `Paragraph`）写入并返回其路径。
     fn first_or_create_note_path(&self) -> Result<PathBuf, UiError>;
-
-    /// 新建一篇空笔记（M5.5）：创建 `notes/<NoteId>.md`、更新索引与 journal state，
-    /// 返回路径、文档与 BlockId 分配器。默认实现返回不支持错误，便于测试替身后端。
-    fn create_note(&self) -> Result<(PathBuf, Document, BlockIdAllocator), UiError> {
-        Err(UiError::new("当前后端不支持新建笔记"))
-    }
-
-    /// 删除笔记（M5.5）：移入 `.karst/trash/`（不永久删除）并清理索引/journal；
-    /// 默认实现返回不支持错误。
-    fn delete_note(&self, _path: &Path) -> Result<(), UiError> {
-        Err(UiError::new("当前后端不支持删除笔记"))
-    }
 
     /// 同步列出笔记摘要（M2：`init` 里调一次；列表不大可接受）。
     fn list_notes(&self) -> Result<Vec<NoteSummary>, UiError>;

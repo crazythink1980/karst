@@ -16,6 +16,7 @@ use super::{Toast, ToastLevel, UiState};
 enum PaletteAction {
     NewNote,
     NoteProperties,
+    RenameNote,
     DeleteNote,
     Settings,
     Save,
@@ -43,6 +44,7 @@ fn palette_entries(state: &UiState) -> Vec<PaletteEntry> {
             "编辑标题、标签与来源 URL",
             PaletteAction::NoteProperties,
         ),
+        ("重命名标题", "修改当前笔记标题", PaletteAction::RenameNote),
         (
             "删除笔记",
             "把当前笔记移入垃圾箱（需确认）",
@@ -151,9 +153,14 @@ fn run_palette_action(
             }
         }
         PaletteAction::NoteProperties => state.open_note_properties(),
+        PaletteAction::RenameNote => {
+            if let Some(id) = state.current_note_id.clone() {
+                state.open_rename_note(id);
+            }
+        }
         PaletteAction::DeleteNote => {
-            if let Some(path) = state.current_note_path.clone() {
-                state.begin_delete_note(path);
+            if let Some(id) = state.current_note_id.clone() {
+                state.begin_delete_note(id);
             }
         }
         PaletteAction::Settings => {

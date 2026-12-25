@@ -138,15 +138,23 @@ pub struct UiState {
     pub(crate) wikilink_suggestions: Vec<String>,
     pub(crate) wikilink_selected: usize,
     pub(crate) wikilink_popup_open: bool,
-    /// M5.5：待确认删除的笔记路径。
-    pub(crate) confirm_delete_note: Option<PathBuf>,
-    /// M5.5：当前笔记属性弹窗（title/tags/source_url）。
+    /// M5.5a：待确认删除的笔记。
+    pub(crate) confirm_delete_note: Option<NoteId>,
+    /// M5.5a：当前笔记属性弹窗（title/tags/source_url）。
     pub(crate) properties_open: bool,
     pub(crate) properties_needs_focus: bool,
     pub(crate) properties_title: String,
-    pub(crate) properties_tags: String,
+    pub(crate) properties_tags: Vec<String>,
+    pub(crate) properties_tag_input: String,
     pub(crate) properties_source_url: String,
-    /// M5.5：设置弹窗。
+    /// M5.5a：重命名标题弹窗（当前笔记走 SetMeta，非当前走 Backend）。
+    pub(crate) rename_note_id: Option<NoteId>,
+    pub(crate) rename_title: String,
+    pub(crate) rename_needs_focus: bool,
+    /// M5.5a：侧栏键盘焦点与选中笔记。
+    pub sidebar_focused: bool,
+    pub sidebar_selected: Option<NoteId>,
+    /// M5.5：设置弹窗（M5.5b 范围，已提前落地，冻结不扩展）。
     pub(crate) settings_open: bool,
 }
 

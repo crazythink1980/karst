@@ -24,6 +24,9 @@ pub(crate) fn render_sidebar(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, stat
     ui.add_space(tokens.spacing.sm);
     let resp = widgets::text_edit(ui, &tokens, &mut state.search_query, "搜索...");
     state.search_focused = resp.has_focus();
+    if state.search_focused {
+        state.sidebar_focused = false;
+    }
     state.search_ime_rect = Some(resp.rect);
     ui.add_space(tokens.spacing.sm);
     if resp.changed() {
@@ -87,8 +90,19 @@ pub(crate) fn render_note_list(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, st
                 &state.tokens,
                 Icon::Note,
                 "还没有笔记",
-                "从左侧搜索或开始写作吧",
+                "点击下方按钮新建第一篇笔记",
             );
+            if widgets::button(
+                ui,
+                &state.tokens,
+                "新建笔记",
+                widgets::ButtonVariant::Primary,
+            )
+            .clicked()
+                && let Err(e) = state.create_note(backend)
+            {
+                state.error_message = Some(format!("新建笔记失败：{e}"));
+            }
         } else {
             widgets::empty_state(ui, &state.tokens, Icon::Search, "没有匹配标签的笔记", "");
         }
@@ -96,7 +110,8 @@ pub(crate) fn render_note_list(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, st
     }
 
     let mut to_open: Option<PathBuf> = None;
-    let mut to_delete: Option<PathBuf> = None;
+    let mut to_delete: Option<karst_core::NoteId> = None;
+    let mut rename_target: Option<karst_core::NoteId> = None;
     let mut open_properties = false;
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
@@ -115,22 +130,31 @@ pub(crate) fn render_note_list(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, st
                 let ctx = ui.ctx().clone();
                 let resp = note_row(ui, &ctx, &state.tokens, &title, &time, is_current);
                 let note_path = note.path.clone();
+                let note_id = note.id.clone();
                 resp.context_menu(|ui| {
                     if !is_current && ui.button("打开").clicked() {
                         to_open = Some(note_path.clone());
                         ui.close();
                     }
-                    if is_current && ui.button("属性 / 重命名").clicked() {
+                    if is_current && ui.button("属性").clicked() {
                         open_properties = true;
                         ui.close();
                     }
+                    if ui.button("重命名标题").clicked() {
+                        rename_target = Some(note_id.clone());
+                        ui.close();
+                    }
                     if ui.button("删除").clicked() {
-                        to_delete = Some(note_path.clone());
+                        to_delete = Some(note_id.clone());
                         ui.close();
                     }
                 });
-                if resp.clicked() && !is_current {
-                    to_open = Some(note.path.clone());
+                if resp.clicked() {
+                    state.sidebar_selected = Some(note_id.clone());
+                    state.sidebar_focused = true;
+                    if !is_current {
+                        to_open = Some(note.path.clone());
+                    }
                 }
             }
         });
@@ -143,8 +167,11 @@ pub(crate) fn render_note_list(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, st
     if open_properties {
         state.open_note_properties();
     }
-    if let Some(path) = to_delete {
-        state.begin_delete_note(path);
+    if let Some(note_id) = rename_target {
+        state.open_rename_note(note_id);
+    }
+    if let Some(note_id) = to_delete {
+        state.begin_delete_note(note_id);
     }
 }
 

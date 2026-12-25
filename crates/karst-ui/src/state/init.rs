@@ -143,8 +143,14 @@ pub fn init(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) -> UiS
         properties_open: false,
         properties_needs_focus: false,
         properties_title: String::new(),
-        properties_tags: String::new(),
+        properties_tags: Vec::new(),
+        properties_tag_input: String::new(),
         properties_source_url: String::new(),
+        rename_note_id: None,
+        rename_title: String::new(),
+        rename_needs_focus: false,
+        sidebar_focused: false,
+        sidebar_selected: None,
         settings_open: false,
     }
 }
@@ -249,8 +255,14 @@ pub fn init_async(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) 
         properties_open: false,
         properties_needs_focus: false,
         properties_title: String::new(),
-        properties_tags: String::new(),
+        properties_tags: Vec::new(),
+        properties_tag_input: String::new(),
         properties_source_url: String::new(),
+        rename_note_id: None,
+        rename_title: String::new(),
+        rename_needs_focus: false,
+        sidebar_focused: false,
+        sidebar_selected: None,
         settings_open: false,
     };
     match pending_open {

@@ -2,11 +2,11 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 文档版本 | v1.4（2026-12-25 复审：新增 M5.5 UI 补全计划） |
-| 适用阶段 | M2.5 已实现；M5.5 UI 补全与设计收口核心已实现 |
+| 文档版本 | v1.5（2026-12-25 M5.5a 完成） |
+| 适用阶段 | M2.5 已实现；M5.5a 已完成，M5.5b 待做 |
 | 设计语言 | Layered 毛玻璃（半透明叠加 + 细边框，不做真实背景模糊） |
 | 定位 | 内容区实色高对比；导航层/浮层可用半透明层次；克制、暖中性色 |
-| 实现状态 | M2.5.2 已实现：`karst-ui::design`（token/Theme）、`karst-ui::widgets`（核心组件）、`karst-ui::icons`（矢量图标）、编辑器 `RenderStyle`/`RevealState`/800px 阅读列；M5.5 核心已实现笔记生命周期、属性弹窗、删除确认与设置弹窗（见 §11） |
+| 实现状态 | M2.5.2 已实现：`karst-ui::design`（token/Theme）、`karst-ui::widgets`（核心组件）、`karst-ui::icons`（矢量图标）、编辑器 `RenderStyle`/`RevealState`/800px 阅读列；M5.5a 已实现笔记生命周期、属性弹窗、标签 chips、删除确认与侧栏快捷键（见 §11）；设置弹窗为 M5.5b 提前落地 |
 | 可复用规则 | UI/交互与 egui wgpu→glow 回退的跨项目规则见 [REUSABLE-RULES.md](REUSABLE-RULES.md) |
 
 ---
@@ -252,13 +252,15 @@ impl Theme {
 | `Ctrl/Cmd+S` | 保存 | UI 层 |
 | `Ctrl/Cmd+Shift+T` | 切换主题 | UI 层（M2.5） |
 | `Ctrl/Cmd+P` | 命令面板 | UI 层（M5 已实现） |
-| `Ctrl/Cmd+N` | 新建笔记 | UI 层（M5.5 计划） |
-| `F2` | 重命名当前笔记标题 | UI 层（M5.5 计划） |
-| `Delete` | 删除当前笔记（需确认） | UI 层（M5.5 计划） |
+| `Ctrl/Cmd+N` | 新建笔记 | UI 层（M5.5a 已实现） |
+| `Ctrl/Cmd+Shift+P` | 打开当前笔记属性 | UI 层（M5.5a 已实现） |
+| `F2` | 重命名标题（侧栏选中项优先，否则当前笔记） | UI 层（M5.5a 已实现） |
+| `Delete` | 删除侧栏选中的笔记（仅侧栏焦点；编辑器焦点仍删除字符） | UI 层（M5.5a 已实现） |
+| 侧栏上下键 / Enter | 选择笔记 / 打开选中笔记 | UI 层（M5.5a 最小键盘导航） |
 | 方向键/Enter/Backspace/Delete | 编辑/光标 | 编辑器 |
 | `Esc` | 关闭浮层/退出表格源码编辑 | UI 层 / 编辑器 |
 
-**冲突协调**：命令面板使用 `Ctrl/Cmd+P`；`Ctrl/Cmd+K` 保留给编辑器链接快捷键（避免与命令面板冲突）。未实现的 `Ctrl/Cmd+N`、`Ctrl/Cmd+\`、`F2`、`Delete` 等在 M5.5 补齐前不要写入用户可见帮助。
+**冲突协调**：命令面板使用 `Ctrl/Cmd+P`；`Ctrl/Cmd+K` 保留给编辑器链接快捷键（避免与命令面板冲突）。`Delete` 只有在 `sidebar_focused` 且侧栏有选中项时由 UI 层消费；编辑器聚焦时不消费，交给 `karst-editor-egui` 删字符。`Ctrl/Cmd+Shift+P` 必须早于命令面板处理，避免被 `Ctrl/Cmd+P` 误消费。
 
 ---
 
@@ -284,7 +286,7 @@ impl Theme {
 
 ---
 
-## 11. M5.5 UI 补全与设计收口（计划）
+## 11. M5.5 UI 补全与设计收口（M5.5a 已完成，M5.5b 待做）
 
 **目标**：把当前“搜索 + 只读标签筛选 + 笔记列表 + 编辑器”的最小外壳，补成能完成日常笔记管理的产品界面。详细评审见 [PROJECT-REVIEW-2026-12-25.md](PROJECT-REVIEW-2026-12-25.md) §4。
 
@@ -331,3 +333,14 @@ impl Theme {
 - 自动化：状态/后端测试覆盖新建、删除（trash）、重命名标题、标签增删/去重/非法输入、搜索索引更新、session/LRU 清理；egui 帧测试覆盖按钮/弹窗/菜单/标签编辑的鼠标与键盘操作。
 - 手工（Fedora GNOME Wayland）：空 vault 新建 → 输入正文/标题/标签 → 关闭重启恢复；标签筛选；删除确认/取消/当前笔记切换；快捷键与命令面板；窄窗口与焦点检查。
 - 数据安全：删除后可重启确认不复活且 trash 中存在原文件；外部修改/自身写入不产生误冲突；未保存修改受保护。
+
+### 11.6 M5.5a 实现记录与 M5.5b 剩余范围
+
+**M5.5a（2026-12-25 完成）**：
+- `Backend: Send + Sync + NoteStore + Annotations`：`create_new_note() -> (NoteId, PathBuf)`、`delete_note(&NoteId)`、`rename_note_title`、`open_trash_dir`、`set_tags`、`set_property`；M2 方法签名不变。
+- `karst-app::writer` 新增 `CreateNote` / `DeleteNote` / `UpdateMeta`：创建失败回滚；删除先原子写 `.karst/trash/<id>-<ms>[-counter].md` 再删原文件，并清理 journal 与 `.state`；不删附件。
+- 当前笔记 `title/tags/source_url` 走 `EditorView::apply_batch` 的一个 `SetMeta` 批次（一次撤销）；非当前笔记重命名走 Backend + 缓存失效。
+- UI：新建/删除（脏当前笔记确认后丢弃并 `discard_unsaved`；空 vault 保留空编辑器不自动新建）、重命名弹窗、属性弹窗（title/tags chips/source_url + 只读时间/extra）、删除确认、垃圾桶目录入口、侧栏键盘导航、`Ctrl/Cmd+N`、`Ctrl/Cmd+Shift+P`、`F2`、`Delete`（仅侧栏焦点）、命令面板与右键菜单条目。
+- 设置弹窗为上一轮提前实现的 M5.5b 内容，本轮冻结不扩展。
+
+**M5.5b 剩余范围**：设置页扩展、帮助/快捷键说明完善、顶栏保存状态指示、上下文菜单视觉重构、空/错误/加载态打磨、完整手工验收清单与（可选）窄窗口/无障碍细节。

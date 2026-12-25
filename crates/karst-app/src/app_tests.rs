@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use karst_core::{Block, BlockKind, Command, Frontmatter, NoteId, ParsedNote};
 use karst_index::IndexDb;
 use karst_ui::backend::Waker;
-use karst_ui::{Backend, BackendEvent, ChangeKind, Intent, UiError};
+use karst_ui::{Annotations, Backend, BackendEvent, ChangeKind, Intent, NoteStore, UiError};
 use karst_vault::{FileEvent, Vault, VaultWatcher};
 
 use crate::backend::{restore_blocks_with_index, to_ui_error};
@@ -859,14 +859,15 @@ fn created_note_with_frontmatter_is_indexed_and_reported() {
 }
 
 #[test]
-fn create_note_returns_document_and_indexes_it() {
+fn create_note_returns_id_and_indexes_it() {
     let (_tmp, app) = setup();
-    let (path, doc, mut alloc) = app.create_note().unwrap();
+    let (id, path) = app.create_new_note().unwrap();
     assert!(path.is_file());
+    let (doc, mut alloc) = app.open_note(&path).unwrap();
+    assert_eq!(doc.meta.id, id);
     assert_eq!(doc.blocks.len(), 1);
     assert_eq!(doc.blocks[0].kind, BlockKind::Paragraph);
     assert_eq!(doc.blocks[0].text, "");
-    let id = doc.meta.id.clone();
     let old_blocks = app.index.lock().unwrap().note_old_blocks(&id).unwrap();
     assert_eq!(old_blocks.len(), 1, "新笔记应写入索引");
     assert_eq!(alloc.alloc(), BlockId(2));
@@ -876,9 +877,8 @@ fn create_note_returns_document_and_indexes_it() {
 #[test]
 fn delete_note_moves_file_to_trash_and_clears_index() {
     let (_tmp, app) = setup();
-    let (path, doc, _) = app.create_note().unwrap();
-    let id = doc.meta.id.clone();
-    app.delete_note(&path).unwrap();
+    let (id, path) = app.create_new_note().unwrap();
+    app.delete_note(&id).unwrap();
     assert!(!path.exists(), "原笔记应被移走");
     let trash = app.vault.root().join(".karst").join("trash");
     let entries: Vec<_> = std::fs::read_dir(&trash).unwrap().collect();
@@ -886,4 +886,68 @@ fn delete_note_moves_file_to_trash_and_clears_index() {
     let old_blocks = app.index.lock().unwrap().note_old_blocks(&id).unwrap();
     assert!(old_blocks.is_empty(), "索引应移除该笔记");
     assert!(app.list_notes().unwrap().is_empty());
+    assert!(
+        !app.vault.journal_state_path(&id).exists(),
+        "删除应清理 journal .state"
+    );
+}
+
+#[test]
+fn rename_title_and_annotations_update_frontmatter_and_index() {
+    let (_tmp, app) = setup();
+    let (id, path) = app.create_new_note().unwrap();
+    app.rename_note_title(&id, "新标题").unwrap();
+    let (fm, _) = app.vault.read_note(&path).unwrap();
+    assert_eq!(fm.title, "新标题");
+    assert_eq!(
+        app.list_notes()
+            .unwrap()
+            .iter()
+            .find(|note| note.id == id)
+            .map(|note| note.title.as_str()),
+        Some("新标题")
+    );
+    app.set_tags(
+        &id,
+        vec![
+            " #rust ".to_owned(),
+            "rust".to_owned(),
+            "设计".to_owned(),
+            "".to_owned(),
+        ],
+    )
+    .unwrap();
+    let (fm, _) = app.vault.read_note(&path).unwrap();
+    assert_eq!(fm.tags, vec!["rust".to_owned(), "设计".to_owned()]);
+    app.set_property(
+        &id,
+        "source_url",
+        karst_core::serde_json::json!("https://example.com/a"),
+    )
+    .unwrap();
+    let (fm, _) = app.vault.read_note(&path).unwrap();
+    assert_eq!(fm.source_url.as_deref(), Some("https://example.com/a"));
+    assert!(
+        app.set_property(&id, "id", karst_core::serde_json::json!("x"))
+            .is_err(),
+        "id 仍受保护"
+    );
+}
+
+#[test]
+fn deleted_note_trash_name_uses_note_id() {
+    let (_tmp, app) = setup();
+    let (id, path) = app.create_new_note().unwrap();
+    app.delete_note(&id).unwrap();
+    assert!(!path.exists());
+    let entries: Vec<_> = std::fs::read_dir(app.vault.trash_dir())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(entries.len(), 1);
+    assert!(
+        entries[0].starts_with(id.as_str()),
+        "trash 文件名应以 NoteId 开头: {:?}",
+        entries
+    );
 }

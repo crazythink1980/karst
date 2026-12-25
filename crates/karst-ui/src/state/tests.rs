@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use egui::{Key, Modifiers, Pos2, Vec2};
 use karst_core::{
     Block, BlockId, BlockKind, Command, Cursor, Document, Frontmatter, NoteId, NoteSummary,
-    SearchHit, SessionState,
+    SearchHit, SessionState, serde_json,
 };
 use karst_editor::BlockIdAllocator;
 use karst_editor_egui::{EditorViewOutput, WindowHost};
@@ -38,8 +38,11 @@ struct MockInner {
     stored_attachments: Vec<(Vec<u8>, String)>,
     orphan_attachments: Vec<PathBuf>,
     deleted_attachments: Vec<PathBuf>,
-    create_result: Option<(PathBuf, Document, BlockIdAllocator)>,
-    deleted_notes: Vec<PathBuf>,
+    create_result: Option<(NoteId, PathBuf)>,
+    deleted_note_ids: Vec<NoteId>,
+    renamed_titles: Vec<(NoteId, String)>,
+    tags_updates: Vec<(NoteId, Vec<String>)>,
+    property_updates: Vec<(NoteId, String, serde_json::Value)>,
 }
 
 struct MockBackend {
@@ -80,28 +83,7 @@ impl Backend for MockBackend {
         self.lock().calls.push("list_notes");
         Ok(self.lock().note_list.clone())
     }
-    fn create_note(&self) -> Result<(PathBuf, Document, BlockIdAllocator), UiError> {
-        let mut guard = self.lock();
-        guard.calls.push("create_note");
-        let Some((path, document, alloc)) = guard.create_result.clone() else {
-            return Err(UiError::new("未配置 create_note"));
-        };
-        guard.note_list.push(NoteSummary {
-            id: document.meta.id.clone(),
-            title: document.meta.title.clone(),
-            path: path.clone(),
-            updated: document.meta.updated,
-            tags: document.meta.tags.clone(),
-        });
-        Ok((path, document, alloc))
-    }
-    fn delete_note(&self, path: &Path) -> Result<(), UiError> {
-        let mut guard = self.lock();
-        guard.calls.push("delete_note");
-        guard.deleted_notes.push(path.to_path_buf());
-        guard.note_list.retain(|note| note.path != path);
-        Ok(())
-    }
+
     fn load_session(&self, _window_id: &str) -> Result<Option<SessionState>, UiError> {
         self.lock().calls.push("load_session");
         Ok(self.lock().session.clone())
@@ -211,6 +193,72 @@ impl Backend for MockBackend {
         guard.calls.push("delete_attachments");
         guard.deleted_attachments.extend(paths.iter().cloned());
         Ok(paths.len())
+    }
+}
+
+impl crate::backend::NoteStore for MockBackend {
+    fn create_new_note(&self) -> Result<(NoteId, PathBuf), UiError> {
+        let mut guard = self.lock();
+        guard.calls.push("create_new_note");
+        let Some((id, path)) = guard.create_result.clone() else {
+            return Err(UiError::new("未配置 create_result"));
+        };
+        guard.note_list.push(NoteSummary {
+            id: id.clone(),
+            title: String::new(),
+            path: path.clone(),
+            updated: karst_core::parse_rfc3339_utc("2026-12-25T01:00:00Z").unwrap(),
+            tags: Vec::new(),
+        });
+        Ok((id, path))
+    }
+
+    fn delete_note(&self, note_id: &NoteId) -> Result<(), UiError> {
+        let mut guard = self.lock();
+        guard.calls.push("delete_note");
+        guard.deleted_note_ids.push(note_id.clone());
+        guard.note_list.retain(|note| &note.id != note_id);
+        Ok(())
+    }
+
+    fn rename_note_title(&self, note_id: &NoteId, new_title: &str) -> Result<(), UiError> {
+        let mut guard = self.lock();
+        guard.calls.push("rename_note_title");
+        guard
+            .renamed_titles
+            .push((note_id.clone(), new_title.to_owned()));
+        if let Some(note) = guard.note_list.iter_mut().find(|note| &note.id == note_id) {
+            note.title = new_title.to_owned();
+        }
+        Ok(())
+    }
+
+    fn open_trash_dir(&self) -> Result<(), UiError> {
+        self.lock().calls.push("open_trash_dir");
+        Ok(())
+    }
+}
+
+impl crate::backend::Annotations for MockBackend {
+    fn set_tags(&self, note_id: &NoteId, tags: Vec<String>) -> Result<(), UiError> {
+        let mut guard = self.lock();
+        guard.calls.push("set_tags");
+        guard.tags_updates.push((note_id.clone(), tags));
+        Ok(())
+    }
+
+    fn set_property(
+        &self,
+        note_id: &NoteId,
+        key: &str,
+        value: serde_json::Value,
+    ) -> Result<(), UiError> {
+        let mut guard = self.lock();
+        guard.calls.push("set_property");
+        guard
+            .property_updates
+            .push((note_id.clone(), key.to_owned(), value));
+        Ok(())
     }
 }
 
@@ -2752,11 +2800,14 @@ fn create_note_installs_document_and_refreshes_list() {
             text: String::new(),
         }],
     };
-    mock.lock().create_result = Some((
-        PathBuf::from("/vault/notes/new.md"),
-        new_doc,
-        BlockIdAllocator::new(8),
-    ));
+    {
+        let mut inner = mock.lock();
+        inner.create_result = Some((new_id.clone(), PathBuf::from("/vault/notes/new.md")));
+        let opened_doc = new_doc.clone();
+        inner.open = Some(Box::new(move |_| {
+            Ok((opened_doc.clone(), BlockIdAllocator::new(8)))
+        }));
+    }
     let backend: Arc<dyn Backend> = mock.clone();
     let mut state = init(&backend, host());
     state.create_note(&backend).unwrap();
@@ -2765,7 +2816,12 @@ fn create_note_installs_document_and_refreshes_list() {
         Some(Path::new("/vault/notes/new.md"))
     );
     assert_eq!(state.editor.document().id(), &new_id);
-    assert!(state.note_list.iter().any(|note| note.title == "新笔记"));
+    assert!(
+        state
+            .note_list
+            .iter()
+            .any(|note| note.path == Path::new("/vault/notes/new.md"))
+    );
     assert!(!state.dirty);
     assert_eq!(state.error_message, None);
 }
@@ -2775,13 +2831,9 @@ fn delete_current_note_switches_to_remaining_note() {
     let mock = mock_with_two_notes();
     let backend: Arc<dyn Backend> = mock.clone();
     let mut state = init(&backend, host());
-    state
-        .delete_note(&backend, Path::new("/vault/notes/a.md"))
-        .unwrap();
-    assert_eq!(
-        mock.lock().deleted_notes,
-        vec![PathBuf::from("/vault/notes/a.md")]
-    );
+    let note_id = NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap();
+    state.delete_note(&backend, &note_id).unwrap();
+    assert_eq!(mock.lock().deleted_note_ids, vec![note_id]);
     assert!(
         state
             .note_list
@@ -2801,7 +2853,16 @@ fn save_note_properties_applies_set_meta_commands() {
     let backend: Arc<dyn Backend> = mock.clone();
     let mut state = init(&backend, host());
     state
-        .save_note_properties("新标题", "#rust, 设计, rust, ", "https://example.com")
+        .save_note_properties(
+            "新标题",
+            &[
+                "#rust".to_owned(),
+                "设计".to_owned(),
+                "rust".to_owned(),
+                " ".to_owned(),
+            ],
+            "https://example.com",
+        )
         .unwrap();
     let meta = &state.editor.document().meta;
     assert_eq!(meta.title, "新标题");
@@ -2816,12 +2877,23 @@ fn save_note_properties_applies_set_meta_commands() {
             .map(|note| note.title.as_str()),
         Some("新标题")
     );
+    state.editor.undo().unwrap();
+    let meta = &state.editor.document().meta;
+    assert_eq!(meta.title, "");
+    assert_eq!(meta.tags, Vec::<String>::new());
+    assert_eq!(meta.source_url, None);
 }
 
 #[test]
-fn normalize_tags_trims_dedupes_and_strips_hash() {
+fn normalize_tag_list_trims_dedupes_and_strips_hash() {
     assert_eq!(
-        super::notes::normalize_tags("#rust, 设计, rust,,  #karst "),
+        super::notes::normalize_tag_list(&[
+            "#rust".to_owned(),
+            " 设计 ".to_owned(),
+            "rust".to_owned(),
+            " ".to_owned(),
+            "#karst".to_owned(),
+        ]),
         vec!["rust".to_owned(), "设计".to_owned(), "karst".to_owned()]
     );
 }
@@ -2842,11 +2914,14 @@ fn ctrl_n_creates_new_note_through_shortcut() {
             text: String::new(),
         }],
     };
-    mock.lock().create_result = Some((
-        PathBuf::from("/vault/notes/shortcut.md"),
-        new_doc,
-        BlockIdAllocator::new(22),
-    ));
+    {
+        let mut inner = mock.lock();
+        inner.create_result = Some((new_id.clone(), PathBuf::from("/vault/notes/shortcut.md")));
+        let opened_doc = new_doc.clone();
+        inner.open = Some(Box::new(move |_| {
+            Ok((opened_doc.clone(), BlockIdAllocator::new(22)))
+        }));
+    }
     let backend: Arc<dyn Backend> = mock.clone();
     let mut state = init(&backend, host());
     let ctx = egui::Context::default();
@@ -2870,4 +2945,230 @@ fn ctrl_n_creates_new_note_through_shortcut() {
         Some(Path::new("/vault/notes/shortcut.md"))
     );
     assert_eq!(state.editor.document().id(), &new_id);
+}
+
+#[test]
+fn delete_dirty_current_note_discards_and_leaves_empty_vault() {
+    let mock = mock_with_two_notes();
+    mock.lock()
+        .note_list
+        .retain(|note| note.path == Path::new("/vault/notes/a.md"));
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.mark_content_changed();
+    assert!(state.dirty);
+    let id = NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap();
+    state.delete_note(&backend, &id).unwrap();
+    assert_eq!(mock.lock().discarded, vec![id]);
+    assert!(mock.lock().deleted_note_ids.len() == 1);
+    assert!(state.note_list.is_empty());
+    assert_eq!(state.current_note_id, None);
+    assert_eq!(state.current_note_path, None);
+    assert!(!state.dirty);
+    assert_eq!(state.editor.document().blocks[0].text, "");
+}
+
+#[test]
+fn non_current_rename_uses_backend_and_updates_list() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let other = NoteId::parse("11111111111111111111111111111111").unwrap();
+    state.open_rename_note(other.clone());
+    assert_eq!(state.rename_note_id, Some(other.clone()));
+    state.rename_title = "新名字".to_owned();
+    state.save_rename_note(&backend, "新名字").unwrap();
+    assert_eq!(
+        mock.lock().renamed_titles,
+        vec![(other.clone(), "新名字".to_owned())]
+    );
+    assert_eq!(
+        state
+            .note_list
+            .iter()
+            .find(|note| note.id == other)
+            .map(|note| note.title.as_str()),
+        Some("新名字")
+    );
+    assert_eq!(
+        state.current_note_path.as_deref(),
+        Some(Path::new("/vault/notes/a.md"))
+    );
+}
+
+#[test]
+fn current_rename_uses_set_meta_and_undo_restores() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let current = NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap();
+    state.open_rename_note(current);
+    state.save_rename_note(&backend, "当前新标题").unwrap();
+    assert_eq!(state.editor.document().meta.title, "当前新标题");
+    assert!(state.dirty);
+    state.editor.undo().unwrap();
+    assert_eq!(state.editor.document().meta.title, "");
+}
+
+#[test]
+fn sidebar_delete_shortcut_requires_sidebar_focus_and_editor_delete_still_works() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let id = NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap();
+    state.sidebar_focused = true;
+    state.sidebar_selected = Some(id.clone());
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: Key::Delete,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert_eq!(state.confirm_delete_note, Some(id));
+
+    // 侧栏未聚焦时 Delete 必须落到编辑器，不能弹出删除确认。
+    let mock2 = mock_with_two_notes();
+    let backend2: Arc<dyn Backend> = mock2.clone();
+    let mut state2 = init(&backend2, host());
+    state2.sidebar_focused = false;
+    state2.editor.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(1),
+            offset: 0,
+        }),
+        selection: None,
+    });
+    let ctx2 = egui::Context::default();
+    let out = ctx2.run_pass(
+        egui::RawInput {
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend2, &mut state2),
+    );
+    out.drop_without_applying_deltas();
+    let out = ctx2.run_pass(
+        egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: Key::Delete,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend2, &mut state2),
+    );
+    out.drop_without_applying_deltas();
+    assert!(state2.confirm_delete_note.is_none());
+    assert_ne!(state2.editor.document().blocks[0].text, "a.md");
+}
+
+#[test]
+fn sidebar_keyboard_navigation_opens_selected_note() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.sidebar_focused = true;
+    state.sidebar_selected = Some(NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap());
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: Key::ArrowDown,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert_eq!(
+        state.sidebar_selected,
+        Some(NoteId::parse("11111111111111111111111111111111").unwrap())
+    );
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert_eq!(
+        state.current_note_path.as_deref(),
+        Some(Path::new("/vault/notes/b.md"))
+    );
+    assert!(!state.sidebar_focused);
+}
+
+#[test]
+fn f2_and_ctrl_shift_p_open_note_dialogs() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: Key::P,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers {
+                    shift: true,
+                    ..Modifiers::COMMAND
+                },
+            }],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert!(state.properties_open);
+    state.properties_open = false;
+
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: Key::F2,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert_eq!(
+        state.rename_note_id,
+        Some(NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap())
+    );
 }

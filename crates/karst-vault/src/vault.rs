@@ -70,6 +70,11 @@ impl Vault {
         self.karst_dir().join("sessions")
     }
 
+    /// `root/.karst/trash`（删除笔记的回收目录；按需创建）
+    pub fn trash_dir(&self) -> PathBuf {
+        self.karst_dir().join("trash")
+    }
+
     /// 笔记路径：`notes/<note-id>.md`（M1 直接用 NoteId 作文件名，不做 slug）。
     pub fn note_path(&self, note_id: &NoteId) -> PathBuf {
         self.notes_dir()
