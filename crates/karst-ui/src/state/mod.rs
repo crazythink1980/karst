@@ -49,6 +49,7 @@ const NOTE_CACHE_CAPACITY: usize = 4;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ModalKind {
     Settings,
+    Help,
     Properties,
     DeleteNote,
     Rename,
@@ -181,6 +182,8 @@ pub struct UiState {
     pub sidebar_selected: Option<NoteId>,
     /// M5.5：设置弹窗（M5.5b 范围，已提前落地，冻结不扩展）。
     pub(crate) settings_open: bool,
+    /// 快捷键与帮助独立弹窗。
+    pub(crate) help_open: bool,
     /// 上一帧是否已有模态打开（用于打开瞬间清除背景焦点）。
     pub(crate) modal_was_open: bool,
 }
@@ -205,6 +208,8 @@ impl UiState {
             Some(ModalKind::Rename)
         } else if self.settings_open {
             Some(ModalKind::Settings)
+        } else if self.help_open {
+            Some(ModalKind::Help)
         } else {
             None
         }
@@ -213,6 +218,7 @@ impl UiState {
     /// 关闭所有弹窗与弹出菜单（打开新弹窗前调用，保证模态互斥）。
     pub(crate) fn close_all_modals(&mut self) {
         self.settings_open = false;
+        self.help_open = false;
         self.properties_open = false;
         self.confirm_delete_note = None;
         self.rename_note_id = None;
@@ -222,10 +228,16 @@ impl UiState {
         self.wikilink_suggestions.clear();
     }
 
-    /// 打开设置/帮助弹窗（先关闭其它弹窗）。
+    /// 打开设置弹窗（先关闭其它弹窗）。
     pub(crate) fn open_settings(&mut self) {
         self.close_all_modals();
         self.settings_open = true;
+    }
+
+    /// 打开快捷键与帮助独立弹窗（先关闭其它弹窗）。
+    pub(crate) fn open_help(&mut self) {
+        self.close_all_modals();
+        self.help_open = true;
     }
 
     /// 打开命令面板（先关闭其它弹窗）。

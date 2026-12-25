@@ -95,6 +95,7 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
     let mut topbar_rename = false;
     let mut topbar_delete = false;
     let mut topbar_settings = false;
+    let mut topbar_help = false;
     let mut empty_new_note = false;
     let mut wikilink_target: Option<String> = None;
     let now = Instant::now();
@@ -232,7 +233,7 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
                                 }
                                 if widgets::menu_item(ui, &state.tokens, "帮助与快捷键").clicked()
                                 {
-                                    topbar_settings = true;
+                                    topbar_help = true;
                                     ui.close();
                                 }
                                 widgets::menu_separator(ui, &state.tokens);
@@ -418,6 +419,9 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
     if topbar_settings {
         state.open_settings();
     }
+    if topbar_help {
+        state.open_help();
+    }
 
     if state.has_modal() {
         egui::Popup::close_all(ctx);
@@ -431,6 +435,7 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
         Some(ModalKind::Rename) => super::notes_ui::render_rename_note(ctx, backend, state),
         Some(ModalKind::DeleteNote) => super::notes_ui::render_delete_confirm(ctx, backend, state),
         Some(ModalKind::Settings) => super::notes_ui::render_settings(ctx, backend, state),
+        Some(ModalKind::Help) => super::notes_ui::render_help(ctx, state),
         Some(ModalKind::OrphanCleanup) => {
             super::attachments::render_orphan_cleanup(ctx, backend, state)
         }

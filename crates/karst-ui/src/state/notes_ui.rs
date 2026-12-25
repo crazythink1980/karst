@@ -229,6 +229,7 @@ pub(crate) fn render_settings(ctx: &Context, backend: &Arc<dyn Backend>, state: 
     let mut close = false;
     let mut toggle = false;
     let mut open_trash = false;
+    let mut open_help = false;
     let response = widgets::modal_dialog(
         ctx,
         &tokens,
@@ -288,28 +289,18 @@ pub(crate) fn render_settings(ctx: &Context, backend: &Arc<dyn Backend>, state: 
                     open_trash = true;
                 }
             });
-
-            widgets::section_separator(ui, &tokens);
-            widgets::section_title(ui, &tokens, "快捷键与帮助");
-            ui.add_space(6.0);
-            for (key, description) in [
-                ("Ctrl/Cmd+N", "新建笔记"),
-                ("Ctrl/Cmd+S", "保存当前笔记"),
-                ("Ctrl/Cmd+P", "命令面板"),
-                ("Ctrl/Cmd+Shift+P", "笔记属性"),
-                ("Ctrl/Cmd+Shift+T", "切换主题"),
-                ("Ctrl/Cmd+Z", "撤销"),
-                ("Ctrl/Cmd+Shift+Z", "重做"),
-                ("Ctrl/Cmd+Y", "重做（备选）"),
-                ("Ctrl/Cmd+A", "全选"),
-                ("Shift+方向键", "扩展选区"),
-                ("F2", "重命名标题（侧栏选中优先）"),
-                ("Delete", "删除选中的笔记（侧栏焦点）"),
-                ("Ctrl/Cmd+Enter", "整表/整图/代码块源码编辑"),
-                ("双击", "进入表格单元格 / 代码块编辑"),
-            ] {
-                widgets::kbd_row(ui, &tokens, key, description);
-            }
+            widgets::setting_row(ui, &tokens, "快捷键", |ui| {
+                if widgets::button(
+                    ui,
+                    &tokens,
+                    "查看快捷键与帮助",
+                    widgets::ButtonVariant::Secondary,
+                )
+                .clicked()
+                {
+                    open_help = true;
+                }
+            });
 
             widgets::section_separator(ui, &tokens);
             widgets::section_title(ui, &tokens, "剪藏服务（M6 即将支持）");
@@ -369,6 +360,71 @@ pub(crate) fn render_settings(ctx: &Context, backend: &Arc<dyn Backend>, state: 
     }
     if response.close_requested || close {
         state.settings_open = false;
+        state.editor.request_focus();
+    }
+    if open_help {
+        state.open_help();
+    }
+}
+
+/// 快捷键与帮助独立弹窗。
+pub(crate) fn render_help(ctx: &Context, state: &mut UiState) {
+    if !state.help_open {
+        return;
+    }
+    let tokens = state.tokens.clone();
+    let mut close = false;
+    let response = widgets::modal_dialog(
+        ctx,
+        &tokens,
+        "karst_help",
+        "快捷键与帮助",
+        560.0,
+        true,
+        |ui| {
+            widgets::section_title(ui, &tokens, "笔记与文件");
+            ui.add_space(6.0);
+            for (key, description) in [
+                ("Ctrl/Cmd+N", "新建笔记"),
+                ("Ctrl/Cmd+S", "保存当前笔记"),
+                ("Ctrl/Cmd+P", "命令面板"),
+                ("Ctrl/Cmd+Shift+P", "笔记属性"),
+                ("Ctrl/Cmd+Shift+T", "切换主题"),
+            ] {
+                widgets::kbd_row(ui, &tokens, key, description);
+            }
+            widgets::section_separator(ui, &tokens);
+            widgets::section_title(ui, &tokens, "编辑与撤销");
+            ui.add_space(6.0);
+            for (key, description) in [
+                ("Ctrl/Cmd+Z", "撤销"),
+                ("Ctrl/Cmd+Shift+Z", "重做"),
+                ("Ctrl/Cmd+Y", "重做（备选）"),
+                ("Ctrl/Cmd+A", "全选"),
+                ("Shift+方向键", "扩展选区"),
+                ("F2", "重命名标题（侧栏选中优先）"),
+                ("Delete", "删除选中的笔记（侧栏焦点）"),
+            ] {
+                widgets::kbd_row(ui, &tokens, key, description);
+            }
+            widgets::section_separator(ui, &tokens);
+            widgets::section_title(ui, &tokens, "块编辑");
+            ui.add_space(6.0);
+            for (key, description) in [
+                ("Ctrl/Cmd+Enter", "整表/整图/代码块源码编辑"),
+                ("双击", "进入表格单元格 / 代码块编辑"),
+            ] {
+                widgets::kbd_row(ui, &tokens, key, description);
+            }
+        },
+        |ui| {
+            if widgets::button(ui, &tokens, "关闭", widgets::ButtonVariant::Secondary).clicked() {
+                close = true;
+            }
+        },
+    );
+    if response.close_requested || close {
+        state.help_open = false;
         state.editor.request_focus();
     }
 }

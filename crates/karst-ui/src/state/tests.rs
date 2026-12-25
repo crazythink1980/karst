@@ -3724,7 +3724,86 @@ fn settings_values_align_in_one_column() {
         "Vault 值应与笔记数量值左对齐: {texts:?}"
     );
     assert!(
-        (x_of("新建笔记") - value_x).abs() < 1.0,
-        "快捷键说明应与设置值左对齐: {texts:?}"
+        (x_of("尚未配置") - value_x).abs() < 1.0,
+        "剪藏占位值应与设置值左对齐: {texts:?}"
+    );
+}
+
+#[test]
+fn help_window_is_separate_from_settings() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+
+    state.open_settings();
+    assert!(state.settings_open && !state.help_open);
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend, &mut state);
+    });
+    let mut texts = Vec::new();
+    for clipped in &out.shapes {
+        collect_shape_texts_local(&clipped.shape, &mut texts);
+    }
+    out.drop_without_applying_deltas();
+    assert!(
+        !texts.iter().any(|t| t == "Ctrl/Cmd+N"),
+        "设置窗口不应再直接显示快捷键列表"
+    );
+
+    state.open_help();
+    assert!(
+        state.help_open && !state.settings_open,
+        "打开帮助应关闭设置"
+    );
+    for _ in 0..2 {
+        let warm = ctx.run_pass(egui::RawInput::default(), |ctx| {
+            render(ctx, &backend, &mut state);
+        });
+        warm.drop_without_applying_deltas();
+    }
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend, &mut state);
+    });
+    fn pos_of(shapes: &[egui::epaint::ClippedShape], target: &str) -> Option<f32> {
+        fn walk(shape: &egui::Shape, target: &str) -> Option<f32> {
+            match shape {
+                egui::Shape::Text(text) if text.galley.text() == target => Some(text.pos.x),
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| walk(s, target)),
+                _ => None,
+            }
+        }
+        shapes.iter().find_map(|c| walk(&c.shape, target))
+    }
+    let title = pos_of(&out.shapes, "快捷键与帮助");
+    let first = pos_of(&out.shapes, "Ctrl/Cmd+N");
+    assert!(
+        title.is_some() && first.is_some(),
+        "帮助窗口应显示快捷键列表"
+    );
+    let desc_x = pos_of(&out.shapes, "新建笔记").unwrap();
+    let desc_x2 = pos_of(&out.shapes, "保存当前笔记").unwrap();
+    assert!((desc_x - desc_x2).abs() < 1.0, "帮助窗口快捷键说明列应对齐");
+    out.drop_without_applying_deltas();
+
+    let escape = egui::Event::Key {
+        key: Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![escape],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert!(
+        !state.help_open && !state.settings_open,
+        "Esc 只关闭帮助窗口"
     );
 }

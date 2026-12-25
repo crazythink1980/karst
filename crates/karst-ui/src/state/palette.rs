@@ -18,6 +18,7 @@ enum PaletteAction {
     RenameNote,
     DeleteNote,
     Settings,
+    Help,
     Save,
     ToggleTheme,
     Undo,
@@ -49,11 +50,11 @@ fn palette_entries(state: &UiState) -> Vec<PaletteEntry> {
             "把当前笔记移入垃圾箱（需确认）",
             PaletteAction::DeleteNote,
         ),
-        ("设置", "打开设置与快捷键说明", PaletteAction::Settings),
+        ("设置", "打开外观与笔记设置", PaletteAction::Settings),
         (
             "帮助与快捷键",
             "查看已实现快捷键与帮助",
-            PaletteAction::Settings,
+            PaletteAction::Help,
         ),
         ("保存", "保存当前笔记", PaletteAction::Save),
         ("切换主题", "切换亮色/暗色主题", PaletteAction::ToggleTheme),
@@ -166,6 +167,9 @@ fn run_palette_action(
         }
         PaletteAction::Settings => {
             state.open_settings();
+        }
+        PaletteAction::Help => {
+            state.open_help();
         }
         PaletteAction::Save => match save_current_note(backend, state) {
             Ok(()) => {
