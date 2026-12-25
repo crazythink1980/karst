@@ -22,7 +22,7 @@ mod task;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use block::paint_block;
+pub(crate) use block::{paint_block, paint_selected_code_block};
 pub(crate) use callout::{CalloutPalette, callout_colors, paint_callout_chrome};
 pub(crate) use preedit::paint_preedit;
 pub use reveal::RevealState;

@@ -28,6 +28,11 @@ impl EditorView {
             (Some(id), Some((start, end))) => Some((id, start, end)),
             _ => None,
         };
+        let selected_code = self.selected_block.filter(|id| {
+            self.session.document().blocks.iter().any(|block| {
+                block.id == *id && matches!(block.kind, karst_core::BlockKind::CodeBlock { .. })
+            })
+        });
         let palette_changed = self.render_style_dirty || self.layout_palette != Some(palette);
         let pixels_per_point = ctx.pixels_per_point();
         let environment_changed = self.layout_width != Some(layout_width)
@@ -39,6 +44,7 @@ impl EditorView {
             self.layout_width = Some(layout_width);
             self.layout_pixels_per_point = Some(pixels_per_point);
             self.layout_active = active;
+            self.layout_selected_code = selected_code;
             self.layout_reveal = current_reveal;
             self.layout_palette = Some(palette);
             self.render_style_dirty = false;
@@ -50,6 +56,16 @@ impl EditorView {
             self.rendered_paints.clear();
             self.layout_palette = Some(palette);
             self.render_style_dirty = false;
+        }
+        if self.layout_selected_code != selected_code {
+            for id in [self.layout_selected_code, selected_code]
+                .into_iter()
+                .flatten()
+            {
+                self.layout_hashes.remove(&id);
+                self.rendered_paints.remove(&id);
+            }
+            self.layout_selected_code = selected_code;
         }
         if self.layout_active != active {
             // 活跃块切换：旧活跃块改为渲染、新活跃块改为源码，两者都需重排。
@@ -147,6 +163,20 @@ impl EditorView {
                     self.layout_cache.remove_layout_deferred(id);
                     self.layout_cache
                         .ensure_block_layout(block, width, &style, &measurer);
+                } else if self.layout_selected_code == Some(block.id) {
+                    // 选中的代码块：在代码上下各加一行围栏（```lang / ```）高度。
+                    self.layout_cache.remove_layout_deferred(id);
+                    self.layout_cache
+                        .ensure_block_layout(block, width, &style, &measurer);
+                    if let Some(mut layout) = self.layout_cache.block_layout(id).cloned() {
+                        let fence_h = style.line_height;
+                        for line in &mut layout.lines {
+                            line.y += fence_h;
+                        }
+                        layout.height += fence_h * 2.0;
+                        self.layout_cache.set_block_layout_deferred(id, layout);
+                    }
+                    self.rendered_paints.remove(&id);
                 } else if block.kind.is_image() {
                     // 图片块：按纹理/占位计算布局，绘制阶段自绘纹理或占位卡片。
                     let (url, _) = image::block_image_data(block).unwrap_or_default();

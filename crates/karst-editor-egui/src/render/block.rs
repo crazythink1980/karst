@@ -1,6 +1,6 @@
 //! 草稿/源码模式下的单个块绘制。
 
-use egui::{FontId, Painter, Pos2, Rect, Stroke};
+use egui::{Align2, FontId, Painter, Pos2, Rect, Stroke};
 use karst_core::{Block, BlockKind};
 use karst_editor::{BlockLayout, Style};
 
@@ -166,4 +166,68 @@ pub(crate) fn paint_block(
             }
         }
     }
+}
+
+/// 选中代码块：渲染围栏源码（前 ``` 与后 ```）并保留代码高亮/背景，
+/// 顶部语言字段由 `code_edit` 覆盖编辑。
+pub(crate) fn paint_selected_code_block(
+    painter: &Painter,
+    block: &Block,
+    layout: &BlockLayout,
+    pos: Pos2,
+    style: &Style,
+    colors: RenderColors,
+) {
+    let ctx = painter.ctx();
+    let x_off = text_offset_x(block);
+    let avail_w = layout.width.max(1.0);
+    let total_w = avail_w + x_off;
+    let line_h = style.line_height;
+    let content_h = (layout.height - style.paragraph_gap).max(line_h * 2.0);
+    let bg = Rect::from_min_size(pos, egui::vec2(total_w, content_h));
+    painter.rect_filled(bg, colors.code_radius, colors.code_bg);
+
+    let fence_font = FontId::monospace(style.code_font_size);
+    let fence_x = pos.x + x_off;
+    painter.text(
+        egui::pos2(fence_x, pos.y + line_h * 0.5),
+        Align2::LEFT_CENTER,
+        "```",
+        fence_font.clone(),
+        colors.text_secondary,
+    );
+    if !block.text.is_empty() {
+        let (font_id, code_line_h) = font_and_line_height(block, style);
+        let lang = match &block.kind {
+            BlockKind::CodeBlock { lang } => lang.as_deref(),
+            _ => None,
+        };
+        let galley = highlighted_code_galley(
+            ctx,
+            &block.text,
+            lang,
+            font_id,
+            code_line_h,
+            avail_w,
+            colors.text,
+            colors.accent,
+            colors.warning,
+            colors.text_secondary,
+        );
+        painter.galley(egui::pos2(fence_x, pos.y + line_h), galley, colors.text);
+    }
+    let bottom_y = pos.y + content_h - line_h;
+    painter.text(
+        egui::pos2(fence_x, bottom_y + line_h * 0.5),
+        Align2::LEFT_CENTER,
+        "```",
+        fence_font,
+        colors.text_secondary,
+    );
+    painter.rect_stroke(
+        Rect::from_min_size(pos, egui::vec2(total_w, content_h)),
+        colors.code_radius,
+        Stroke::new(1.5, colors.accent),
+        egui::StrokeKind::Inside,
+    );
 }

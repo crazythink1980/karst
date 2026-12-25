@@ -3893,3 +3893,335 @@ fn code_block_creation_at_end_appends_paragraph_and_keeps_cursor_in_code() {
         "创建代码块后光标应留在代码块内"
     );
 }
+
+#[test]
+fn clicking_code_block_selects_block_with_fences_no_caret() {
+    let mut v = view(vec![
+        para(1, "intro"),
+        Block {
+            id: BlockId(2),
+            kind: BlockKind::CodeBlock {
+                lang: Some("rust".to_owned()),
+            },
+            text: "fn main() {}".to_owned(),
+        },
+    ]);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(500.0, 400.0));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    let top2 = v.layout_cache.block_top(BlockId(2)).unwrap();
+    let pos = pos2(60.0, top2 + 12.0);
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert_eq!(v.selected_block, Some(BlockId(2)), "单击代码块应整块选中");
+    assert_eq!(v.source_block_id(), None, "选中态不应进入源码光标编辑");
+    let texts = frame_texts(&ctx, &mut v, rect);
+    assert!(
+        texts.iter().any(|text| text == "```"),
+        "选中代码块应揭示围栏源码: {texts:?}"
+    );
+    assert!(
+        v.caret_screen_rect().is_none(),
+        "整块选中代码块不应显示光标"
+    );
+    assert_eq!(
+        v.code_lang_edit.as_ref().map(|edit| edit.buffer.as_str()),
+        Some("rust"),
+        "选中代码块应初始化语言编辑缓冲"
+    );
+}
+
+#[test]
+fn code_lang_editor_commits_enter_and_updates_language() {
+    let mut v = view(vec![Block {
+        id: BlockId(1),
+        kind: BlockKind::CodeBlock {
+            lang: Some("rust".to_owned()),
+        },
+        text: "fn main() {}".to_owned(),
+    }]);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(500.0, 300.0));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    let top = v.layout_cache.block_top(BlockId(1)).unwrap();
+    let pos = pos2(60.0, top + 12.0);
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert_eq!(v.selected_block, Some(BlockId(1)));
+    let editor_id = egui::Id::unique(("karst_code_lang_editor", 1));
+    ctx.memory_mut(|m| m.request_focus(editor_id));
+    // 模拟语言字段被聚焦并输入了新语言。
+    v.code_lang_edit.as_mut().unwrap().buffer = "python".to_owned();
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    let _ = frame_texts(&ctx, &mut v, rect);
+    assert_eq!(
+        v.document().blocks[0].kind,
+        BlockKind::CodeBlock {
+            lang: Some("python".to_owned())
+        }
+    );
+}
+
+#[test]
+fn clicking_code_language_field_focuses_language_editor() {
+    let mut v = view(vec![Block {
+        id: BlockId(1),
+        kind: BlockKind::CodeBlock {
+            lang: Some("rust".to_owned()),
+        },
+        text: "fn main() {}".to_owned(),
+    }]);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(500.0, 300.0));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    let top = v.layout_cache.block_top(BlockId(1)).unwrap();
+    let select_pos = pos2(50.0, top + 12.0);
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![
+            egui::Event::PointerMoved(select_pos),
+            egui::Event::PointerButton {
+                pos: select_pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::PointerButton {
+            pos: select_pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert_eq!(v.selected_block, Some(BlockId(1)));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    let lang_pos = pos2(75.0, top + 8.0);
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![
+            egui::Event::PointerMoved(lang_pos),
+            egui::Event::PointerButton {
+                pos: lang_pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::PointerButton {
+            pos: lang_pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    let lang_id = egui::Id::unique(("karst_code_lang_editor", 1));
+    assert_eq!(
+        ctx.memory(|m| m.focused()),
+        Some(lang_id),
+        "点击语言字段应聚焦代码块语言编辑器"
+    );
+}
+
+#[test]
+fn selected_code_block_markdown_delete_and_paste_replace() {
+    let mut v = view(vec![Block {
+        id: BlockId(1),
+        kind: BlockKind::CodeBlock {
+            lang: Some("rust".to_owned()),
+        },
+        text: "fn main() {}".to_owned(),
+    }]);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(500.0, 300.0));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    let top = v.layout_cache.block_top(BlockId(1)).unwrap();
+    let pos = pos2(50.0, top + 12.0);
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert_eq!(v.selected_block, Some(BlockId(1)));
+    assert_eq!(
+        v.selected_block_markdown().as_deref(),
+        Some("```rust\nfn main() {}\n```"),
+        "选中代码块应复制为完整围栏源码"
+    );
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::Paste("```python\nprint(1)\n```".to_owned())],
+    );
+    let blocks = &v.document().blocks;
+    assert_eq!(
+        blocks[0].kind,
+        BlockKind::CodeBlock {
+            lang: Some("python".to_owned())
+        }
+    );
+    assert_eq!(blocks[0].text, "print(1)");
+    assert_eq!(blocks.len(), 2, "文件末尾粘贴代码块后应补空段落");
+    assert_eq!(blocks[1].kind, BlockKind::Paragraph);
+
+    // 再选中代码块并删除整块，撤销可恢复（新 ctx 避免与上一次点击形成双击）。
+    let ctx = egui::Context::default();
+    let top = v.layout_cache.block_top(BlockId(1)).unwrap_or(0.0);
+    let pos = pos2(50.0, top + 12.0);
+    let _ = frame_texts(&ctx, &mut v, rect);
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert_eq!(v.selected_block, Some(BlockId(1)));
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::Key {
+            key: egui::Key::Delete,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert!(!v.document().blocks.iter().any(|b| b.id == BlockId(1)));
+    v.undo().unwrap();
+    assert!(v.document().blocks.iter().any(|b| b.id == BlockId(1)));
+}
+
+#[test]
+fn double_click_code_block_enters_code_editing() {
+    let mut v = view(vec![Block {
+        id: BlockId(1),
+        kind: BlockKind::CodeBlock {
+            lang: Some("rust".to_owned()),
+        },
+        text: "fn main() {}".to_owned(),
+    }]);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(500.0, 300.0));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    let top = v.layout_cache.block_top(BlockId(1)).unwrap();
+    double_click_at(&ctx, &mut v, rect, pos2(50.0, top + 12.0));
+    assert_eq!(v.selected_block, None, "双击后应进入代码内容编辑");
+    assert_eq!(
+        v.source_block_id(),
+        Some(BlockId(1)),
+        "代码块编辑态应显示源码/光标"
+    );
+}

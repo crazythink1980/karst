@@ -18,6 +18,7 @@ use crate::render::RenderStyle;
 use crate::render::RevealState;
 use crate::rendered::{RenderPalette, RenderedPaint};
 
+mod code_edit;
 mod cursor;
 mod edit;
 mod hit_test;
@@ -120,8 +121,20 @@ pub struct EditorView {
     pending_table_cell_move: Option<(BlockId, usize, usize)>,
     /// 图片块整块源码编辑态（点击图片只选中；Ctrl/Cmd+Enter 进入源码）。
     image_source: Option<BlockId>,
-    /// 整块选中态（表格/图片）：单点选中整块、不显示光标，支持 Delete/复制/粘贴。
+    /// 整块选中态（表格/图片/代码块）：单点选中整块、不显示光标，支持 Delete/复制/粘贴。
     selected_block: Option<BlockId>,
+    /// 选中的代码块顶部围栏语言编辑缓冲。
+    code_lang_edit: Option<code_edit::CodeLangEdit>,
+    /// 上一次为选中代码块绘制围栏而重排的块（用于选中切换时失效布局缓存）。
+    layout_selected_code: Option<BlockId>,
+}
+
+/// 可整块选中的非文本块类型（表格、图片、代码块）。
+pub(crate) fn is_selectable_block(kind: &BlockKind) -> bool {
+    matches!(
+        kind,
+        BlockKind::Table | BlockKind::Image { .. } | BlockKind::CodeBlock { .. }
+    )
 }
 
 impl EditorView {
@@ -175,6 +188,8 @@ impl EditorView {
             pending_table_cell_move: None,
             image_source: None,
             selected_block: None,
+            code_lang_edit: None,
+            layout_selected_code: None,
         }
     }
 
@@ -500,6 +515,12 @@ impl EditorView {
             }
             return (self.image_source == Some(cursor.block)).then_some(cursor.block);
         }
+        if self.selected_block == Some(cursor.block)
+            && matches!(block.kind, BlockKind::CodeBlock { .. })
+        {
+            // 代码块整块选中时显示带围栏的选中态，不进入源码光标编辑。
+            return None;
+        }
         match &block.kind {
             // 代码块/分隔线保留源码模式；行内块一律渲染 + 灰色揭示（M2.5 Bear 规则）。
             kind if kind.is_source_render() => Some(cursor.block),
@@ -545,7 +566,7 @@ impl EditorView {
         if let Some(id) = self.selected_block
             && !self
                 .block_by_id(id)
-                .is_some_and(|b| b.kind.is_table() || b.kind.is_image())
+                .is_some_and(|b| is_selectable_block(&b.kind))
         {
             self.selected_block = None;
         }

@@ -171,6 +171,22 @@ impl EditorView {
                                     self.enter_table_source_mode(id);
                                 } else if self.block_by_id(id).is_some_and(|b| b.kind.is_image()) {
                                     self.image_source = Some(id);
+                                } else if self
+                                    .block_by_id(id)
+                                    .is_some_and(|b| matches!(b.kind, BlockKind::CodeBlock { .. }))
+                                {
+                                    // 代码块：退出整块选中，光标落到代码末尾进入编辑。
+                                    let len = self
+                                        .block_by_id(id)
+                                        .map(|b| b.text.chars().count())
+                                        .unwrap_or(0);
+                                    self.session.set_cursor(EditorSelectionSnapshot {
+                                        cursor: Some(karst_core::Cursor {
+                                            block: id,
+                                            offset: len,
+                                        }),
+                                        selection: None,
+                                    });
                                 }
                                 self.editor_focus_after_block_selection();
                             }

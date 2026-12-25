@@ -92,6 +92,7 @@ impl EditorView {
             blocks.get(idx + 1).map(|b| b.id)
         };
         self.selected_block = None;
+        self.code_lang_edit = None;
         self.table_edit_source = None;
         self.image_source = None;
         let changed = self.apply_and_report(vec![Command::DeleteBlock { block: id }]);
@@ -168,6 +169,7 @@ impl EditorView {
             .map(|block| block.text.chars().count())
             .unwrap_or(0);
         self.selected_block = None;
+        self.code_lang_edit = None;
         self.table_edit_source = None;
         self.image_source = None;
         let changed = self.apply_and_report(cmds);

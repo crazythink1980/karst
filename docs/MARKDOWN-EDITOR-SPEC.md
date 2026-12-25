@@ -99,7 +99,7 @@
 
 - **数据模型**：`BlockKind::CodeBlock { lang: Option<String> }`；`text` 可含 `\n`。
 - **渲染**：`code_bg` 背景，`radius-md`，等宽 `mono_size`，内边距 `space-3`。M5 已实现轻量语法高亮（`render/code_highlight.rs`：注释/字符串/数字/关键字着色，支持 Rust/Python/JS/TS/JSON/Shell/C-like，未知语言走通用规则；离线不引入 `syntect`）。
-- **编辑**：光标进入显示源码（含围栏）；Enter 插入 `\n`；退出方式：末尾两次 Enter 后第二次生成空 Paragraph。
+- **整块选中（2026-12-25）**：单击代码块选中整块（不显示光标），选中时在代码上下**揭示围栏源码** ` ```lang ` / ` ``` `，语言字段可直接点击编辑（Enter/失焦提交，Esc 取消；清空表示无语言）；双击代码块（或选中后 `Ctrl/Cmd+Enter`）进入代码内容编辑；选中态支持 `Delete`/`Backspace` 删除整块、`Ctrl/Cmd+C/X` 复制/剪切 Markdown 围栏源码、`Ctrl/Cmd+V` 替换粘贴。代码内容编辑时 Enter 插入 `\n`。
 
 ### 3.6 引用（Blockquote）
 

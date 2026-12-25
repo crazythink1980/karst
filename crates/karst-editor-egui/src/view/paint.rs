@@ -10,6 +10,25 @@ use crate::rendered::{self, RenderPalette, RenderedPaint};
 use super::{EditorView, EditorViewOutput};
 
 impl EditorView {
+    fn render_colors(&self) -> render::RenderColors {
+        render::RenderColors {
+            text: self.render_style.text_primary,
+            text_secondary: self.render_style.text_secondary,
+            code_bg: self.render_style.code_bg,
+            quote: self.render_style.accent,
+            divider: self.render_style.border_subtle,
+            code_radius: self.render_style.radius_md,
+            accent: self.render_style.accent,
+            accent_weak: self.render_style.accent_weak,
+            warning: self.render_style.warning,
+            warning_bg: self.render_style.warning_bg,
+            error: self.render_style.error,
+            error_weak: self.render_style.error_weak,
+            border: self.render_style.border,
+            bg_content: self.render_style.bg_content,
+        }
+    }
+
     /// 在 `ScrollArea` 闭包内绘制内容并处理点击定位。
     pub(crate) fn paint_contents(
         &mut self,
@@ -21,6 +40,7 @@ impl EditorView {
     ) {
         let scroll_y = viewport.min.y;
         self.scroll_y = scroll_y;
+        let selected_before = self.selected_block;
         let palette = RenderPalette::from_render_style(&self.render_style);
         self.sync_table_edit_mode();
         let active_before = self.source_block_id();
@@ -146,7 +166,7 @@ impl EditorView {
                             .is_some_and(|block| block.kind.is_text_container());
                         let block_element = self
                             .block_by_id(c.block)
-                            .is_some_and(|block| block.kind.is_table() || block.kind.is_image());
+                            .is_some_and(|block| super::is_selectable_block(&block.kind));
                         // 表格/图片的单击优先级最高：无论之前是否处于源码态，都退出源码
                         // 并选中整个块（双击才进入表格单元格编辑 / 图片保持选中）。
                         if block_element && response.clicked() && !response.double_clicked() {
@@ -213,6 +233,19 @@ impl EditorView {
                                     let _ = self.begin_table_cell_edit(c.block, row, col);
                                     output.cursor_moved = true;
                                 }
+                            } else if self.block_by_id(c.block).is_some_and(|block| {
+                                matches!(block.kind, BlockKind::CodeBlock { .. })
+                            }) {
+                                // 代码块双击：退出整块选中，进入代码内容编辑（光标跟随点击位置）。
+                                self.selected_block = None;
+                                let snapshot = EditorSelectionSnapshot {
+                                    cursor: Some(c),
+                                    selection: None,
+                                };
+                                if self.session.cursor() != &snapshot {
+                                    self.session.set_cursor(snapshot);
+                                }
+                                output.cursor_moved = true;
                             }
                         } else if response.dragged()
                             && let Some(anchor) = self.pointer_anchor
@@ -309,9 +342,9 @@ impl EditorView {
                             self.pointer_anchor = None;
                             self.pending_click_wikilink = None;
                             self.pending_click_footnote = None;
-                            let selectable = self.block_by_id(c.block).is_some_and(|block| {
-                                block.kind.is_table() || block.kind.is_image()
-                            });
+                            let selectable = self
+                                .block_by_id(c.block)
+                                .is_some_and(|block| super::is_selectable_block(&block.kind));
                             // 整块选中不改变布局，不锁手势；否则双击的第二次
                             // release 会被 pointer_gesture_consumed 拦住。
                             if !selectable {
@@ -375,11 +408,16 @@ impl EditorView {
             self.table_edit_source = None;
         }
         self.sync_table_edit_mode();
+        self.sync_code_lang_edit(output);
 
         // 焦点或光标块变化后只需重排受影响的块（仅点击/聚焦变化时发生）。
         let active = self.source_block_id();
         let reveal = self.reveal_state();
-        if active != active_before || reveal != reveal_before || output.doc_changed {
+        if active != active_before
+            || reveal != reveal_before
+            || output.doc_changed
+            || self.selected_block != selected_before
+        {
             self.refresh_layout(ui.ctx(), layout_viewport, active, palette, reveal);
         }
         self.refresh_document_caches();
@@ -412,7 +450,17 @@ impl EditorView {
             };
             let pos = egui::pos2(text_left, content_rect.top() + top);
             let marker = self.cached_list_markers.get(&id).map(String::as_str);
-            if Some(id) == active {
+            if self.selected_block == Some(id) && matches!(block.kind, BlockKind::CodeBlock { .. })
+            {
+                render::paint_selected_code_block(
+                    ui.painter(),
+                    block,
+                    layout,
+                    pos,
+                    &self.style,
+                    self.render_colors(),
+                );
+            } else if Some(id) == active {
                 render::paint_block(
                     ui.painter(),
                     block,
@@ -492,6 +540,9 @@ impl EditorView {
                 );
             }
         }
+
+        // 选中代码块的语言围栏编辑器（块绘制之后）。
+        self.paint_code_lang_editor(ui, content_rect, text_left, output);
 
         // 表格单元格内联编辑器覆盖在网格之上（在块绘制之后、选区/光标之前）。
         self.paint_table_cell_editor(ui, content_rect, text_left, output);
