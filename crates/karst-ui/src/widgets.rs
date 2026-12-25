@@ -5,8 +5,8 @@
 use std::time::Instant;
 
 use egui::{
-    Align2, Button, Color32, Context, CornerRadius, FontFamily, Frame, Id, Margin, Order, Rect,
-    RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+    Align, Align2, Button, Color32, Context, CornerRadius, FontFamily, FontId, Frame, Id, Layout,
+    Margin, Order, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
 
 use crate::design::DesignTokens;
@@ -38,7 +38,7 @@ pub fn button(
             Stroke::new(1.0, c.border),
         ),
         ButtonVariant::Ghost => (Color32::TRANSPARENT, c.text_primary, Stroke::NONE),
-        ButtonVariant::Danger => (c.error, Color32::WHITE, Stroke::NONE),
+        ButtonVariant::Danger => (c.danger, Color32::WHITE, Stroke::NONE),
     };
     let mut text_widget = RichText::new(label).color(text);
     if variant == ButtonVariant::Primary {
@@ -49,6 +49,38 @@ pub fn button(
         .stroke(stroke)
         .corner_radius(tokens.radius.sm);
     ui.add(button)
+}
+
+/// 固定最小尺寸的按钮（小尺寸工具栏/侧栏操作使用）。
+pub fn button_sized(
+    ui: &mut Ui,
+    tokens: &DesignTokens,
+    label: &str,
+    variant: ButtonVariant,
+    min_size: egui::Vec2,
+) -> egui::Response {
+    let c = &tokens.colors;
+    let (bg, text, stroke) = match variant {
+        ButtonVariant::Primary => (c.accent, Color32::WHITE, Stroke::NONE),
+        ButtonVariant::Secondary => (
+            Color32::TRANSPARENT,
+            c.text_primary,
+            Stroke::new(1.0, c.border),
+        ),
+        ButtonVariant::Ghost => (Color32::TRANSPARENT, c.text_primary, Stroke::NONE),
+        ButtonVariant::Danger => (c.danger, Color32::WHITE, Stroke::NONE),
+    };
+    let mut text_widget = RichText::new(label).color(text);
+    if variant == ButtonVariant::Primary {
+        text_widget = text_widget.family(FontFamily::Name(crate::STRONG_FONT_FAMILY.into()));
+    }
+    ui.add(
+        Button::new(text_widget)
+            .fill(bg)
+            .stroke(stroke)
+            .corner_radius(tokens.radius.sm)
+            .min_size(min_size),
+    )
 }
 
 /// 卡片容器：实色内容背景 + 细边框 + radius-md。
@@ -278,10 +310,117 @@ pub enum ConflictChoice {
 /// 弹出菜单统一外观（上下文菜单/顶栏菜单）。
 pub fn menu_frame(tokens: &DesignTokens) -> Frame {
     Frame::NONE
-        .fill(tokens.colors.bg_content)
+        .fill(tokens.colors.bg_surface)
         .stroke(Stroke::new(1.0, tokens.colors.border))
         .corner_radius(tokens.radius.md)
-        .inner_margin(tokens.spacing.xs)
+        .inner_margin(Margin::symmetric(6, 6))
+}
+
+/// 菜单项：固定 32px 高、hover 圆角背景、token 化文字。
+pub fn menu_item(ui: &mut Ui, tokens: &DesignTokens, label: &str) -> egui::Response {
+    let width = ui.available_width().max(180.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
+    let fill = if response.is_pointer_button_down_on() {
+        tokens.colors.bg_selected
+    } else if response.hovered() {
+        tokens.colors.bg_hover
+    } else {
+        Color32::TRANSPARENT
+    };
+    if fill != Color32::TRANSPARENT {
+        ui.painter().rect_filled(rect, tokens.radius.sm, fill);
+    }
+    ui.painter().text(
+        pos2(rect.left() + 10.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(13.0),
+        tokens.colors.text_primary,
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// 菜单分组分隔线。
+pub fn menu_separator(ui: &mut Ui, tokens: &DesignTokens) {
+    ui.add_space(4.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter()
+        .rect_filled(rect, 0.0, tokens.colors.border_subtle);
+    ui.add_space(4.0);
+}
+
+/// 设置区标题（12px secondary/600）。
+pub fn section_title(ui: &mut Ui, tokens: &DesignTokens, title: &str) {
+    ui.label(
+        RichText::new(title)
+            .size(12.0)
+            .strong()
+            .color(tokens.colors.text_secondary),
+    );
+}
+
+/// 设置分区之间的细分隔线。
+pub fn section_separator(ui: &mut Ui, tokens: &DesignTokens) {
+    ui.add_space(12.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter()
+        .rect_filled(rect, 0.0, tokens.colors.border_subtle);
+    ui.add_space(12.0);
+}
+
+/// 设置行：左侧固定 label 列，右侧控件。
+pub fn setting_row<R>(
+    ui: &mut Ui,
+    tokens: &DesignTokens,
+    label: &str,
+    add_control: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    ui.horizontal_top(|ui| {
+        ui.allocate_ui_with_layout(
+            vec2(96.0, 28.0),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.label(
+                    RichText::new(label)
+                        .size(13.0)
+                        .color(tokens.colors.text_secondary),
+                );
+            },
+        );
+        add_control(ui)
+    })
+    .inner
+}
+
+/// 快捷键行：左列固定 120px 键帽，右列说明。
+pub fn kbd_row(ui: &mut Ui, tokens: &DesignTokens, key: &str, description: &str) {
+    ui.horizontal(|ui| {
+        ui.allocate_ui_with_layout(
+            vec2(120.0, 24.0),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                Frame::NONE
+                    .fill(tokens.colors.bg_hover)
+                    .stroke(Stroke::new(1.0, tokens.colors.border))
+                    .corner_radius(4.0)
+                    .inner_margin(Margin::symmetric(6, 2))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(key)
+                                .monospace()
+                                .size(11.0)
+                                .color(tokens.colors.text_secondary),
+                        );
+                    });
+            },
+        );
+        ui.label(
+            RichText::new(description)
+                .size(13.0)
+                .color(tokens.colors.text_secondary),
+        );
+    });
+    ui.add_space(4.0);
 }
 
 /// 空状态：居中图标 + 标题 + 副标题。
@@ -326,30 +465,139 @@ pub fn loading_three_dots(ui: &mut Ui, tokens: &DesignTokens, time: f32) {
     ui.ctx().request_repaint();
 }
 
-/// 基础 Modal：居中 `egui::Window`，内容由调用方提供。
-pub fn modal(
+/// 模态弹窗关闭请求（X / 遮罩 / Esc）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ModalDialogResponse {
+    pub close_requested: bool,
+}
+
+/// 统一模态框：`egui::Modal` 全屏遮罩 + header/body/footer 三段结构。
+///
+/// - `dismissible=true`：header 右上角显示 28px X，点击遮罩或 Esc 关闭；
+/// - `dismissible=false`：确认类弹窗不提供 X，遮罩/Esc 不关闭，必须明确点击 footer 按钮；
+/// - body 固定最大高度内滚动，footer 固定且按钮右对齐；
+/// - 宽度由调用方按规范传入（设置 580 / 属性 480 / 删除 420）。
+#[allow(clippy::too_many_arguments)]
+pub fn modal_dialog(
     ctx: &Context,
     tokens: &DesignTokens,
     id: impl std::hash::Hash + std::fmt::Debug,
     title: &str,
-    content: impl FnOnce(&mut Ui),
-) -> Option<egui::InnerResponse<Option<()>>> {
-    egui::Window::new(title)
-        .id(Id::unique(id))
-        .collapsible(false)
-        .resizable(false)
-        .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+    width: f32,
+    dismissible: bool,
+    body: impl FnOnce(&mut Ui),
+    footer: impl FnOnce(&mut Ui),
+) -> ModalDialogResponse {
+    let mut close_button_clicked = false;
+    let screen_height = ctx.content_rect().height();
+    let max_total = (screen_height * 0.75).min(640.0);
+    let body_max = (max_total - 48.0 - 56.0 - 40.0).max(80.0);
+    let modal = egui::Modal::new(Id::unique(id))
+        .backdrop_color(tokens.colors.backdrop)
         .frame(
             Frame::NONE
                 .fill(tokens.colors.bg_content)
                 .stroke(Stroke::new(1.0, tokens.colors.border))
-                .corner_radius(tokens.radius.lg)
-                .inner_margin(tokens.spacing.lg),
+                .corner_radius(tokens.radius.lg),
         )
         .show(ctx, |ui| {
-            ui.set_min_width(320.0);
-            content(ui);
-        })
+            ui.set_width(width);
+            ui.set_max_width(width);
+
+            // Header：左对齐标题 + 右侧 28px 关闭按钮；无大灰条。
+            let header = Frame::NONE
+                .inner_margin(Margin {
+                    left: 20,
+                    right: 20,
+                    top: 0,
+                    bottom: 0,
+                })
+                .show(ui, |ui| {
+                    ui.allocate_ui_with_layout(
+                        vec2(ui.available_width(), 48.0),
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
+                            ui.label(
+                                RichText::new(title)
+                                    .size(17.0)
+                                    .strong()
+                                    .color(tokens.colors.text_primary),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if dismissible
+                                    && crate::icons::icon_button_sized(
+                                        ui,
+                                        tokens,
+                                        Icon::Close,
+                                        "关闭",
+                                        tokens.colors.bg_content,
+                                        28.0,
+                                    )
+                                    .clicked()
+                                {
+                                    close_button_clicked = true;
+                                }
+                            });
+                        },
+                    );
+                });
+            let header_rect = header.response.rect;
+            ui.painter().line_segment(
+                [header_rect.left_bottom(), header_rect.right_bottom()],
+                Stroke::new(1.0, tokens.colors.border_subtle),
+            );
+
+            // Body：固定 20px 内边距，内容超出时内部滚动。
+            Frame::NONE
+                .inner_margin(Margin::symmetric(20, 20))
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(body_max)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            body(ui);
+                        });
+                });
+
+            // Footer：固定 56px 高，按钮右对齐（Secondary / Primary / Danger）。
+            let footer_resp = Frame::NONE
+                .inner_margin(Margin {
+                    left: 20,
+                    right: 20,
+                    top: 0,
+                    bottom: 0,
+                })
+                .show(ui, |ui| {
+                    ui.allocate_ui_with_layout(
+                        vec2(ui.available_width(), 56.0),
+                        Layout::right_to_left(Align::Center),
+                        |ui| {
+                            ui.horizontal(|ui| {
+                                footer(ui);
+                            });
+                        },
+                    );
+                });
+            let footer_rect = footer_resp.response.rect;
+            ui.painter().line_segment(
+                [footer_rect.left_top(), footer_rect.right_top()],
+                Stroke::new(1.0, tokens.colors.border_subtle),
+            );
+        });
+
+    let close_requested = if dismissible {
+        // 以弹窗内容矩形为界判断遮罩点击，避免下层 UI 先截获指针时丢失关闭请求。
+        let clicked_outside = ctx.input(|i| {
+            i.pointer.any_click()
+                && i.pointer
+                    .interact_pos()
+                    .is_some_and(|pos| !modal.response.rect.contains(pos))
+        });
+        close_button_clicked || clicked_outside || modal.should_close()
+    } else {
+        close_button_clicked
+    };
+    ModalDialogResponse { close_requested }
 }
 
 #[cfg(test)]

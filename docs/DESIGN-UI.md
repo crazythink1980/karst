@@ -344,9 +344,11 @@ impl Theme {
 - 设置弹窗为上一轮提前实现的 M5.5b 内容，本轮冻结不扩展。
 
 **M5.5b（2026-12-25 完成）**：
+- 模态状态机与遮罩：同一时刻只允许一个弹窗（`ModalKind`：设置/属性/删除确认/重命名/孤儿附件/命令面板）；所有打开入口先 `close_all_modals`，打开弹窗时关闭顶栏/右键菜单（`Popup::close_all`）；统一 `egui::Modal` 全屏遮罩（亮 `rgba(0,0,0,0.32)`、暗 `rgba(0,0,0,0.55)`）拦截指针；模态打开时主界面快捷键全部失效，背景控件清除焦点，编辑器 `set_input_suspended`；可关闭弹窗支持 X/遮罩/Esc，删除确认与孤儿清理必须明确点击取消/确认。
+- 统一弹窗结构：header 48px 左对齐 17px/600 标题 + 28px X（无大灰条，底部 1px border.subtle）；body 20px 内边距并在 `min(75vh,640px)` 内滚动；footer 56px 固定、按钮右对齐（Secondary/Primary/Danger）；宽度规范：设置 580、属性 480、删除确认 420、重命名 460、命令面板 560。
 - 顶栏 SaveStatus：`SaveState::{Saved, Unsaved, Saving, Error, Conflict}`（无 Idle；无当前笔记时不显示；冲突覆盖）；writer 异步保存成功发出 `BackendEvent::Saved`，`SaveFailed` 保留错误状态。
-- 设置与帮助弹窗：限高 `ScrollArea` 滚动内容并固定底部“关闭”按钮，支持 Esc 关闭；`widgets::card` 分组（外观 / 笔记与保存 / 快捷键与帮助 / 剪藏 M6 只读占位 / AI M7 只读占位），复制 Token 按钮禁用，不暴露未实现配置；顶栏菜单与命令面板增加“帮助与快捷键”入口。
-- 上下文菜单：`egui::Popup::context_menu` + `widgets::menu_frame` + `widgets::button`；笔记行加入“在文件管理器中显示”（`NoteStore::reveal_note_in_file_manager`，Linux `xdg-open` 打开所在目录）。
-- 空/加载/错误：初始 `pending_open` 展示 loading + 文案；无当前笔记展示中央空态与新建 CTA；Toast 改为队列（最多 5 条，顺序显示，3 秒淡出）；持久错误 banner 保留。
+- 设置与帮助弹窗：统一 header/body/footer，内容在限高 body 内滚动，footer 右对齐“关闭”Secondary；平铺设置行（外观 / 笔记与保存 / 快捷键两列 kbd 键帽 / 剪藏 M6 只读占位 / AI M7 只读占位），删除重复的保存状态行，复制 Token 按钮禁用，不暴露未实现配置；顶栏菜单与命令面板增加“帮助与快捷键”入口。
+- 上下文菜单：`egui::Popup::context_menu` + `widgets::menu_frame` + `widgets::menu_item`（210px 宽、32px 项高、hover 圆角、分组分隔线）；顶栏下拉菜单同样 token 化；笔记行加入“在文件管理器中显示”（`NoteStore::reveal_note_in_file_manager`，Linux `xdg-open` 打开所在目录）。
+- 空/加载/错误：初始 `pending_open` 展示 loading + 文案；无当前笔记展示中央空态与新建 CTA；Toast 改为队列（最多 5 条，顺序显示，3 秒淡出）；持久错误 banner 保留；侧栏“+ 新建”改为 32px Ghost 按钮放“笔记”分组标题右侧；顶栏“已保存”12px secondary；亮/暗分割线统一 rgba(0,0,0,0.07)/rgba(255,255,255,0.08)。
 - 自动化：UI 保存状态/Toast 队列/设置与空态渲染测试；App 异步 `Saved` 事件、`CreateNote` 故障注入回滚、删除保留附件、索引创建/更新/删除命中测试。
 - 手工验收清单见 [M5.5b-ACCEPTANCE.md](M5.5b-ACCEPTANCE.md)（Fedora GNOME Wayland smoke 与 xdg-open 仍需人工确认）。

@@ -70,6 +70,13 @@ pub(crate) fn truncate_to_width(
     result
 }
 
+/// 本地可读时间（属性弹窗只读时间字段）：`YYYY-MM-DD HH:MM`。
+pub(crate) fn format_local_datetime(dt: &chrono::DateTime<chrono::Utc>) -> String {
+    dt.with_timezone(&chrono::Local)
+        .format("%Y-%m-%d %H:%M")
+        .to_string()
+}
+
 /// 相对时间标签。
 pub(crate) fn relative_time_label(updated: chrono::DateTime<chrono::Utc>) -> String {
     let now = chrono::Utc::now();

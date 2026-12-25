@@ -3294,3 +3294,261 @@ fn settings_esc_closes_even_on_short_window() {
     out.drop_without_applying_deltas();
     assert!(!state.settings_open, "Esc 应关闭设置弹窗");
 }
+
+#[test]
+fn opening_any_modal_closes_other_modals() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let id = state.current_note_id.clone().unwrap();
+
+    state.open_note_properties();
+    assert!(state.properties_open && !state.settings_open);
+    state.open_settings();
+    assert!(state.settings_open && !state.properties_open);
+    state.open_rename_note(id.clone());
+    assert_eq!(state.rename_note_id, Some(id.clone()));
+    assert!(!state.settings_open);
+    state.begin_delete_note(id.clone());
+    assert_eq!(state.confirm_delete_note, Some(id));
+    assert!(state.rename_note_id.is_none());
+    state.open_palette();
+    assert!(state.palette_open);
+    assert!(state.confirm_delete_note.is_none());
+    state.open_settings();
+    assert!(state.settings_open && !state.palette_open);
+}
+
+#[test]
+fn modal_blocks_main_shortcuts_and_delete_confirm_needs_explicit_choice() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let id = state.current_note_id.clone().unwrap();
+    let ctx = egui::Context::default();
+    let ctrl_n = egui::Event::Key {
+        key: Key::N,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::COMMAND,
+    };
+    let escape = egui::Event::Key {
+        key: Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let before = state.note_list.len();
+
+    state.open_note_properties();
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![ctrl_n.clone()],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert!(state.properties_open);
+    assert_eq!(
+        state.note_list.len(),
+        before,
+        "模态打开时 Ctrl/Cmd+N 不应生效"
+    );
+
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![escape.clone()],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert!(!state.properties_open, "Esc 应关闭属性弹窗");
+
+    state.begin_delete_note(id);
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![escape],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert!(
+        state.confirm_delete_note.is_some(),
+        "删除确认不能用 Esc 关闭，必须明确取消/确认"
+    );
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![ctrl_n],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert_eq!(
+        state.note_list.len(),
+        before,
+        "删除确认打开时主快捷键不应生效"
+    );
+}
+
+#[test]
+fn local_datetime_format_is_readable() {
+    let dt = karst_core::parse_rfc3339_utc("2026-12-25T11:30:47.898410851+00:00").unwrap();
+    let text = super::format::format_local_datetime(&dt);
+    assert_eq!(text.len(), 16, "应为 YYYY-MM-DD HH:MM: {text}");
+    assert!(
+        text.contains('-') && text.contains(':') && !text.contains('T'),
+        "{text}"
+    );
+}
+
+#[test]
+fn clicking_modal_backdrop_closes_dismissible_modal() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.open_settings();
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+    let out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert!(state.settings_open);
+    let pos = Pos2::new(10.0, 10.0);
+    for pressed in [true, false] {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                focused: true,
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, &mut state),
+        );
+        out.drop_without_applying_deltas();
+    }
+    assert!(!state.settings_open, "点击遮罩应关闭设置弹窗");
+}
+
+#[test]
+fn delete_confirm_buttons_are_right_aligned_and_ordered() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let id = state.current_note_id.clone().unwrap();
+    state.begin_delete_note(id);
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+    let out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    let out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    fn collect_text_positions(shape: &egui::Shape, out: &mut Vec<(String, Pos2)>) {
+        match shape {
+            egui::Shape::Text(text) => out.push((text.galley.text().to_owned(), text.pos)),
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    collect_text_positions(shape, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut positions = Vec::new();
+    for clipped in &out.shapes {
+        collect_text_positions(&clipped.shape, &mut positions);
+    }
+    out.drop_without_applying_deltas();
+    let cancel = positions
+        .iter()
+        .find(|(text, _)| text == "取消")
+        .map(|(_, pos)| *pos)
+        .expect("应渲染取消按钮");
+    let delete = positions
+        .iter()
+        .find(|(text, _)| text == "移到垃圾箱")
+        .map(|(_, pos)| *pos)
+        .expect("应渲染删除按钮");
+    assert!(delete.x > cancel.x, "危险按钮应在取消右侧: {positions:?}");
+    assert!(cancel.x > 500.0, "按钮组应右对齐: {positions:?}");
+}
+
+#[test]
+fn modal_suspends_editor_keyboard_input() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let before = state.editor.document().blocks[0].text.clone();
+    state.open_note_properties();
+    let ctx = egui::Context::default();
+    let editor_id = egui::Id::unique("karst_editor");
+    ctx.memory_mut(|m| m.request_focus(editor_id));
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![egui::Event::Text("x".to_owned())],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert_eq!(
+        state.editor.document().blocks[0].text,
+        before,
+        "模态打开时编辑器不应接收键盘文本"
+    );
+}
+
+#[test]
+fn modal_blocks_background_search_text_input() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.open_settings();
+    let ctx = egui::Context::default();
+    let search_id = egui::Id::unique("karst_search");
+    ctx.memory_mut(|m| m.request_focus(search_id));
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![egui::Event::Text("x".to_owned())],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert_eq!(state.search_query, "", "模态打开时背景搜索框不应接收文本");
+}

@@ -85,6 +85,7 @@ impl UiState {
         if self.current_note_id.is_none() {
             return;
         }
+        self.close_all_modals();
         let meta = self.editor.document().meta.clone();
         self.properties_title = meta.title;
         self.properties_tags = meta.tags;
@@ -160,11 +161,13 @@ impl UiState {
 
     /// 请求删除确认（不立即删除）。
     pub fn begin_delete_note(&mut self, note_id: karst_core::NoteId) {
+        self.close_all_modals();
         self.confirm_delete_note = Some(note_id);
     }
 
     /// 打开重命名标题弹窗（任意笔记；当前笔记保存时走 SetMeta，非当前走 Backend）。
     pub fn open_rename_note(&mut self, note_id: karst_core::NoteId) {
+        self.close_all_modals();
         let title = self
             .note_list
             .iter()

@@ -82,7 +82,7 @@ impl EditorView {
         let response = ui.interact(
             content_rect,
             editor_id,
-            if cell_edit_active {
+            if cell_edit_active || self.input_suspended {
                 egui::Sense::hover()
             } else {
                 egui::Sense::click_and_drag()

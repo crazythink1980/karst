@@ -123,6 +123,8 @@ pub struct EditorView {
     image_source: Option<BlockId>,
     /// 整块选中态（表格/图片/代码块）：单点选中整块、不显示光标，支持 Delete/复制/粘贴。
     selected_block: Option<BlockId>,
+    /// 模态弹窗打开时挂起编辑器输入（键盘/指针/IME 不进入正文）。
+    input_suspended: bool,
     /// 选中的代码块顶部围栏语言编辑缓冲。
     code_lang_edit: Option<code_edit::CodeLangEdit>,
     /// 上一次为选中代码块绘制围栏而重排的块（用于选中切换时失效布局缓存）。
@@ -188,6 +190,7 @@ impl EditorView {
             pending_table_cell_move: None,
             image_source: None,
             selected_block: None,
+            input_suspended: false,
             code_lang_edit: None,
             layout_selected_code: None,
         }
@@ -449,6 +452,11 @@ impl EditorView {
     /// 是否持有焦点（上一次 `show` 后更新）。
     pub fn is_focused(&self) -> bool {
         self.focused
+    }
+
+    /// 模态弹窗打开时挂起编辑器输入（仍绘制背景内容，但不接收键盘/指针）。
+    pub fn set_input_suspended(&mut self, suspended: bool) {
+        self.input_suspended = suspended;
     }
 
     /// 编辑器内是否有文本输入焦点（正文编辑器或表格单元格编辑器）。

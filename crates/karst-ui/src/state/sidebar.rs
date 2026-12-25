@@ -16,12 +16,6 @@ use super::{NOTE_ROW_HEIGHT, SEARCH_DEBOUNCE_MS, UiState};
 /// 侧边栏：搜索框 → 标签 chips → 笔记列表/搜索结果。
 pub(crate) fn render_sidebar(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, state: &mut UiState) {
     let tokens = state.tokens.clone();
-    if widgets::button(ui, &tokens, "新建笔记", widgets::ButtonVariant::Primary).clicked() {
-        if let Err(e) = state.create_note(backend) {
-            state.error_message = Some(format!("新建笔记失败：{e}"));
-        }
-    }
-    ui.add_space(tokens.spacing.sm);
     let resp = widgets::text_edit(ui, &tokens, &mut state.search_query, "搜索...");
     state.search_focused = resp.has_focus();
     if state.search_focused {
@@ -65,11 +59,29 @@ pub(crate) fn render_sidebar(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, stat
         "笔记"
     };
     ui.add_space(tokens.spacing.xs);
-    ui.label(
-        egui::RichText::new(section)
-            .size(11.0)
-            .color(tokens.colors.text_tertiary),
-    );
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(section)
+                .size(11.0)
+                .color(tokens.colors.text_tertiary),
+        );
+        if state.search_results.is_none() {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::button_sized(
+                    ui,
+                    &tokens,
+                    "+ 新建",
+                    widgets::ButtonVariant::Ghost,
+                    egui::vec2(64.0, 32.0),
+                )
+                .clicked()
+                    && let Err(e) = state.create_note(backend)
+                {
+                    state.error_message = Some(format!("新建笔记失败：{e}"));
+                }
+            });
+        }
+    });
     ui.add_space(tokens.spacing.xs);
 
     if let Some(results) = state.search_results.clone() {
@@ -136,10 +148,10 @@ pub(crate) fn render_note_list(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, st
                 egui::Popup::context_menu(&resp)
                     .frame(widgets::menu_frame(&menu_tokens))
                     .show(|ui| {
-                        ui.set_min_width(176.0);
+                        ui.set_min_width(210.0);
+                        ui.set_max_width(210.0);
                         let menu_item = |ui: &mut egui::Ui, label: &str| {
-                            widgets::button(ui, &menu_tokens, label, widgets::ButtonVariant::Ghost)
-                                .clicked()
+                            widgets::menu_item(ui, &menu_tokens, label).clicked()
                         };
                         if !is_current && menu_item(ui, "打开") {
                             to_open = Some(note_path.clone());
@@ -157,6 +169,7 @@ pub(crate) fn render_note_list(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, st
                             reveal_path = Some(note_path.clone());
                             ui.close();
                         }
+                        widgets::menu_separator(ui, &menu_tokens);
                         if menu_item(ui, "删除") {
                             to_delete = Some(note_id.clone());
                             ui.close();

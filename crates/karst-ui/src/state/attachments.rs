@@ -24,7 +24,10 @@ pub(crate) fn start_orphan_cleanup(backend: &Arc<dyn Backend>, state: &mut UiSta
         Ok(paths) if paths.is_empty() => {
             state.push_toast("没有孤儿附件", ToastLevel::Info);
         }
-        Ok(paths) => state.orphan_attachments = Some(paths),
+        Ok(paths) => {
+            state.close_all_modals();
+            state.orphan_attachments = Some(paths);
+        }
         Err(e) => state.error_message = Some(format!("扫描孤儿附件失败：{e}")),
     }
 }
@@ -54,17 +57,19 @@ pub(crate) fn render_orphan_cleanup(
     let tokens = state.tokens.clone();
     let mut confirm = false;
     let mut cancel = false;
-    widgets::modal(
+    let _ = widgets::modal_dialog(
         ctx,
         &tokens,
         "karst_orphan_attachments",
         "清理孤儿附件",
+        420.0,
+        false,
         |ui| {
             ui.label(format!(
                 "发现 {} 个未被任何已保存笔记引用的附件：",
                 paths.len()
             ));
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             egui::ScrollArea::vertical()
                 .max_height(220.0)
                 .show(ui, |ui| {
@@ -76,22 +81,22 @@ pub(crate) fn render_orphan_cleanup(
                         ui.monospace(name);
                     }
                 });
+        },
+        |ui| {
+            if widgets::button(
+                ui,
+                &tokens,
+                &format!("删除 {} 个附件", paths.len()),
+                widgets::ButtonVariant::Danger,
+            )
+            .clicked()
+            {
+                confirm = true;
+            }
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if widgets::button(ui, &tokens, "取消", widgets::ButtonVariant::Ghost).clicked() {
-                    cancel = true;
-                }
-                if widgets::button(
-                    ui,
-                    &tokens,
-                    &format!("删除 {} 个附件", paths.len()),
-                    widgets::ButtonVariant::Danger,
-                )
-                .clicked()
-                {
-                    confirm = true;
-                }
-            });
+            if widgets::button(ui, &tokens, "取消", widgets::ButtonVariant::Secondary).clicked() {
+                cancel = true;
+            }
         },
     );
     if cancel {

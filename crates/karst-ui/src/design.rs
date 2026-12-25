@@ -35,6 +35,10 @@ pub struct ColorTokens {
     pub warning_bg: Color32,
     pub error: Color32,
     pub error_weak: Color32,
+    /// 危险按钮底色（暗色使用柔和红，避免亮鲑鱼色）。
+    pub danger: Color32,
+    /// 模态遮罩：暗色 rgba(0,0,0,0.55)，亮色 rgba(0,0,0,0.32)。
+    pub backdrop: Color32,
     pub code_bg: Color32,
     pub highlight_bg: Color32,
     /// 13 级中性色阶（0 最亮 → 12 最暗；暗色主题反向）。
@@ -120,13 +124,15 @@ fn light_tokens() -> DesignTokens {
             bg_selected: Color32::from_rgb(0xE8, 0xE7, 0xE4),
             // 低透明度边框：比实心灰线更柔和，亮/暗主题都能透出底色。
             border: Color32::from_rgba_unmultiplied(0, 0, 0, 18),
-            border_subtle: Color32::from_rgba_unmultiplied(0, 0, 0, 14),
+            border_subtle: Color32::from_rgba_unmultiplied(0, 0, 0, 18),
             accent,
             accent_weak: alpha(accent, 34),
             warning,
             warning_bg: alpha(warning, 31),
             error,
             error_weak: alpha(error, 31),
+            danger: Color32::from_rgb(0xDC, 0x26, 0x26),
+            backdrop: Color32::from_rgba_unmultiplied(0, 0, 0, 82),
             code_bg: Color32::from_rgb(0xF4, 0xF3, 0xF0),
             highlight_bg: Color32::from_rgb(0xFF, 0xF3, 0xA3),
             neutral: [
@@ -193,13 +199,15 @@ fn dark_tokens() -> DesignTokens {
             bg_hover: Color32::from_rgb(0x2A, 0x2A, 0x28),
             bg_selected: Color32::from_rgb(0x2F, 0x2E, 0x2C),
             border: Color32::from_rgba_unmultiplied(255, 255, 255, 20),
-            border_subtle: Color32::from_rgba_unmultiplied(255, 255, 255, 16),
+            border_subtle: Color32::from_rgba_unmultiplied(255, 255, 255, 20),
             accent,
             accent_weak: alpha(accent, 34),
             warning,
             warning_bg: alpha(warning, 31),
             error,
             error_weak: alpha(error, 31),
+            danger: Color32::from_rgb(0xB5, 0x45, 0x45),
+            backdrop: Color32::from_rgba_unmultiplied(0, 0, 0, 140),
             code_bg: Color32::from_rgb(0x22, 0x22, 0x20),
             highlight_bg: Color32::from_rgb(0x5C, 0x4A, 0x1A),
             neutral: [

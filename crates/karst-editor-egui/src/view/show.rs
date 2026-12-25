@@ -57,12 +57,13 @@ impl EditorView {
         // 1) 首次 show 自动聚焦编辑区（M1 单编辑器；启动后无需先点击就能输入）；
         // 2) 若当前没有任何 egui 控件持有焦点（例如按 Esc 使 egui 清除了焦点），
         //    且本帧有编辑类输入事件 → 重新接管焦点（仍有其它控件聚焦时不抢）。
-        if self.request_initial_focus {
+        if self.request_initial_focus && !self.input_suspended {
             self.request_initial_focus = false;
             ui.memory_mut(|m| m.request_focus(editor_id));
         }
         self.focused = ui.memory(|m| m.has_focus(editor_id));
-        if !self.focused
+        if !self.input_suspended
+            && !self.focused
             && ui.memory(|m| m.focused().is_none())
             && events.iter().any(is_editing_event)
         {
@@ -122,8 +123,8 @@ impl EditorView {
             );
         }
 
-        // 1) 键盘 / IME 输入（仅当编辑器持有焦点）
-        if self.focused {
+        // 1) 键盘 / IME 输入（仅当编辑器持有焦点且未被模态弹窗挂起）
+        if self.focused && !self.input_suspended {
             for event in &events {
                 // 整块选中（表格/图片）：不显示光标，不进入普通编辑；支持
                 // Esc 取消、Delete 删除、复制/剪切/粘贴、Ctrl/Cmd+Enter 源码。

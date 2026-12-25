@@ -90,7 +90,19 @@ pub fn icon_button(
     tooltip: &str,
     bg: Color32,
 ) -> Response {
-    let size = vec2(32.0, 32.0);
+    icon_button_sized(ui, tokens, icon, tooltip, bg, 32.0)
+}
+
+/// 指定热区边长的图标按钮（顶栏 32px、弹窗关闭 28px）。
+pub fn icon_button_sized(
+    ui: &mut Ui,
+    tokens: &DesignTokens,
+    icon: Icon,
+    tooltip: &str,
+    bg: Color32,
+    size: f32,
+) -> Response {
+    let size = vec2(size, size);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let fill = if response.is_pointer_button_down_on() {
         tokens.colors.bg_selected
@@ -102,7 +114,7 @@ pub fn icon_button(
     if fill != Color32::TRANSPARENT {
         ui.painter().rect_filled(rect, tokens.radius.md, fill);
     }
-    let icon_rect = Rect::from_center_size(rect.center(), vec2(16.0, 16.0));
+    let icon_rect = Rect::from_center_size(rect.center(), vec2(size.x * 0.5, size.y * 0.5));
     let hovered = response.hovered() || response.is_pointer_button_down_on();
     let color = if hovered {
         tokens.colors.text_primary

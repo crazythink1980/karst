@@ -93,10 +93,10 @@ fn palette_entries(state: &UiState) -> Vec<PaletteEntry> {
     entries
 }
 
-/// 处理 Ctrl/Cmd+P 开关与面板内的 Esc/Up/Down/Enter（在编辑器处理按键前调用）。
+/// 处理 Ctrl/Cmd+P 打开命令面板（编辑器处理按键前调用）。
 pub(crate) fn handle_palette_shortcut(
     ctx: &Context,
-    backend: &Arc<dyn Backend>,
+    _backend: &Arc<dyn Backend>,
     state: &mut UiState,
 ) {
     let toggle = ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::P));
@@ -104,21 +104,18 @@ pub(crate) fn handle_palette_shortcut(
         if state.palette_open {
             state.palette_open = false;
         } else {
-            state.palette_open = true;
-            state.palette_query.clear();
-            state.palette_selected = 0;
-            state.palette_needs_focus = true;
+            state.open_palette();
         }
-        return;
     }
-    if !state.palette_open {
-        return;
-    }
+}
 
-    let escape = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-    if escape {
-        state.palette_open = false;
-        state.editor.request_focus();
+/// 命令面板打开时的键盘导航（Esc 由统一 Modal 处理）。
+pub(crate) fn handle_palette_modal_keys(
+    ctx: &Context,
+    backend: &Arc<dyn Backend>,
+    state: &mut UiState,
+) {
+    if !state.palette_open {
         return;
     }
     let down = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown));
@@ -168,7 +165,7 @@ fn run_palette_action(
             }
         }
         PaletteAction::Settings => {
-            state.settings_open = true;
+            state.open_settings();
         }
         PaletteAction::Save => match save_current_note(backend, state) {
             Ok(()) => {
@@ -217,53 +214,75 @@ pub(crate) fn render_palette(ctx: &Context, backend: &Arc<dyn Backend>, state: &
     }
     let mut chosen: Option<PaletteAction> = None;
     let mut query_changed = false;
-    widgets::modal(ctx, &tokens, "karst_command_palette", "命令面板", |ui| {
-        let resp = ui.add(
-            egui::TextEdit::singleline(&mut state.palette_query)
-                .id(egui::Id::unique("karst_palette_input"))
-                .hint_text("输入命令或笔记名...")
-                .desired_width(f32::INFINITY),
-        );
-        if state.palette_needs_focus {
-            resp.request_focus();
-            state.palette_needs_focus = false;
-        }
-        if resp.changed() {
-            query_changed = true;
-        }
-        ui.add_space(8.0);
-        if entries.is_empty() {
-            ui.label(egui::RichText::new("无匹配结果").color(tokens.colors.text_tertiary));
-            return;
-        }
-        egui::ScrollArea::vertical()
-            .max_height(280.0)
-            .show(ui, |ui| {
-                for (index, entry) in entries.iter().enumerate() {
-                    let selected = index == state.palette_selected;
-                    let text = egui::RichText::new(&entry.label).color(if selected {
-                        tokens.colors.accent
-                    } else {
-                        tokens.colors.text_primary
-                    });
-                    let row = egui::Button::new(text)
-                        .fill(if selected {
-                            tokens.colors.accent_weak
-                        } else {
-                            egui::Color32::TRANSPARENT
-                        })
-                        .stroke(egui::Stroke::NONE)
-                        .corner_radius(tokens.radius.sm)
-                        .min_size(egui::vec2(ui.available_width(), 28.0));
-                    if ui.add(row).clicked() {
-                        chosen = Some(entry.action.clone());
+    let mut close = false;
+    let response = widgets::modal_dialog(
+        ctx,
+        &tokens,
+        "karst_command_palette",
+        "命令面板",
+        560.0,
+        true,
+        |ui| {
+            let resp = ui.add(
+                egui::TextEdit::singleline(&mut state.palette_query)
+                    .id(egui::Id::unique("karst_palette_input"))
+                    .hint_text("输入命令或笔记名...")
+                    .desired_width(f32::INFINITY),
+            );
+            if state.palette_needs_focus {
+                resp.request_focus();
+                state.palette_needs_focus = false;
+            }
+            if resp.changed() {
+                query_changed = true;
+            }
+            ui.add_space(8.0);
+            if entries.is_empty() {
+                ui.label(egui::RichText::new("无匹配结果").color(tokens.colors.text_tertiary));
+                return;
+            }
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .show(ui, |ui| {
+                    for (index, entry) in entries.iter().enumerate() {
+                        let selected = index == state.palette_selected;
+                        let text =
+                            egui::RichText::new(&entry.label)
+                                .size(13.0)
+                                .color(if selected {
+                                    tokens.colors.accent
+                                } else {
+                                    tokens.colors.text_primary
+                                });
+                        let row = egui::Button::new(text)
+                            .fill(if selected {
+                                tokens.colors.accent_weak
+                            } else {
+                                egui::Color32::TRANSPARENT
+                            })
+                            .stroke(egui::Stroke::NONE)
+                            .corner_radius(tokens.radius.sm)
+                            .min_size(egui::vec2(ui.available_width(), 32.0));
+                        if ui.add(row).clicked() {
+                            chosen = Some(entry.action.clone());
+                        }
                     }
-                }
-            });
-    });
+                });
+        },
+        |ui| {
+            if widgets::button(ui, &tokens, "关闭", widgets::ButtonVariant::Secondary).clicked() {
+                close = true;
+            }
+        },
+    );
     if query_changed {
         // 查询变化后重新过滤，选中项回到第一条；下一帧生效。
         state.palette_selected = 0;
+    }
+    if response.close_requested || close {
+        state.palette_open = false;
+        state.editor.request_focus();
+        return;
     }
     if let Some(action) = chosen {
         state.palette_open = false;

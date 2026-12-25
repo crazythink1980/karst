@@ -12,7 +12,7 @@ use super::format::truncate_to_width;
 use super::persistence::{record_journal_batches, save_current_note};
 use super::shortcuts::handle_shortcuts;
 use super::sidebar::render_sidebar;
-use super::{SaveState, ToastLevel, UiState};
+use super::{ModalKind, SaveState, ToastLevel, UiState};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ConflictAction {
@@ -22,8 +22,21 @@ enum ConflictAction {
 
 /// 渲染一帧：快捷键 → 搜索防抖 → 后台事件 → 侧边栏 + 中央面板 → journal → 浮层。
 pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
+    if state.has_modal() {
+        // 模态打开时先关闭顶栏/右键等弹出层，避免与弹窗叠加。
+        egui::Popup::close_all(ctx);
+    }
     state.refresh_wikilink_suggestions();
     handle_shortcuts(ctx, backend, state);
+    let modal_open = state.has_modal();
+    if modal_open {
+        egui::Popup::close_all(ctx);
+        if !state.modal_was_open {
+            // 模态打开瞬间清除背景控件（搜索框/编辑器等）的键盘焦点。
+            ctx.memory_mut(|m| m.stop_text_input());
+        }
+    }
+    state.editor.set_input_suspended(modal_open);
 
     // 搜索防抖（帧检查，不额外定时器）
     if let Some(deadline) = state.search_deadline
@@ -69,9 +82,11 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
     }
 
     state.sync_current_note_title();
-    state.handle_html_paste(ctx);
-    state.handle_clipboard_image_paste(ctx, backend);
-    state.handle_dropped_files(ctx, backend);
+    if !modal_open {
+        state.handle_html_paste(ctx);
+        state.handle_clipboard_image_paste(ctx, backend);
+        state.handle_dropped_files(ctx, backend);
+    }
 
     let mut conflict_action: Option<ConflictAction> = None;
     let mut topbar_save = false;
@@ -109,7 +124,7 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
                     ui.label(egui::RichText::new("·").color(state.tokens.colors.text_tertiary));
                     let title = state.current_note_title();
                     let reserve = if state.current_note_id.is_some() {
-                        196.0
+                        220.0
                     } else {
                         88.0
                     };
@@ -126,7 +141,7 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
                             let (label, color, icon, detail) = match &state.save_state {
                                 SaveState::Saved => (
                                     "已保存",
-                                    state.tokens.colors.text_tertiary,
+                                    state.tokens.colors.text_secondary,
                                     Icon::Check,
                                     None,
                                 ),
@@ -162,6 +177,7 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
                             if let Some(detail) = detail {
                                 resp.on_hover_text(detail);
                             }
+                            ui.add_space(12.0);
                         }
                         let icon = if state.theme == Theme::Dark {
                             Icon::Sun
@@ -189,36 +205,42 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
                         egui::Popup::menu(&more)
                             .frame(widgets::menu_frame(&state.tokens))
                             .show(|ui| {
-                                if ui.button("新建笔记").clicked() {
+                                ui.set_min_width(210.0);
+                                ui.set_max_width(210.0);
+                                if widgets::menu_item(ui, &state.tokens, "新建笔记").clicked() {
                                     topbar_new_note = true;
                                     ui.close();
                                 }
-                                if ui.button("笔记属性").clicked() {
+                                if widgets::menu_item(ui, &state.tokens, "笔记属性").clicked() {
                                     topbar_properties = true;
                                     ui.close();
                                 }
-                                if ui.button("重命名标题").clicked() {
+                                if widgets::menu_item(ui, &state.tokens, "重命名标题").clicked()
+                                {
                                     topbar_rename = true;
                                     ui.close();
                                 }
-                                if ui.button("删除当前笔记").clicked() {
+                                if widgets::menu_item(ui, &state.tokens, "删除当前笔记").clicked()
+                                {
                                     topbar_delete = true;
                                     ui.close();
                                 }
-                                if ui.button("设置").clicked() {
+                                widgets::menu_separator(ui, &state.tokens);
+                                if widgets::menu_item(ui, &state.tokens, "设置").clicked() {
                                     topbar_settings = true;
                                     ui.close();
                                 }
-                                if ui.button("帮助与快捷键").clicked() {
+                                if widgets::menu_item(ui, &state.tokens, "帮助与快捷键").clicked()
+                                {
                                     topbar_settings = true;
                                     ui.close();
                                 }
-                                ui.separator();
-                                if ui.button("切换主题").clicked() {
+                                widgets::menu_separator(ui, &state.tokens);
+                                if widgets::menu_item(ui, &state.tokens, "切换主题").clicked() {
                                     state.toggle_theme(ui.ctx());
                                     ui.close();
                                 }
-                                if ui.button("保存").clicked() {
+                                if widgets::menu_item(ui, &state.tokens, "保存").clicked() {
                                     topbar_save = true;
                                     ui.close();
                                 }
@@ -394,23 +416,32 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
         state.begin_delete_note(id);
     }
     if topbar_settings {
-        state.settings_open = true;
+        state.open_settings();
     }
 
-    super::notes_ui::render_note_properties(ctx, state);
-    super::notes_ui::render_rename_note(ctx, backend, state);
-    super::notes_ui::render_delete_confirm(ctx, backend, state);
-    super::notes_ui::render_settings(ctx, backend, state);
-    super::attachments::render_orphan_cleanup(ctx, backend, state);
-    super::palette::render_palette(ctx, backend, state);
+    if state.has_modal() {
+        egui::Popup::close_all(ctx);
+        if !modal_open {
+            // 本帧内由顶栏菜单/快捷键新打开的模态：先清背景焦点，再交给弹窗内容。
+            ctx.memory_mut(|m| m.stop_text_input());
+        }
+    }
+    match state.active_modal() {
+        Some(ModalKind::Properties) => super::notes_ui::render_note_properties(ctx, state),
+        Some(ModalKind::Rename) => super::notes_ui::render_rename_note(ctx, backend, state),
+        Some(ModalKind::DeleteNote) => super::notes_ui::render_delete_confirm(ctx, backend, state),
+        Some(ModalKind::Settings) => super::notes_ui::render_settings(ctx, backend, state),
+        Some(ModalKind::OrphanCleanup) => {
+            super::attachments::render_orphan_cleanup(ctx, backend, state)
+        }
+        Some(ModalKind::Palette) => super::palette::render_palette(ctx, backend, state),
+        None => {}
+    }
     super::wikilink::render_wikilink_popup(ctx, state);
 
     // IME 允许状态必须覆盖所有文本输入控件：编辑器或搜索框任一持有焦点。
-    let ime_allowed = state.editor.has_text_input_focus()
-        || state.search_focused
-        || state.palette_open
-        || state.properties_open
-        || state.settings_open;
+    let ime_allowed =
+        state.editor.has_text_input_focus() || state.search_focused || state.has_modal();
     state.window_host.set_ime_allowed(ime_allowed);
     if state.search_focused
         && let Some(rect) = state.search_ime_rect
@@ -441,4 +472,5 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
             state.error_message = Some(format!("处理冲突失败：{e}"));
         }
     }
+    state.modal_was_open = state.has_modal();
 }

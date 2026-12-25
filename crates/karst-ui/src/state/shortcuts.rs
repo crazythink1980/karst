@@ -8,6 +8,14 @@ use super::persistence::save_current_note;
 use super::{ToastLevel, UiState};
 
 pub(crate) fn handle_shortcuts(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
+    // 模态弹窗打开时，主界面快捷键全部失效；只允许当前弹窗自身的导航。
+    // Esc/遮罩关闭由统一 Modal 处理（删除确认等不可关闭）。
+    if state.has_modal() {
+        if state.palette_open {
+            super::palette::handle_palette_modal_keys(ctx, backend, state);
+        }
+        return;
+    }
     // 必须早于命令面板处理：Ctrl/Cmd+Shift+P 不能被 Ctrl/Cmd+P 的 consume_key 吃掉。
     let properties = ctx.input_mut(|i| {
         i.consume_key(
@@ -26,6 +34,9 @@ pub(crate) fn handle_shortcuts(ctx: &Context, backend: &Arc<dyn Backend>, state:
         state.open_note_properties();
     }
     super::palette::handle_palette_shortcut(ctx, backend, state);
+    if state.has_modal() {
+        return;
+    }
     super::wikilink::handle_wikilink_shortcut(ctx, state);
     let modal_open = state.confirm_delete_note.is_some()
         || state.properties_open

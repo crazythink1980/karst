@@ -119,7 +119,9 @@ impl UiState {
         self.applied_theme = Some(self.theme);
         self.editor
             .set_render_style(design::render_style(&self.tokens));
-        self.editor.request_focus();
+        if !self.has_modal() {
+            self.editor.request_focus();
+        }
         ctx.request_repaint();
     }
 

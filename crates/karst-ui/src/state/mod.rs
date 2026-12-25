@@ -45,6 +45,17 @@ const NOTE_ROW_HEIGHT: f32 = 48.0;
 /// 最近文档 EditorView 缓存容量（含撤销栈/滚动位置）
 const NOTE_CACHE_CAPACITY: usize = 4;
 
+/// 当前唯一允许显示的模态弹窗（M5.5b：模态互斥）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ModalKind {
+    Settings,
+    Properties,
+    DeleteNote,
+    Rename,
+    OrphanCleanup,
+    Palette,
+}
+
 /// 提示（M1 默认静默保存；保留给后续提示使用）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Toast {
@@ -170,9 +181,62 @@ pub struct UiState {
     pub sidebar_selected: Option<NoteId>,
     /// M5.5：设置弹窗（M5.5b 范围，已提前落地，冻结不扩展）。
     pub(crate) settings_open: bool,
+    /// 上一帧是否已有模态打开（用于打开瞬间清除背景焦点）。
+    pub(crate) modal_was_open: bool,
 }
 
 impl UiState {
+    /// 当前是否打开任意模态弹窗（用于遮罩、快捷键门控与 IME）。
+    pub fn has_modal(&self) -> bool {
+        self.active_modal().is_some()
+    }
+
+    /// 当前活跃弹窗；若历史状态意外同时存在多个，按危险确认优先返回一个。
+    pub(crate) fn active_modal(&self) -> Option<ModalKind> {
+        if self.confirm_delete_note.is_some() {
+            Some(ModalKind::DeleteNote)
+        } else if self.orphan_attachments.is_some() {
+            Some(ModalKind::OrphanCleanup)
+        } else if self.palette_open {
+            Some(ModalKind::Palette)
+        } else if self.properties_open {
+            Some(ModalKind::Properties)
+        } else if self.rename_note_id.is_some() {
+            Some(ModalKind::Rename)
+        } else if self.settings_open {
+            Some(ModalKind::Settings)
+        } else {
+            None
+        }
+    }
+
+    /// 关闭所有弹窗与弹出菜单（打开新弹窗前调用，保证模态互斥）。
+    pub(crate) fn close_all_modals(&mut self) {
+        self.settings_open = false;
+        self.properties_open = false;
+        self.confirm_delete_note = None;
+        self.rename_note_id = None;
+        self.orphan_attachments = None;
+        self.palette_open = false;
+        self.wikilink_popup_open = false;
+        self.wikilink_suggestions.clear();
+    }
+
+    /// 打开设置/帮助弹窗（先关闭其它弹窗）。
+    pub(crate) fn open_settings(&mut self) {
+        self.close_all_modals();
+        self.settings_open = true;
+    }
+
+    /// 打开命令面板（先关闭其它弹窗）。
+    pub(crate) fn open_palette(&mut self) {
+        self.close_all_modals();
+        self.palette_open = true;
+        self.palette_query.clear();
+        self.palette_selected = 0;
+        self.palette_needs_focus = true;
+    }
+
     /// 追加一条 Toast（最多保留 5 条，按顺序显示）。
     pub fn push_toast(&mut self, message: impl Into<String>, level: ToastLevel) {
         self.toasts.push_back(Toast {
