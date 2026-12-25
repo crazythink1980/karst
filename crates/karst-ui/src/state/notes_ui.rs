@@ -7,7 +7,7 @@ use egui::Context;
 use crate::backend::Backend;
 use crate::widgets;
 
-use super::UiState;
+use super::{SaveState, UiState};
 
 /// 笔记属性弹窗：title / tags / source_url（通过 SetMeta 命令批次保存）。
 pub(crate) fn render_note_properties(ctx: &Context, state: &mut UiState) {
@@ -161,11 +161,7 @@ pub(crate) fn render_delete_confirm(
         let note_id = note_id.clone();
         match state.delete_note(backend, &note_id) {
             Ok(()) => {
-                state.toast = Some(super::Toast {
-                    message: "已移入垃圾箱".to_owned(),
-                    level: super::ToastLevel::Info,
-                    created_at: std::time::Instant::now(),
-                });
+                state.push_toast("已移入垃圾箱", super::ToastLevel::Info);
             }
             Err(e) => {
                 state.confirm_delete_note = None;
@@ -175,7 +171,7 @@ pub(crate) fn render_delete_confirm(
     }
 }
 
-/// 设置弹窗（M5.5 最小版：主题、路径/笔记数、快捷键说明与 M6/M7 占位）。
+/// 设置与帮助弹窗（M5.5b：只读分组、完整快捷键说明与 M6/M7 只读占位）。
 pub(crate) fn render_settings(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
     if !state.settings_open {
         return;
@@ -184,58 +180,136 @@ pub(crate) fn render_settings(ctx: &Context, backend: &Arc<dyn Backend>, state: 
     let mut close = false;
     let mut toggle = false;
     let mut open_trash = false;
-    widgets::modal(ctx, &tokens, "karst_settings", "设置", |ui| {
-        ui.label("外观");
-        ui.horizontal(|ui| {
-            if widgets::button(ui, &tokens, "切换主题", widgets::ButtonVariant::Secondary).clicked()
-            {
-                toggle = true;
-            }
+    widgets::modal(ctx, &tokens, "karst_settings", "设置与帮助", |ui| {
+        ui.set_min_width(520.0);
+        widgets::card(ui, &tokens, |ui| {
             ui.label(
-                egui::RichText::new(if state.theme == crate::design::Theme::Dark {
-                    "当前：暗色"
-                } else {
-                    "当前：亮色"
-                })
-                .color(tokens.colors.text_secondary),
+                egui::RichText::new("外观")
+                    .color(tokens.colors.text_primary)
+                    .strong(),
+            );
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if widgets::button(ui, &tokens, "切换主题", widgets::ButtonVariant::Secondary)
+                    .clicked()
+                {
+                    toggle = true;
+                }
+                ui.label(
+                    egui::RichText::new(if state.theme == crate::design::Theme::Dark {
+                        "当前：暗色"
+                    } else {
+                        "当前：亮色"
+                    })
+                    .color(tokens.colors.text_secondary),
+                );
+            });
+        });
+        ui.add_space(8.0);
+        widgets::card(ui, &tokens, |ui| {
+            ui.label(
+                egui::RichText::new("笔记与保存")
+                    .color(tokens.colors.text_primary)
+                    .strong(),
+            );
+            ui.add_space(6.0);
+            ui.label(format!("笔记数量：{}", state.note_list.len()));
+            if let Some(root) = state.vault_root.as_ref() {
+                ui.label(
+                    egui::RichText::new(format!("Vault：{}", root.display()))
+                        .color(tokens.colors.text_secondary),
+                );
+            }
+            let status = match &state.save_state {
+                SaveState::Saved => "已保存",
+                SaveState::Unsaved => "未保存",
+                SaveState::Saving => "保存中",
+                SaveState::Error(_) => "保存失败",
+                SaveState::Conflict => "外部修改冲突",
+            };
+            ui.label(
+                egui::RichText::new(format!("当前笔记保存状态：{status}"))
+                    .color(tokens.colors.text_secondary),
+            );
+            ui.add_space(6.0);
+            if widgets::button(
+                ui,
+                &tokens,
+                "打开垃圾箱目录",
+                widgets::ButtonVariant::Secondary,
+            )
+            .clicked()
+            {
+                open_trash = true;
+            }
+        });
+        ui.add_space(8.0);
+        widgets::card(ui, &tokens, |ui| {
+            ui.label(
+                egui::RichText::new("快捷键与帮助")
+                    .color(tokens.colors.text_primary)
+                    .strong(),
+            );
+            ui.add_space(6.0);
+            for line in [
+                "Ctrl/Cmd+N  新建笔记",
+                "Ctrl/Cmd+S  保存当前笔记",
+                "Ctrl/Cmd+P  命令面板",
+                "Ctrl/Cmd+Shift+P  笔记属性",
+                "Ctrl/Cmd+Shift+T  切换主题",
+                "Ctrl/Cmd+Z  撤销；Ctrl/Cmd+Shift+Z / Ctrl/Cmd+Y  重做",
+                "Ctrl/Cmd+A  全选；Shift+方向键  扩展选区",
+                "F2  重命名标题（侧栏选中优先）",
+                "Delete  删除选中的笔记（侧栏焦点）",
+                "Ctrl/Cmd+Enter  整表/整图/代码块源码编辑",
+                "双击表格单元格 / 代码块  进入内容编辑",
+            ] {
+                ui.label(egui::RichText::new(line).color(tokens.colors.text_secondary));
+            }
+        });
+        ui.add_space(8.0);
+        widgets::card(ui, &tokens, |ui| {
+            ui.label(
+                egui::RichText::new("剪藏服务（M6 即将支持）")
+                    .color(tokens.colors.text_primary)
+                    .strong(),
+            );
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new("端口：只读占位（尚未配置）")
+                    .color(tokens.colors.text_tertiary),
+            );
+            ui.label(
+                egui::RichText::new("Token：只读占位（尚未配置）")
+                    .color(tokens.colors.text_tertiary),
+            );
+            ui.add_enabled(
+                false,
+                egui::Button::new(
+                    egui::RichText::new("复制 Token").color(tokens.colors.text_tertiary),
+                )
+                .fill(egui::Color32::TRANSPARENT)
+                .stroke(egui::Stroke::new(1.0, tokens.colors.border))
+                .corner_radius(tokens.radius.sm),
+            );
+            ui.label(
+                egui::RichText::new("M6 接入剪藏桥后提供端口、Token 与服务状态。")
+                    .color(tokens.colors.text_tertiary),
             );
         });
         ui.add_space(8.0);
-        ui.separator();
-        ui.label(format!("笔记数量：{}", state.note_list.len()));
-        if let Some(root) = state.vault_root.as_ref() {
+        widgets::card(ui, &tokens, |ui| {
             ui.label(
-                egui::RichText::new(format!("Vault：{}", root.display()))
-                    .color(tokens.colors.text_secondary),
+                egui::RichText::new("AI 排版建议（M7 即将支持）")
+                    .color(tokens.colors.text_primary)
+                    .strong(),
             );
-        }
-        ui.add_space(8.0);
-        ui.separator();
-        ui.label("快捷键");
-        for line in [
-            "Ctrl/Cmd+N  新建笔记",
-            "Ctrl/Cmd+P  命令面板",
-            "Ctrl/Cmd+S  保存",
-            "Ctrl/Cmd+Shift+T  切换主题",
-        ] {
-            ui.label(egui::RichText::new(line).color(tokens.colors.text_secondary));
-        }
-        ui.add_space(8.0);
-        ui.separator();
-        ui.label(
-            egui::RichText::new("剪藏桥：计划 M6；AI 排版建议：计划 M7")
-                .color(tokens.colors.text_tertiary),
-        );
-        if widgets::button(
-            ui,
-            &tokens,
-            "打开垃圾箱目录",
-            widgets::ButtonVariant::Secondary,
-        )
-        .clicked()
-        {
-            open_trash = true;
-        }
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new("AI 来源、开关与隐私说明将在 M7 提供；当前不暴露未实现配置。")
+                    .color(tokens.colors.text_tertiary),
+            );
+        });
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             if widgets::button(ui, &tokens, "关闭", widgets::ButtonVariant::Ghost).clicked() {
@@ -247,8 +321,9 @@ pub(crate) fn render_settings(ctx: &Context, backend: &Arc<dyn Backend>, state: 
         state.toggle_theme(ctx);
     }
     if open_trash {
-        if let Err(e) = backend.open_trash_dir() {
-            state.error_message = Some(format!("打开垃圾箱目录失败：{e}"));
+        match backend.open_trash_dir() {
+            Ok(()) => state.push_toast("已打开垃圾箱目录", super::ToastLevel::Info),
+            Err(e) => state.error_message = Some(format!("打开垃圾箱目录失败：{e}")),
         }
     }
     if close {

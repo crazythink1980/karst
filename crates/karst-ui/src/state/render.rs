@@ -12,7 +12,7 @@ use super::format::truncate_to_width;
 use super::persistence::{record_journal_batches, save_current_note};
 use super::shortcuts::handle_shortcuts;
 use super::sidebar::render_sidebar;
-use super::{Toast, ToastLevel, UiState};
+use super::{SaveState, ToastLevel, UiState};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ConflictAction {
@@ -80,6 +80,7 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
     let mut topbar_rename = false;
     let mut topbar_delete = false;
     let mut topbar_settings = false;
+    let mut empty_new_note = false;
     let mut wikilink_target: Option<String> = None;
     let now = Instant::now();
     ctx.root_ui(|ui| {
@@ -107,7 +108,12 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
                     );
                     ui.label(egui::RichText::new("·").color(state.tokens.colors.text_tertiary));
                     let title = state.current_note_title();
-                    let available = (ui.available_width() - 88.0).max(60.0);
+                    let reserve = if state.current_note_id.is_some() {
+                        196.0
+                    } else {
+                        88.0
+                    };
+                    let available = (ui.available_width() - reserve).max(60.0);
                     let title = truncate_to_width(
                         ui.ctx(),
                         &title,
@@ -116,6 +122,47 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
                     );
                     ui.label(egui::RichText::new(title).color(state.tokens.colors.text_secondary));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if state.current_note_id.is_some() {
+                            let (label, color, icon, detail) = match &state.save_state {
+                                SaveState::Saved => (
+                                    "已保存",
+                                    state.tokens.colors.text_tertiary,
+                                    Icon::Check,
+                                    None,
+                                ),
+                                SaveState::Unsaved => (
+                                    "未保存",
+                                    state.tokens.colors.warning,
+                                    Icon::Info,
+                                    Some("文档有未保存的修改".to_owned()),
+                                ),
+                                SaveState::Saving => (
+                                    "保存中",
+                                    state.tokens.colors.text_secondary,
+                                    Icon::Info,
+                                    None,
+                                ),
+                                SaveState::Error(error) => (
+                                    "保存失败",
+                                    state.tokens.colors.error,
+                                    Icon::Warning,
+                                    Some(error.clone()),
+                                ),
+                                SaveState::Conflict => (
+                                    "冲突",
+                                    state.tokens.colors.warning,
+                                    Icon::Warning,
+                                    Some("存在未解决的外部修改冲突".to_owned()),
+                                ),
+                            };
+                            let (icon_rect, _) = ui
+                                .allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                            paint_icon(ui.painter(), icon_rect, icon, color, topbar_bg);
+                            let resp = ui.label(egui::RichText::new(label).size(12.0).color(color));
+                            if let Some(detail) = detail {
+                                resp.on_hover_text(detail);
+                            }
+                        }
                         let icon = if state.theme == Theme::Dark {
                             Icon::Sun
                         } else {
@@ -139,37 +186,43 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
                             "更多",
                             topbar_bg,
                         );
-                        egui::Popup::menu(&more).show(|ui| {
-                            if ui.button("新建笔记").clicked() {
-                                topbar_new_note = true;
-                                ui.close();
-                            }
-                            if ui.button("笔记属性").clicked() {
-                                topbar_properties = true;
-                                ui.close();
-                            }
-                            if ui.button("重命名标题").clicked() {
-                                topbar_rename = true;
-                                ui.close();
-                            }
-                            if ui.button("删除当前笔记").clicked() {
-                                topbar_delete = true;
-                                ui.close();
-                            }
-                            if ui.button("设置").clicked() {
-                                topbar_settings = true;
-                                ui.close();
-                            }
-                            ui.separator();
-                            if ui.button("切换主题").clicked() {
-                                state.toggle_theme(ui.ctx());
-                                ui.close();
-                            }
-                            if ui.button("保存").clicked() {
-                                topbar_save = true;
-                                ui.close();
-                            }
-                        });
+                        egui::Popup::menu(&more)
+                            .frame(widgets::menu_frame(&state.tokens))
+                            .show(|ui| {
+                                if ui.button("新建笔记").clicked() {
+                                    topbar_new_note = true;
+                                    ui.close();
+                                }
+                                if ui.button("笔记属性").clicked() {
+                                    topbar_properties = true;
+                                    ui.close();
+                                }
+                                if ui.button("重命名标题").clicked() {
+                                    topbar_rename = true;
+                                    ui.close();
+                                }
+                                if ui.button("删除当前笔记").clicked() {
+                                    topbar_delete = true;
+                                    ui.close();
+                                }
+                                if ui.button("设置").clicked() {
+                                    topbar_settings = true;
+                                    ui.close();
+                                }
+                                if ui.button("帮助与快捷键").clicked() {
+                                    topbar_settings = true;
+                                    ui.close();
+                                }
+                                ui.separator();
+                                if ui.button("切换主题").clicked() {
+                                    state.toggle_theme(ui.ctx());
+                                    ui.close();
+                                }
+                                if ui.button("保存").clicked() {
+                                    topbar_save = true;
+                                    ui.close();
+                                }
+                            });
                     });
                 });
                 let rect = ui.max_rect();
@@ -273,7 +326,32 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
                     ui.vertical_centered(|ui| {
                         ui.add_space(48.0);
                         widgets::loading_three_dots(ui, &state.tokens, time);
+                        ui.add_space(8.0);
+                        ui.label(
+                            egui::RichText::new("正在打开笔记…")
+                                .color(state.tokens.colors.text_tertiary),
+                        );
                     });
+                    return;
+                }
+                if state.current_note_id.is_none() {
+                    widgets::empty_state(
+                        ui,
+                        &state.tokens,
+                        Icon::Note,
+                        "还没有打开的笔记",
+                        "新建一篇笔记，开始写作",
+                    );
+                    if widgets::button(
+                        ui,
+                        &state.tokens,
+                        "新建笔记",
+                        widgets::ButtonVariant::Primary,
+                    )
+                    .clicked()
+                    {
+                        empty_new_note = true;
+                    }
                     return;
                 }
                 let out = state.editor.show(ui);
@@ -288,11 +366,11 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
                 }
             });
 
-        // Toast（右下角，3 秒淡出）
-        if let Some(toast) = state.toast.clone()
+        // Toast（右下角，队列顺序显示，3 秒淡出）
+        if let Some(toast) = state.toasts.front().cloned()
             && widgets::toast(ui, &state.tokens, &toast, now)
         {
-            state.toast = None;
+            state.toasts.pop_front();
         }
     });
 
@@ -301,7 +379,7 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
     {
         state.error_message = Some(e.to_string());
     }
-    if topbar_new_note {
+    if topbar_new_note || empty_new_note {
         if let Err(e) = state.create_note(backend) {
             state.error_message = Some(format!("新建笔记失败：{e}"));
         }
@@ -347,11 +425,7 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
             Ok(()) => {
                 state.dirty = false;
                 state.last_doc_changed = None;
-                state.toast = Some(Toast {
-                    message: "已保存".to_owned(),
-                    level: ToastLevel::Info,
-                    created_at: Instant::now(),
-                });
+                state.push_toast("已保存", ToastLevel::Info);
             }
             Err(e) => state.error_message = Some(format!("保存失败：{e}")),
         }

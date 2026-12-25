@@ -3172,3 +3172,88 @@ fn f2_and_ctrl_shift_p_open_note_dialogs() {
         Some(NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap())
     );
 }
+
+#[test]
+fn save_state_tracks_unsaved_saving_saved_error_and_conflict() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let note_id = state.current_note_id.clone().unwrap();
+    let path = state.current_note_path.clone().unwrap();
+    assert_eq!(state.save_state, SaveState::Saved);
+
+    state.mark_content_changed();
+    assert_eq!(state.save_state, SaveState::Unsaved);
+
+    super::persistence::save_current_note_async(&backend, &mut state).unwrap();
+    assert_eq!(state.save_state, SaveState::Saving);
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::Saved {
+            note_id: note_id.clone(),
+            path: path.clone(),
+        }],
+    );
+    assert_eq!(state.save_state, SaveState::Saved);
+
+    // 保存进行中又有新编辑：迟到的 Saved 不能把未保存状态覆盖成已保存。
+    state.mark_content_changed();
+    super::persistence::save_current_note_async(&backend, &mut state).unwrap();
+    state.mark_content_changed();
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::Saved {
+            note_id: note_id.clone(),
+            path: path.clone(),
+        }],
+    );
+    assert_eq!(state.save_state, SaveState::Unsaved);
+
+    mock.lock().save_note_error = Some(UiError::new("磁盘只读"));
+    assert!(super::persistence::save_current_note(&backend, &mut state).is_err());
+    assert!(matches!(state.save_state, SaveState::Error(ref e) if e.contains("磁盘只读")));
+
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::Conflict {
+            note: note_id,
+            reason: "外部修改".to_owned(),
+        }],
+    );
+    assert_eq!(state.save_state, SaveState::Conflict);
+}
+
+#[test]
+fn toast_queue_keeps_order_and_caps_length() {
+    let backend: Arc<dyn Backend> = Arc::new(MockBackend::new());
+    let mut state = init(&backend, host());
+    for i in 0..8 {
+        state.push_toast(format!("toast-{i}"), ToastLevel::Info);
+    }
+    assert_eq!(state.toasts.len(), 5);
+    assert_eq!(state.toasts.front().unwrap().message, "toast-3");
+    assert_eq!(state.toasts.back().unwrap().message, "toast-7");
+    assert!(state.toasts.iter().any(|toast| toast.message == "toast-3"));
+}
+
+#[test]
+fn settings_and_empty_state_render_without_panic() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.settings_open = true;
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend, &mut state);
+    });
+    out.drop_without_applying_deltas();
+    assert!(state.settings_open);
+
+    let empty_backend: Arc<dyn Backend> = Arc::new(MockBackend::new());
+    let mut empty = init(&empty_backend, host());
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &empty_backend, &mut empty);
+    });
+    out.drop_without_applying_deltas();
+    assert!(empty.current_note_id.is_none());
+}

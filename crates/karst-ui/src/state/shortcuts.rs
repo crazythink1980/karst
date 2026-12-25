@@ -1,12 +1,11 @@
 use std::sync::Arc;
-use std::time::Instant;
 
 use egui::{Context, Key, Modifiers};
 
 use crate::backend::Backend;
 
 use super::persistence::save_current_note;
-use super::{Toast, ToastLevel, UiState};
+use super::{ToastLevel, UiState};
 
 pub(crate) fn handle_shortcuts(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
     // 必须早于命令面板处理：Ctrl/Cmd+Shift+P 不能被 Ctrl/Cmd+P 的 consume_key 吃掉。
@@ -135,11 +134,7 @@ pub(crate) fn handle_shortcuts(ctx: &Context, backend: &Arc<dyn Backend>, state:
             Ok(()) => {
                 state.dirty = false;
                 state.last_doc_changed = None;
-                state.toast = Some(Toast {
-                    message: "已保存".to_owned(),
-                    level: ToastLevel::Info,
-                    created_at: Instant::now(),
-                });
+                state.push_toast("已保存", ToastLevel::Info);
             }
             Err(e) => state.error_message = Some(format!("保存失败：{e}")),
         }

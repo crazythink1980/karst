@@ -275,6 +275,15 @@ pub enum ConflictChoice {
     KeepLocal,
 }
 
+/// 弹出菜单统一外观（上下文菜单/顶栏菜单）。
+pub fn menu_frame(tokens: &DesignTokens) -> Frame {
+    Frame::NONE
+        .fill(tokens.colors.bg_content)
+        .stroke(Stroke::new(1.0, tokens.colors.border))
+        .corner_radius(tokens.radius.md)
+        .inner_margin(tokens.spacing.xs)
+}
+
 /// 空状态：居中图标 + 标题 + 副标题。
 pub fn empty_state(ui: &mut Ui, tokens: &DesignTokens, icon: Icon, title: &str, subtitle: &str) {
     ui.vertical_centered(|ui| {

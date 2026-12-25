@@ -191,8 +191,14 @@ impl WriterWorker {
                 } => {
                     let async_save = reply.is_none();
                     let result = self.save(&note_id, &path, &fm, &blocks, force);
-                    if let Err(e) = &result {
-                        if async_save {
+                    match &result {
+                        Ok(()) if async_save => {
+                            self.push_event(BackendEvent::Saved {
+                                note_id: note_id.clone(),
+                                path: path.clone(),
+                            });
+                        }
+                        Err(e) if async_save => {
                             self.record_error(e.clone());
                             self.push_event(BackendEvent::SaveFailed {
                                 note_id: note_id.clone(),
@@ -200,6 +206,7 @@ impl WriterWorker {
                                 error: e.clone(),
                             });
                         }
+                        _ => {}
                     }
                     if let Some(reply) = reply {
                         let _ = reply.send(result);

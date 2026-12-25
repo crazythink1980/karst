@@ -1,5 +1,6 @@
 //! `karst-ui`：单栏编辑界面、侧边栏、搜索、自动保存、冲突处理与界面状态。
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -60,6 +61,16 @@ pub enum ToastLevel {
     Error,
 }
 
+/// 顶栏保存状态（M5.5b；无 Idle 状态，无当前笔记时不显示）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SaveState {
+    Saved,
+    Unsaved,
+    Saving,
+    Error(String),
+    Conflict,
+}
+
 /// 外部修改未解决时的冲突状态。存在冲突时禁止自动保存、Ctrl+S、切换笔记与关闭 flush。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConflictState {
@@ -84,7 +95,10 @@ pub struct UiState {
     pub current_note_path: Option<PathBuf>,
     pub current_note_id: Option<NoteId>,
     pub error_message: Option<String>,
-    pub toast: Option<Toast>,
+    /// 右下角 Toast 队列（按顺序显示，当前一条过期后出队）。
+    pub toasts: VecDeque<Toast>,
+    /// 顶栏保存状态（M5.5b）。
+    pub save_state: SaveState,
     /// 当前笔记与磁盘版本的未解决冲突
     pub conflict: Option<ConflictState>,
     window_host: Arc<dyn WindowHost>,
@@ -156,6 +170,20 @@ pub struct UiState {
     pub sidebar_selected: Option<NoteId>,
     /// M5.5：设置弹窗（M5.5b 范围，已提前落地，冻结不扩展）。
     pub(crate) settings_open: bool,
+}
+
+impl UiState {
+    /// 追加一条 Toast（最多保留 5 条，按顺序显示）。
+    pub fn push_toast(&mut self, message: impl Into<String>, level: ToastLevel) {
+        self.toasts.push_back(Toast {
+            message: message.into(),
+            level,
+            created_at: Instant::now(),
+        });
+        while self.toasts.len() > 5 {
+            self.toasts.pop_front();
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

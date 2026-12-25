@@ -1,7 +1,6 @@
 //! 孤儿附件清理（M5）：扫描 → 确认弹窗 → 手动删除，不自动删除任何附件。
 
 use std::sync::Arc;
-use std::time::Instant;
 
 use egui::Context;
 
@@ -9,7 +8,7 @@ use crate::backend::Backend;
 use crate::widgets;
 
 use super::persistence::save_current_note;
-use super::{Toast, ToastLevel, UiState};
+use super::{ToastLevel, UiState};
 
 /// 扫描孤儿附件（扫描前先保存当前脏笔记，确保当前引用已落盘）。
 pub(crate) fn start_orphan_cleanup(backend: &Arc<dyn Backend>, state: &mut UiState) {
@@ -23,11 +22,7 @@ pub(crate) fn start_orphan_cleanup(backend: &Arc<dyn Backend>, state: &mut UiSta
     }
     match backend.list_orphan_attachments() {
         Ok(paths) if paths.is_empty() => {
-            state.toast = Some(Toast {
-                message: "没有孤儿附件".to_owned(),
-                level: ToastLevel::Info,
-                created_at: Instant::now(),
-            });
+            state.push_toast("没有孤儿附件", ToastLevel::Info);
         }
         Ok(paths) => state.orphan_attachments = Some(paths),
         Err(e) => state.error_message = Some(format!("扫描孤儿附件失败：{e}")),
@@ -41,11 +36,7 @@ pub(crate) fn confirm_orphan_cleanup(backend: &Arc<dyn Backend>, state: &mut UiS
     };
     match backend.delete_attachments(&paths) {
         Ok(deleted) => {
-            state.toast = Some(Toast {
-                message: format!("已删除 {deleted} 个孤儿附件"),
-                level: ToastLevel::Info,
-                created_at: Instant::now(),
-            });
+            state.push_toast(format!("已删除 {deleted} 个孤儿附件"), ToastLevel::Info);
         }
         Err(e) => state.error_message = Some(format!("删除孤儿附件失败：{e}")),
     }

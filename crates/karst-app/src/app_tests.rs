@@ -951,3 +951,106 @@ fn deleted_note_trash_name_uses_note_id() {
         entries
     );
 }
+
+#[test]
+fn create_note_fault_injection_rolls_back_file_index_and_journal_state() {
+    use crate::backend::{CreateFailPoint, create_note_with_meta_failing};
+    for fail in [
+        CreateFailPoint::AfterFileWrite,
+        CreateFailPoint::AfterIndexUpsert,
+    ] {
+        let (_tmp, app) = setup();
+        let mut meta = Frontmatter::new().unwrap();
+        meta.title = "rollback".to_owned();
+        let id = meta.id.clone();
+        let path = app.vault.note_path(&id);
+        let err = create_note_with_meta_failing(
+            &app.vault,
+            &app.index,
+            &app.watcher,
+            &app.known_hashes,
+            meta,
+            fail,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("注入故障"), "{err}");
+        assert!(!path.exists(), "失败后笔记文件应回滚: {fail:?}");
+        assert!(
+            app.index
+                .lock()
+                .unwrap()
+                .note_old_blocks(&id)
+                .unwrap()
+                .is_empty(),
+            "失败后索引应回滚: {fail:?}"
+        );
+        assert!(
+            !app.vault.journal_state_path(&id).exists(),
+            "失败后 journal state 应回滚: {fail:?}"
+        );
+        assert!(
+            app.known_hashes.lock().unwrap().get(&id).is_none(),
+            "失败后 known hash 应清理: {fail:?}"
+        );
+    }
+}
+
+#[test]
+fn delete_note_keeps_attachment_files() {
+    let (_tmp, app) = setup();
+    let (id, path) = app.create_new_note().unwrap();
+    let attachment = app.vault.root().join("attachments").join("keep.png");
+    std::fs::create_dir_all(attachment.parent().unwrap()).unwrap();
+    std::fs::write(&attachment, b"png-bytes").unwrap();
+    app.delete_note(&id).unwrap();
+    assert!(!path.exists());
+    assert!(attachment.exists(), "删除笔记不应删除附件");
+}
+
+#[test]
+fn index_search_tracks_note_create_update_delete() {
+    let (_tmp, app) = setup();
+    let (id, path) = app.create_new_note().unwrap();
+    let (mut fm, _) = app.vault.read_note(&path).unwrap();
+    fm.title = "needle note".to_owned();
+    let blocks = vec![Block {
+        id: BlockId(1),
+        kind: BlockKind::Paragraph,
+        text: "needle body".to_owned(),
+    }];
+    app.save_note_now(&id, &path, &fm, &blocks).unwrap();
+    {
+        let db = app.index.lock().unwrap();
+        let hits = db.search("needle", 10).unwrap();
+        assert!(
+            hits.iter().any(|hit| hit.note_id == id),
+            "命中应包含新建笔记"
+        );
+    }
+    app.delete_note(&id).unwrap();
+    let hits = app.index.lock().unwrap().search("needle", 10).unwrap();
+    assert!(hits.iter().all(|hit| hit.note_id != id), "删除后索引应清理");
+}
+
+#[test]
+fn async_save_emits_saved_event() {
+    let (_tmp, app) = setup();
+    let (id, path) = app.create_new_note().unwrap();
+    let (doc, _) = app.open_note(&path).unwrap();
+    app.save_note_now_async(&id, &path, &doc.meta, &doc.blocks)
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut saw_saved = false;
+    while std::time::Instant::now() < deadline {
+        let events = app.poll_events();
+        if events.iter().any(|event| {
+            matches!(event, BackendEvent::Saved { note_id, path: saved_path }
+                if note_id == &id && saved_path == &path)
+        }) {
+            saw_saved = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(saw_saved, "异步保存成功后应发出 BackendEvent::Saved");
+}

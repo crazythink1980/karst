@@ -16,7 +16,7 @@ use super::format::{derive_document_title, filter_notes_by_tags};
 use super::persistence::{save_current_note, save_current_note_async};
 use super::{
     AUTO_SAVE_DEBOUNCE, AUTO_SAVE_RETRY_DELAY, ConflictState, NOTE_CACHE_CAPACITY, PendingOpen,
-    UiState, WINDOW_ID,
+    SaveState, UiState, WINDOW_ID,
 };
 
 impl UiState {
@@ -141,6 +141,7 @@ impl UiState {
         self.note_cache.retain(|(cached, _, _)| cached != &path);
         self.pending_open = None;
         self.dirty = false;
+        self.save_state = SaveState::Saved;
         self.last_doc_changed = None;
         self.auto_save_retry_at = None;
     }
@@ -204,6 +205,11 @@ impl UiState {
         self.derived_title_cache = None;
         self.pending_open = None;
         self.dirty = dirty;
+        self.save_state = if dirty {
+            SaveState::Unsaved
+        } else {
+            SaveState::Saved
+        };
         self.last_doc_changed = dirty.then(Instant::now);
         self.auto_save_retry_at = None;
     }
@@ -215,6 +221,7 @@ impl UiState {
         self.derived_title_cache = None;
         self.pending_open = None;
         self.dirty = false;
+        self.save_state = SaveState::Saved;
         self.last_doc_changed = None;
         self.auto_save_retry_at = None;
     }
@@ -376,6 +383,11 @@ impl UiState {
 
     pub(crate) fn mark_content_changed(&mut self) {
         self.dirty = true;
+        self.save_state = if self.conflict.is_some() {
+            SaveState::Conflict
+        } else {
+            SaveState::Unsaved
+        };
         self.last_doc_changed = Some(Instant::now());
         self.auto_save_retry_at = None;
     }
@@ -401,6 +413,7 @@ impl UiState {
         self.editor.set_cursor(cursor);
         self.conflict = None;
         self.dirty = false;
+        self.save_state = SaveState::Saved;
         self.last_doc_changed = None;
         Ok(())
     }
@@ -424,6 +437,7 @@ impl UiState {
         self.editor.set_cursor(cursor);
         self.conflict = None;
         self.dirty = false;
+        self.save_state = SaveState::Saved;
         self.last_doc_changed = None;
         self.auto_save_retry_at = None;
         self.submit_intent(backend, Intent::RefreshNoteList);
@@ -452,6 +466,7 @@ impl UiState {
         self.current_note_id = Some(conflict.note_id);
         self.conflict = None;
         self.dirty = false;
+        self.save_state = SaveState::Saved;
         self.last_doc_changed = None;
         self.auto_save_retry_at = None;
         self.submit_intent(backend, Intent::RefreshNoteList);
@@ -501,6 +516,7 @@ impl UiState {
                                     reason: "笔记被外部修改，且有未保存的改动".into(),
                                     is_deleted: false,
                                 });
+                                self.save_state = SaveState::Conflict;
                             } else if is_current {
                                 if let Err(e) = self.reload_current_note(backend, path) {
                                     self.error_message =
@@ -517,6 +533,7 @@ impl UiState {
                                         reason: "外部删除了当前笔记，但你有未保存的修改".into(),
                                         is_deleted: true,
                                     });
+                                    self.save_state = SaveState::Conflict;
                                 } else if let Err(e) = self.close_removed_note(backend) {
                                     self.error_message = Some(format!("打开后续笔记失败：{e}"));
                                 }
@@ -535,6 +552,7 @@ impl UiState {
                             reason,
                             is_deleted: false,
                         });
+                        self.save_state = SaveState::Conflict;
                     } else {
                         self.error_message = Some(format!("冲突：{reason}"));
                     }
@@ -566,6 +584,13 @@ impl UiState {
                         }
                     }
                 }
+                BackendEvent::Saved { note_id, path: _ } => {
+                    if self.current_note_id.as_ref() == Some(&note_id) && !self.dirty {
+                        self.save_state = SaveState::Saved;
+                        self.last_doc_changed = None;
+                        self.auto_save_retry_at = None;
+                    }
+                }
                 BackendEvent::SaveFailed {
                     note_id,
                     path,
@@ -573,6 +598,11 @@ impl UiState {
                 } => {
                     if self.current_note_id.as_ref() == Some(&note_id) {
                         self.dirty = true;
+                        if self.conflict.is_some() {
+                            self.save_state = SaveState::Conflict;
+                        } else {
+                            self.save_state = SaveState::Error(error.clone());
+                        }
                         self.last_doc_changed = Some(Instant::now());
                         self.auto_save_retry_at = Some(Instant::now() + AUTO_SAVE_RETRY_DELAY);
                     } else if let Some((_, _, dirty)) = self
@@ -684,6 +714,7 @@ impl UiState {
     /// `doc_changed` 再触发新的 deadline）。
     pub fn auto_save(&mut self, backend: &Arc<dyn Backend>) -> Result<bool, UiError> {
         if self.conflict.is_some() {
+            self.save_state = SaveState::Conflict;
             self.last_doc_changed = None;
             self.auto_save_retry_at = None;
             return Ok(false);
@@ -703,6 +734,7 @@ impl UiState {
         match backend.save_note_now_async(note_id, path, &document.meta, &document.blocks) {
             Ok(()) => {
                 self.dirty = false;
+                self.save_state = SaveState::Saving;
                 self.last_doc_changed = None;
                 self.auto_save_retry_at = None;
                 Ok(true)
@@ -711,6 +743,7 @@ impl UiState {
                 // 失败后清 debounce 时间戳，改用重试退避 deadline，避免立即无限重试。
                 self.last_doc_changed = None;
                 self.auto_save_retry_at = Some(Instant::now() + AUTO_SAVE_RETRY_DELAY);
+                self.save_state = SaveState::Error(e.to_string());
                 Err(e)
             }
         }

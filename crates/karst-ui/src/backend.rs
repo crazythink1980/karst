@@ -84,6 +84,8 @@ pub enum BackendEvent {
         path: PathBuf,
         result: Result<(Document, BlockIdAllocator), UiError>,
     },
+    /// 后台保存成功（异步保存路径；用于顶栏 SaveStatus 从“保存中”回到“已保存”）
+    Saved { note_id: NoteId, path: PathBuf },
     /// 后台保存失败（异步保存路径；`note_id` 用于判断是否仍是当前笔记）
     SaveFailed {
         note_id: NoteId,
@@ -118,6 +120,11 @@ pub trait NoteStore: Send + Sync {
     /// 打开 `.karst/trash/` 目录（恢复入口提示）。
     fn open_trash_dir(&self) -> Result<(), UiError> {
         Err(UiError::new("当前后端不支持打开垃圾箱目录"))
+    }
+
+    /// 在文件管理器中显示笔记文件（打开所在目录）。
+    fn reveal_note_in_file_manager(&self, _path: &Path) -> Result<(), UiError> {
+        Err(UiError::new("当前后端不支持在文件管理器中显示笔记"))
     }
 }
 

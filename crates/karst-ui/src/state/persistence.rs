@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::backend::{Backend, UiError};
 
-use super::UiState;
+use super::{SaveState, UiState};
 
 /// 把 `EditorView` 待写 journal 的记录逐条交给 `Backend::record_applied`。
 pub(crate) fn record_journal_batches(backend: &Arc<dyn Backend>, state: &mut UiState) {
@@ -26,16 +26,21 @@ pub(crate) fn save_current_note(
     state: &mut UiState,
 ) -> Result<(), UiError> {
     if state.conflict.is_some() {
+        state.save_state = SaveState::Conflict;
         return Err(UiError::new("存在未解决的外部修改冲突，请先选择处理方式"));
     }
     let (Some(note_id), Some(path)) = (&state.current_note_id, &state.current_note_path) else {
         return Ok(());
     };
     let document = state.editor.document();
-    backend.save_note_now(note_id, path, &document.meta, &document.blocks)?;
+    if let Err(e) = backend.save_note_now(note_id, path, &document.meta, &document.blocks) {
+        state.save_state = SaveState::Error(e.to_string());
+        return Err(e);
+    }
     state.dirty = false;
     state.last_doc_changed = None;
     state.auto_save_retry_at = None;
+    state.save_state = SaveState::Saved;
     Ok(())
 }
 
@@ -45,15 +50,20 @@ pub(crate) fn save_current_note_async(
     state: &mut UiState,
 ) -> Result<(), UiError> {
     if state.conflict.is_some() {
+        state.save_state = SaveState::Conflict;
         return Err(UiError::new("存在未解决的外部修改冲突，请先选择处理方式"));
     }
     let (Some(note_id), Some(path)) = (&state.current_note_id, &state.current_note_path) else {
         return Ok(());
     };
     let document = state.editor.document();
-    backend.save_note_now_async(note_id, path, &document.meta, &document.blocks)?;
+    if let Err(e) = backend.save_note_now_async(note_id, path, &document.meta, &document.blocks) {
+        state.save_state = SaveState::Error(e.to_string());
+        return Err(e);
+    }
     state.dirty = false;
     state.last_doc_changed = None;
     state.auto_save_retry_at = None;
+    state.save_state = SaveState::Saving;
     Ok(())
 }

@@ -27,18 +27,18 @@
 | [archive/M2-FINAL-REPORT.md](archive/M2-FINAL-REPORT.md) | M2 最终报告（Phase A+B+C 与手工反馈修复） |
 | [archive/M2.5-REPORT.md](archive/M2.5-REPORT.md) | M2.5 设计系统、行内揭示、快捷键与 UI 重构报告 |
 
-历史报告中的测试数量、文件路径和结论只代表当时状态；例如 M2 报告中的 397–543 个测试已不代表当前门禁（当前为 725 个）。
+历史报告中的测试数量、文件路径和结论只代表当时状态；例如 M2 报告中的 397–543 个测试已不代表当前门禁（当前为 732 个）。
 
 ## 当前基线（2026-12-25 复审）
 
 - 已实现产品 crate（9）：`karst-core`、`karst-markdown`、`karst-editor`、`karst-editor-egui`、`karst-vault`、`karst-index`、`karst-ui`、`karst-shell`、`karst-app`；另有基准工具 crate `karst-bench`。
 - 空壳（3）：`karst-clipper`、`karst-ai`、`karst-sync`。
-- 测试：725 个全绿；`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --all-targets -- -D warnings` 通过；Git 基线 + `scripts/ci.sh`/GitHub Actions 已建立。
+- 测试：732 个全绿；`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --all-targets -- -D warnings` 通过；Git 基线 + `scripts/ci.sh`/GitHub Actions 已建立。
 - 工程收敛已完成：Markdown crate 抽取、单写线程与异步保存/打开、缓冲 journal、视口懒布局与 O(log n) 查询、测试与生产代码分离、超大模块目录化、Markdown 扩展结构闭环、`karst-app` 模块拆分、UOS/Deepin glow 默认 + display_handle 注入、性能基准基线。
 - M3a 已完成：任务列表（`checked`、checkbox 交互、`SetListItemChecked`）与 Callout（5 种核心类型）。
 - M3b 已完成：独立图片块与行内图片 run、内容寻址附件（SHA-256）、本地 PNG/JPEG 纹理渲染与缺失/远程占位、拖放与剪贴板图片粘贴（剪贴板走 egui-winit `Event::PasteImage`；Wayland 拖放由 `karst-shell` 原生桥接补齐）；行内图片当前渲染 alt 文本 + 灰色揭示（行内位图绘制留待后续）。
 - M4 核心已完成：高亮 `==text==`（`Ctrl/Cmd+Shift+H`）、上标/下标、脚注定义块与脚注引用、引用式链接/自动链接/多反引号渲染、HTML→Markdown 粘贴转换（含系统 HTML 剪贴板读取）；`ParseOptions` 矩阵更新。远程图片 opt-in/本地缓存与脚注点击跳转待后续。
-- M5 已完成（表格单元格内联编辑 + 启动/滚动基准场景）；M5.5a 已完成（`NoteStore`/`Annotations`、writer 创建/删除、删除到 `.karst/trash/` 并清 journal/.state、新建/删除/重命名、属性弹窗与标签 chips、侧栏键盘导航、`Ctrl/Cmd+N`/`Ctrl/Cmd+Shift+P`/`F2`/`Delete` 焦点门控）；M5.5b 剩余设置页扩展与手工验收；M6 剪藏桥与 M7 AI 确认层计划包含“先落盘、AI 异步给出剪藏排版建议、用户确认后应用”。数学块/行内数学降级显示、Wikilink 解析/渲染/点击跳转/`[[` 自动补全、`Ctrl/Cmd+P` 命令面板、Home/End、Ctrl/Cmd+A、Shift+方向键、跨块鼠标拖选/双击选词与跨块复制/删除、块级选区高亮、孤儿附件确认清理、`AiProposal` 纯类型、轻量代码块语法高亮（自包含词法分析，替代离线不可用的 syntect）已完成；脚注引用点击跳转与 `Alt+Left` 返回也已实现。
+- M5 已完成（表格单元格内联编辑 + 启动/滚动基准场景）；M5.5a 已完成（`NoteStore`/`Annotations`、writer 创建/删除、删除到 `.karst/trash/` 并清 journal/.state、新建/删除/重命名、属性弹窗与标签 chips、侧栏键盘导航、`Ctrl/Cmd+N`/`Ctrl/Cmd+Shift+P`/`F2`/`Delete` 焦点门控）；M5.5b 已完成设置与帮助、顶栏保存状态、上下文菜单/文件管理器显示、Toast 队列、空/错误/加载态与手工验收清单；M6 剪藏桥与 M7 AI 确认层计划包含“先落盘、AI 异步给出剪藏排版建议、用户确认后应用”。数学块/行内数学降级显示、Wikilink 解析/渲染/点击跳转/`[[` 自动补全、`Ctrl/Cmd+P` 命令面板、Home/End、Ctrl/Cmd+A、Shift+方向键、跨块鼠标拖选/双击选词与跨块复制/删除、块级选区高亮、孤儿附件确认清理、`AiProposal` 纯类型、轻量代码块语法高亮（自包含词法分析，替代离线不可用的 syntect）已完成；脚注引用点击跳转与 `Alt+Left` 返回也已实现。
 
 ## 文档维护约定
 

@@ -2,7 +2,6 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
 
 use egui::{Context, Key, Modifiers};
 
@@ -10,7 +9,7 @@ use crate::backend::Backend;
 use crate::widgets;
 
 use super::persistence::save_current_note;
-use super::{Toast, ToastLevel, UiState};
+use super::{ToastLevel, UiState};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum PaletteAction {
@@ -51,6 +50,11 @@ fn palette_entries(state: &UiState) -> Vec<PaletteEntry> {
             PaletteAction::DeleteNote,
         ),
         ("设置", "打开设置与快捷键说明", PaletteAction::Settings),
+        (
+            "帮助与快捷键",
+            "查看已实现快捷键与帮助",
+            PaletteAction::Settings,
+        ),
         ("保存", "保存当前笔记", PaletteAction::Save),
         ("切换主题", "切换亮色/暗色主题", PaletteAction::ToggleTheme),
         ("撤销", "撤销上一步编辑", PaletteAction::Undo),
@@ -170,11 +174,7 @@ fn run_palette_action(
             Ok(()) => {
                 state.dirty = false;
                 state.last_doc_changed = None;
-                state.toast = Some(Toast {
-                    message: "已保存".to_owned(),
-                    level: ToastLevel::Info,
-                    created_at: Instant::now(),
-                });
+                state.push_toast("已保存", ToastLevel::Info);
             }
             Err(e) => state.error_message = Some(format!("保存失败：{e}")),
         },

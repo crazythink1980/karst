@@ -18,6 +18,13 @@ use karst_vault::{JournalState, Vault, VaultWatcher};
 use crate::app::App;
 use crate::writer::WriteCmd;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CreateFailPoint {
+    None,
+    AfterFileWrite,
+    AfterIndexUpsert,
+}
+
 /// 创建指定 frontmatter 的空笔记（M5.5a）；失败回滚文件/index/journal state，不留下半成品。
 pub(crate) fn create_note_with_meta(
     vault: &Vault,
@@ -25,6 +32,25 @@ pub(crate) fn create_note_with_meta(
     watcher: &Arc<VaultWatcher>,
     known_hashes: &Arc<Mutex<HashMap<NoteId, u64>>>,
     meta: Frontmatter,
+) -> Result<(PathBuf, Document, BlockIdAllocator), UiError> {
+    create_note_with_meta_failing(
+        vault,
+        index,
+        watcher,
+        known_hashes,
+        meta,
+        CreateFailPoint::None,
+    )
+}
+
+/// `create_note_with_meta` 的可注入故障版本（测试回滚用）。
+pub(crate) fn create_note_with_meta_failing(
+    vault: &Vault,
+    index: &Arc<Mutex<IndexDb>>,
+    watcher: &Arc<VaultWatcher>,
+    known_hashes: &Arc<Mutex<HashMap<NoteId, u64>>>,
+    meta: Frontmatter,
+    fail: CreateFailPoint,
 ) -> Result<(PathBuf, Document, BlockIdAllocator), UiError> {
     let block_id = {
         let mut db = index.lock().expect("index 锁可用");
@@ -51,6 +77,10 @@ pub(crate) fn create_note_with_meta(
             .expect("known_hashes 锁可用")
             .remove(&meta.id);
     };
+    if fail == CreateFailPoint::AfterFileWrite {
+        rollback();
+        return Err(UiError::new("注入故障：文件写入后失败"));
+    }
     let parsed = ParsedNote {
         frontmatter: meta.clone(),
         blocks: blocks.clone(),
@@ -74,6 +104,10 @@ pub(crate) fn create_note_with_meta(
             return Err(e);
         }
     };
+    if fail == CreateFailPoint::AfterIndexUpsert {
+        rollback();
+        return Err(UiError::new("注入故障：索引写入后失败"));
+    }
     let state = JournalState {
         saved_md_hash: hash,
         saved_journal_seq: 0,
@@ -248,6 +282,26 @@ impl NoteStore for App {
             "title",
             karst_core::serde_json::Value::String(new_title.to_owned()),
         )
+    }
+
+    fn reveal_note_in_file_manager(&self, path: &Path) -> Result<(), UiError> {
+        let dir = path.parent().unwrap_or(path);
+        if !dir.exists() {
+            return Err(UiError::new(format!("目录不存在：{}", dir.display())));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            std::process::Command::new("xdg-open")
+                .arg(dir)
+                .spawn()
+                .map_err(|e| UiError::new(format!("打开文件管理器失败：{e}")))?;
+            Ok(())
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = dir;
+            Err(UiError::new("当前平台暂不支持在文件管理器中显示笔记"))
+        }
     }
 
     fn open_trash_dir(&self) -> Result<(), UiError> {

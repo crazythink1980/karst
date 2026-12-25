@@ -113,6 +113,8 @@ pub(crate) fn render_note_list(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, st
     let mut to_delete: Option<karst_core::NoteId> = None;
     let mut rename_target: Option<karst_core::NoteId> = None;
     let mut open_properties = false;
+    let mut reveal_path: Option<PathBuf> = None;
+    let menu_tokens = state.tokens.clone();
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show_rows(ui, NOTE_ROW_HEIGHT, total, |ui, range| {
@@ -131,24 +133,35 @@ pub(crate) fn render_note_list(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, st
                 let resp = note_row(ui, &ctx, &state.tokens, &title, &time, is_current);
                 let note_path = note.path.clone();
                 let note_id = note.id.clone();
-                resp.context_menu(|ui| {
-                    if !is_current && ui.button("打开").clicked() {
-                        to_open = Some(note_path.clone());
-                        ui.close();
-                    }
-                    if is_current && ui.button("属性").clicked() {
-                        open_properties = true;
-                        ui.close();
-                    }
-                    if ui.button("重命名标题").clicked() {
-                        rename_target = Some(note_id.clone());
-                        ui.close();
-                    }
-                    if ui.button("删除").clicked() {
-                        to_delete = Some(note_id.clone());
-                        ui.close();
-                    }
-                });
+                egui::Popup::context_menu(&resp)
+                    .frame(widgets::menu_frame(&menu_tokens))
+                    .show(|ui| {
+                        ui.set_min_width(176.0);
+                        let menu_item = |ui: &mut egui::Ui, label: &str| {
+                            widgets::button(ui, &menu_tokens, label, widgets::ButtonVariant::Ghost)
+                                .clicked()
+                        };
+                        if !is_current && menu_item(ui, "打开") {
+                            to_open = Some(note_path.clone());
+                            ui.close();
+                        }
+                        if is_current && menu_item(ui, "属性") {
+                            open_properties = true;
+                            ui.close();
+                        }
+                        if menu_item(ui, "重命名标题") {
+                            rename_target = Some(note_id.clone());
+                            ui.close();
+                        }
+                        if menu_item(ui, "在文件管理器中显示") {
+                            reveal_path = Some(note_path.clone());
+                            ui.close();
+                        }
+                        if menu_item(ui, "删除") {
+                            to_delete = Some(note_id.clone());
+                            ui.close();
+                        }
+                    });
                 if resp.clicked() {
                     state.sidebar_selected = Some(note_id.clone());
                     state.sidebar_focused = true;
@@ -172,6 +185,11 @@ pub(crate) fn render_note_list(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, st
     }
     if let Some(note_id) = to_delete {
         state.begin_delete_note(note_id);
+    }
+    if let Some(path) = reveal_path
+        && let Err(e) = backend.reveal_note_in_file_manager(&path)
+    {
+        state.error_message = Some(format!("在文件管理器中显示失败：{e}"));
     }
 }
 

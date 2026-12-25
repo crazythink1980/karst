@@ -2,8 +2,8 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 文档版本 | v1.5（2026-12-25 M5.5a 完成） |
-| 适用阶段 | M2.5 已实现；M5.5a 已完成，M5.5b 待做 |
+| 文档版本 | v1.6（2026-12-25 M5.5a + M5.5b 完成） |
+| 适用阶段 | M2.5 已实现；M5.5a、M5.5b 已完成 |
 | 设计语言 | Layered 毛玻璃（半透明叠加 + 细边框，不做真实背景模糊） |
 | 定位 | 内容区实色高对比；导航层/浮层可用半透明层次；克制、暖中性色 |
 | 实现状态 | M2.5.2 已实现：`karst-ui::design`（token/Theme）、`karst-ui::widgets`（核心组件）、`karst-ui::icons`（矢量图标）、编辑器 `RenderStyle`/`RevealState`/800px 阅读列；M5.5a 已实现笔记生命周期、属性弹窗、标签 chips、删除确认与侧栏快捷键（见 §11）；设置弹窗为 M5.5b 提前落地 |
@@ -286,7 +286,7 @@ impl Theme {
 
 ---
 
-## 11. M5.5 UI 补全与设计收口（M5.5a 已完成，M5.5b 待做）
+## 11. M5.5 UI 补全与设计收口（M5.5a、M5.5b 已完成）
 
 **目标**：把当前“搜索 + 只读标签筛选 + 笔记列表 + 编辑器”的最小外壳，补成能完成日常笔记管理的产品界面。详细评审见 [PROJECT-REVIEW-2026-12-25.md](PROJECT-REVIEW-2026-12-25.md) §4。
 
@@ -334,7 +334,7 @@ impl Theme {
 - 手工（Fedora GNOME Wayland）：空 vault 新建 → 输入正文/标题/标签 → 关闭重启恢复；标签筛选；删除确认/取消/当前笔记切换；快捷键与命令面板；窄窗口与焦点检查。
 - 数据安全：删除后可重启确认不复活且 trash 中存在原文件；外部修改/自身写入不产生误冲突；未保存修改受保护。
 
-### 11.6 M5.5a 实现记录与 M5.5b 剩余范围
+### 11.6 M5.5a 实现记录与 M5.5b 完成记录
 
 **M5.5a（2026-12-25 完成）**：
 - `Backend: Send + Sync + NoteStore + Annotations`：`create_new_note() -> (NoteId, PathBuf)`、`delete_note(&NoteId)`、`rename_note_title`、`open_trash_dir`、`set_tags`、`set_property`；M2 方法签名不变。
@@ -343,4 +343,10 @@ impl Theme {
 - UI：新建/删除（脏当前笔记确认后丢弃并 `discard_unsaved`；空 vault 保留空编辑器不自动新建）、重命名弹窗、属性弹窗（title/tags chips/source_url + 只读时间/extra）、删除确认、垃圾桶目录入口、侧栏键盘导航、`Ctrl/Cmd+N`、`Ctrl/Cmd+Shift+P`、`F2`、`Delete`（仅侧栏焦点）、命令面板与右键菜单条目。
 - 设置弹窗为上一轮提前实现的 M5.5b 内容，本轮冻结不扩展。
 
-**M5.5b 剩余范围**：设置页扩展、帮助/快捷键说明完善、顶栏保存状态指示、上下文菜单视觉重构、空/错误/加载态打磨、完整手工验收清单与（可选）窄窗口/无障碍细节。
+**M5.5b（2026-12-25 完成）**：
+- 顶栏 SaveStatus：`SaveState::{Saved, Unsaved, Saving, Error, Conflict}`（无 Idle；无当前笔记时不显示；冲突覆盖）；writer 异步保存成功发出 `BackendEvent::Saved`，`SaveFailed` 保留错误状态。
+- 设置与帮助弹窗：`widgets::card` 分组（外观 / 笔记与保存 / 快捷键与帮助 / 剪藏 M6 只读占位 / AI M7 只读占位），复制 Token 按钮禁用，不暴露未实现配置；顶栏菜单与命令面板增加“帮助与快捷键”入口。
+- 上下文菜单：`egui::Popup::context_menu` + `widgets::menu_frame` + `widgets::button`；笔记行加入“在文件管理器中显示”（`NoteStore::reveal_note_in_file_manager`，Linux `xdg-open` 打开所在目录）。
+- 空/加载/错误：初始 `pending_open` 展示 loading + 文案；无当前笔记展示中央空态与新建 CTA；Toast 改为队列（最多 5 条，顺序显示，3 秒淡出）；持久错误 banner 保留。
+- 自动化：UI 保存状态/Toast 队列/设置与空态渲染测试；App 异步 `Saved` 事件、`CreateNote` 故障注入回滚、删除保留附件、索引创建/更新/删除命中测试。
+- 手工验收清单见 [M5.5b-ACCEPTANCE.md](M5.5b-ACCEPTANCE.md)（Fedora GNOME Wayland smoke 与 xdg-open 仍需人工确认）。
