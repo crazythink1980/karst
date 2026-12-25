@@ -246,24 +246,7 @@ pub(crate) fn render_palette(ctx: &Context, backend: &Arc<dyn Backend>, state: &
                 .show(ui, |ui| {
                     for (index, entry) in entries.iter().enumerate() {
                         let selected = index == state.palette_selected;
-                        let text =
-                            egui::RichText::new(&entry.label)
-                                .size(13.0)
-                                .color(if selected {
-                                    tokens.colors.accent
-                                } else {
-                                    tokens.colors.text_primary
-                                });
-                        let row = egui::Button::new(text)
-                            .fill(if selected {
-                                tokens.colors.accent_weak
-                            } else {
-                                egui::Color32::TRANSPARENT
-                            })
-                            .stroke(egui::Stroke::NONE)
-                            .corner_radius(tokens.radius.sm)
-                            .min_size(egui::vec2(ui.available_width(), 32.0));
-                        if ui.add(row).clicked() {
+                        if widgets::list_item(ui, &tokens, &entry.label, selected).clicked() {
                             chosen = Some(entry.action.clone());
                         }
                     }

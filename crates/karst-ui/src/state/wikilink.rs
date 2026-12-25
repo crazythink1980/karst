@@ -2,6 +2,8 @@
 
 use egui::{Context, Key, Modifiers};
 
+use crate::widgets;
+
 use super::UiState;
 
 /// 每帧根据光标前文本刷新补全候选（仅在可编辑文本块内、未闭合的 `[[` 后）。
@@ -121,21 +123,7 @@ pub(crate) fn render_wikilink_popup(ctx: &Context, state: &mut UiState) {
                     ui.set_min_width(200.0);
                     for (index, title) in state.wikilink_suggestions.iter().enumerate() {
                         let selected = index == state.wikilink_selected;
-                        let text = egui::RichText::new(title).color(if selected {
-                            tokens.colors.accent
-                        } else {
-                            tokens.colors.text_primary
-                        });
-                        let row = egui::Button::new(text)
-                            .fill(if selected {
-                                tokens.colors.accent_weak
-                            } else {
-                                egui::Color32::TRANSPARENT
-                            })
-                            .stroke(egui::Stroke::NONE)
-                            .corner_radius(tokens.radius.sm)
-                            .min_size(egui::vec2(ui.available_width(), 26.0));
-                        if ui.add(row).clicked() {
+                        if widgets::list_item(ui, &tokens, title, selected).clicked() {
                             chosen = Some(title.clone());
                         }
                     }

@@ -6,7 +6,7 @@ Karst 是一个本地优先的 Rust 桌面 Markdown 笔记应用：文件系统�
 
 - 9 个 crate 已实现：`karst-core`、`karst-markdown`、`karst-editor`、`karst-editor-egui`、`karst-vault`、`karst-index`、`karst-ui`、`karst-shell`、`karst-app`。
 - `karst-clipper`、`karst-ai`、`karst-sync` 为后续里程碑的预留空壳。
-- 全工作区 **743 个测试**通过；`scripts/ci.sh`（fmt/clippy/test）与 GitHub Actions 门禁已建立；性能基线见 [docs/BENCH-BASELINE.md](docs/BENCH-BASELINE.md)。
+- 全工作区 **745 个测试**通过；`scripts/ci.sh`（fmt/clippy/test）与 GitHub Actions 门禁已建立；性能基线见 [docs/BENCH-BASELINE.md](docs/BENCH-BASELINE.md)。
 - 已完成 M0–M2.5 功能、工程收敛（IO 异步化、渲染性能优化、模块拆分、测试分离、Markdown 扩展结构闭环）、M3 前置整改、M3a（任务列表 + Callout）、M3b（图片 + 附件）、M4 核心（高亮/上下标、脚注、引用式链接/自动链接、HTML 粘贴）与 M5 编辑体验（数学/Wikilink、命令面板、跨块选区、孤儿附件清理、AiProposal 类型、轻量代码语法高亮、脚注跳转/返回、表格单元格编辑、启动/滚动基准）。后续计划见 [docs/ROADMAP.md](docs/ROADMAP.md)：**M5.5a 已完成笔记生命周期、`NoteStore`/`Annotations`、writer 创建/删除、属性/标签 chips、侧栏键盘导航与快捷键；M5.5b 已完成：保存状态、设置与帮助、上下文菜单视觉、空/错误/加载态、Toast 队列与手工验收清单；M6 剪藏桥待开始**；M7 AI 确认层首先落地“剪藏内容优化排版建议”。
 
 ## 快速开始

@@ -22,33 +22,93 @@ pub enum ButtonVariant {
     Danger,
 }
 
-/// 按钮：Primary / Secondary / Ghost / Danger。
+/// 按钮的常态 / hover / active 颜色与描边（全部来自 token）。
+fn button_palette(
+    tokens: &DesignTokens,
+    variant: ButtonVariant,
+) -> (Color32, Color32, Color32, Stroke, Stroke, Stroke, Color32) {
+    let c = &tokens.colors;
+    match variant {
+        ButtonVariant::Primary => (
+            c.accent,
+            c.accent.lerp_to_gamma(Color32::WHITE, 0.14),
+            c.accent.lerp_to_gamma(Color32::BLACK, 0.12),
+            Stroke::NONE,
+            Stroke::NONE,
+            Stroke::NONE,
+            Color32::WHITE,
+        ),
+        ButtonVariant::Secondary => (
+            Color32::TRANSPARENT,
+            c.bg_hover,
+            c.bg_selected,
+            Stroke::new(1.0, c.border),
+            Stroke::new(1.0, c.accent),
+            Stroke::new(1.0, c.accent),
+            c.text_primary,
+        ),
+        ButtonVariant::Ghost => (
+            Color32::TRANSPARENT,
+            c.bg_hover,
+            c.bg_selected,
+            Stroke::NONE,
+            Stroke::NONE,
+            Stroke::NONE,
+            c.text_primary,
+        ),
+        ButtonVariant::Danger => (
+            c.danger,
+            c.danger.lerp_to_gamma(Color32::WHITE, 0.14),
+            c.danger.lerp_to_gamma(Color32::BLACK, 0.12),
+            Stroke::NONE,
+            Stroke::NONE,
+            Stroke::NONE,
+            Color32::WHITE,
+        ),
+    }
+}
+
+fn add_button(
+    ui: &mut Ui,
+    tokens: &DesignTokens,
+    label: &str,
+    variant: ButtonVariant,
+    min_size: Option<egui::Vec2>,
+) -> egui::Response {
+    let (normal, hover, active, stroke_normal, stroke_hover, stroke_active, text) =
+        button_palette(tokens, variant);
+    let mut text_widget = RichText::new(label).color(text);
+    if variant == ButtonVariant::Primary {
+        text_widget = text_widget.family(FontFamily::Name(crate::STRONG_FONT_FAMILY.into()));
+    }
+    ui.scope(|ui| {
+        let widgets = &mut ui.style_mut().visuals.widgets;
+        widgets.inactive.weak_bg_fill = normal;
+        widgets.hovered.weak_bg_fill = hover;
+        widgets.active.weak_bg_fill = active;
+        widgets.inactive.bg_stroke = stroke_normal;
+        widgets.hovered.bg_stroke = stroke_hover;
+        widgets.active.bg_stroke = stroke_active;
+        let mut button = Button::new(text_widget)
+            .corner_radius(tokens.radius.sm)
+            .sense(Sense::click());
+        if let Some(min_size) = min_size {
+            button = button.min_size(min_size);
+        }
+        ui.add(button)
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+    })
+    .inner
+}
+
+/// 按钮：Primary / Secondary / Ghost / Danger（hover/active 使用 token 反馈）。
 pub fn button(
     ui: &mut Ui,
     tokens: &DesignTokens,
     label: &str,
     variant: ButtonVariant,
 ) -> egui::Response {
-    let c = &tokens.colors;
-    let (bg, text, stroke) = match variant {
-        ButtonVariant::Primary => (c.accent, Color32::WHITE, Stroke::NONE),
-        ButtonVariant::Secondary => (
-            Color32::TRANSPARENT,
-            c.text_primary,
-            Stroke::new(1.0, c.border),
-        ),
-        ButtonVariant::Ghost => (Color32::TRANSPARENT, c.text_primary, Stroke::NONE),
-        ButtonVariant::Danger => (c.danger, Color32::WHITE, Stroke::NONE),
-    };
-    let mut text_widget = RichText::new(label).color(text);
-    if variant == ButtonVariant::Primary {
-        text_widget = text_widget.family(FontFamily::Name(crate::STRONG_FONT_FAMILY.into()));
-    }
-    let button = Button::new(text_widget)
-        .fill(bg)
-        .stroke(stroke)
-        .corner_radius(tokens.radius.sm);
-    ui.add(button)
+    add_button(ui, tokens, label, variant, None)
 }
 
 /// 固定最小尺寸的按钮（小尺寸工具栏/侧栏操作使用）。
@@ -59,28 +119,7 @@ pub fn button_sized(
     variant: ButtonVariant,
     min_size: egui::Vec2,
 ) -> egui::Response {
-    let c = &tokens.colors;
-    let (bg, text, stroke) = match variant {
-        ButtonVariant::Primary => (c.accent, Color32::WHITE, Stroke::NONE),
-        ButtonVariant::Secondary => (
-            Color32::TRANSPARENT,
-            c.text_primary,
-            Stroke::new(1.0, c.border),
-        ),
-        ButtonVariant::Ghost => (Color32::TRANSPARENT, c.text_primary, Stroke::NONE),
-        ButtonVariant::Danger => (c.danger, Color32::WHITE, Stroke::NONE),
-    };
-    let mut text_widget = RichText::new(label).color(text);
-    if variant == ButtonVariant::Primary {
-        text_widget = text_widget.family(FontFamily::Name(crate::STRONG_FONT_FAMILY.into()));
-    }
-    ui.add(
-        Button::new(text_widget)
-            .fill(bg)
-            .stroke(stroke)
-            .corner_radius(tokens.radius.sm)
-            .min_size(min_size),
-    )
+    add_button(ui, tokens, label, variant, Some(min_size))
 }
 
 /// 卡片容器：实色内容背景 + 细边框 + radius-md。
@@ -182,28 +221,43 @@ pub fn text_edit(
 
 /// 标签 chip：小胶囊按钮；选中态使用 accent 弱背景与 accent 文本。
 pub fn chip(ui: &mut Ui, tokens: &DesignTokens, label: &str, selected: bool) -> egui::Response {
-    let text_color = if selected {
-        tokens.colors.accent
+    let c = &tokens.colors;
+    let text_color = if selected { c.accent } else { c.text_secondary };
+    let (normal, hover, active, stroke_normal, stroke_hover, stroke_active) = if selected {
+        (
+            c.accent_weak,
+            c.accent_weak.lerp_to_gamma(c.accent, 0.16),
+            c.accent_weak.lerp_to_gamma(c.accent, 0.24),
+            Stroke::new(1.0, c.accent),
+            Stroke::new(1.0, c.accent),
+            Stroke::new(1.0, c.accent),
+        )
     } else {
-        tokens.colors.text_secondary
+        (
+            Color32::TRANSPARENT,
+            c.bg_hover,
+            c.bg_selected,
+            Stroke::new(1.0, c.border),
+            Stroke::new(1.0, c.accent),
+            Stroke::new(1.0, c.accent),
+        )
     };
-    let fill = if selected {
-        tokens.colors.accent_weak
-    } else {
-        Color32::TRANSPARENT
-    };
-    let stroke = if selected {
-        Stroke::new(1.0, tokens.colors.accent)
-    } else {
-        Stroke::new(1.0, tokens.colors.border)
-    };
-    ui.add(
-        Button::new(RichText::new(label).size(12.5).color(text_color))
-            .fill(fill)
-            .stroke(stroke)
-            .corner_radius(CornerRadius::same(12))
-            .min_size(vec2(0.0, 24.0)),
-    )
+    ui.scope(|ui| {
+        let widgets = &mut ui.style_mut().visuals.widgets;
+        widgets.inactive.weak_bg_fill = normal;
+        widgets.hovered.weak_bg_fill = hover;
+        widgets.active.weak_bg_fill = active;
+        widgets.inactive.bg_stroke = stroke_normal;
+        widgets.hovered.bg_stroke = stroke_hover;
+        widgets.active.bg_stroke = stroke_active;
+        ui.add(
+            Button::new(RichText::new(label).size(12.5).color(text_color))
+                .corner_radius(CornerRadius::same(12))
+                .min_size(vec2(0.0, 24.0)),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+    })
+    .inner
 }
 
 /// 右下角 Toast：3 秒后淡出，返回 true 表示应当清除。
@@ -336,6 +390,41 @@ pub fn menu_item(ui: &mut Ui, tokens: &DesignTokens, label: &str) -> egui::Respo
         label,
         FontId::proportional(13.0),
         tokens.colors.text_primary,
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// 列表行按钮（命令面板/补全候选）：32px 高，hover/active 有 token 化反馈。
+pub fn list_item(
+    ui: &mut Ui,
+    tokens: &DesignTokens,
+    label: &str,
+    selected: bool,
+) -> egui::Response {
+    let width = ui.available_width().max(120.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
+    let fill = if response.is_pointer_button_down_on() {
+        tokens.colors.bg_selected
+    } else if response.hovered() {
+        tokens.colors.bg_hover
+    } else if selected {
+        tokens.colors.accent_weak
+    } else {
+        Color32::TRANSPARENT
+    };
+    if fill != Color32::TRANSPARENT {
+        ui.painter().rect_filled(rect, tokens.radius.sm, fill);
+    }
+    ui.painter().text(
+        pos2(rect.left() + 10.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(13.0),
+        if selected {
+            tokens.colors.accent
+        } else {
+            tokens.colors.text_primary
+        },
     );
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

@@ -129,7 +129,9 @@ pub fn icon_button_sized(
         bg
     };
     paint_icon(ui.painter(), icon_rect, icon, color, icon_bg);
-    response.on_hover_text(tooltip)
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(tooltip)
 }
 
 #[cfg(test)]
