@@ -3607,3 +3607,124 @@ fn opening_modal_does_not_immediately_close_from_opening_click() {
         "打开弹窗的点击不应被当成遮罩点击而立即关闭"
     );
 }
+
+#[test]
+fn delete_confirm_footer_buttons_are_vertically_centered() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let id = state.current_note_id.clone().unwrap();
+    state.begin_delete_note(id);
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+    for _ in 0..2 {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, &mut state),
+        );
+        out.drop_without_applying_deltas();
+    }
+    let out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    fn collect(shape: &egui::Shape, texts: &mut Vec<(String, Pos2)>, rects: &mut Vec<egui::Rect>) {
+        match shape {
+            egui::Shape::Text(text) => texts.push((text.galley.text().to_owned(), text.pos)),
+            egui::Shape::Rect(rect) => rects.push(rect.rect),
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    collect(shape, texts, rects);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut texts = Vec::new();
+    let mut rects = Vec::new();
+    for clipped in &out.shapes {
+        collect(&clipped.shape, &mut texts, &mut rects);
+    }
+    out.drop_without_applying_deltas();
+    let modal = rects
+        .iter()
+        .copied()
+        .find(|rect| (rect.width() - 420.0).abs() < 8.0 && rect.height() > 100.0)
+        .expect("应找到删除确认弹窗矩形");
+    let cancel_y = texts
+        .iter()
+        .find(|(text, _)| text == "取消")
+        .map(|(_, pos)| pos.y)
+        .expect("应渲染取消按钮");
+    let footer_center = modal.bottom() - 28.0;
+    assert!(
+        (cancel_y + 8.0 - footer_center).abs() < 10.0,
+        "footer 按钮应垂直居中: button_y={cancel_y}, footer_center={footer_center}, modal={modal:?}"
+    );
+}
+
+#[test]
+fn settings_values_align_in_one_column() {
+    let mock = mock_with_two_notes();
+    mock.lock().vault_root = Some(PathBuf::from("/vault"));
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.open_settings();
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+    for _ in 0..2 {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, &mut state),
+        );
+        out.drop_without_applying_deltas();
+    }
+    let out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    fn collect(shape: &egui::Shape, texts: &mut Vec<(String, Pos2)>) {
+        match shape {
+            egui::Shape::Text(text) => texts.push((text.galley.text().to_owned(), text.pos)),
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    collect(shape, texts);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut texts = Vec::new();
+    for clipped in &out.shapes {
+        collect(&clipped.shape, &mut texts);
+    }
+    out.drop_without_applying_deltas();
+    let x_of = |needle: &str| {
+        texts
+            .iter()
+            .find(|(text, _)| text == needle)
+            .map(|(_, pos)| pos.x)
+            .unwrap_or_else(|| panic!("应渲染 {needle}: {texts:?}"))
+    };
+    let value_x = x_of("2");
+    assert!(
+        (x_of("/vault") - value_x).abs() < 1.0,
+        "Vault 值应与笔记数量值左对齐: {texts:?}"
+    );
+    assert!(
+        (x_of("新建笔记") - value_x).abs() < 1.0,
+        "快捷键说明应与设置值左对齐: {texts:?}"
+    );
+}

@@ -252,7 +252,7 @@ pub(crate) fn render_settings(ctx: &Context, backend: &Arc<dyn Backend>, state: 
                         "当前：亮色"
                     })
                     .size(13.0)
-                    .color(tokens.colors.text_secondary),
+                    .color(tokens.colors.text_primary),
                 );
             });
 
@@ -263,7 +263,7 @@ pub(crate) fn render_settings(ctx: &Context, backend: &Arc<dyn Backend>, state: 
                 ui.label(
                     egui::RichText::new(state.note_list.len().to_string())
                         .size(13.0)
-                        .color(tokens.colors.text_secondary),
+                        .color(tokens.colors.text_primary),
                 );
             });
             if let Some(root) = state.vault_root.as_ref() {
@@ -271,7 +271,7 @@ pub(crate) fn render_settings(ctx: &Context, backend: &Arc<dyn Backend>, state: 
                     ui.label(
                         egui::RichText::new(root.display().to_string())
                             .size(13.0)
-                            .color(tokens.colors.text_secondary),
+                            .color(tokens.colors.text_primary),
                     )
                     .on_hover_text(root.display().to_string());
                 });

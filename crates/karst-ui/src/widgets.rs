@@ -355,7 +355,7 @@ pub fn section_title(ui: &mut Ui, tokens: &DesignTokens, title: &str) {
         RichText::new(title)
             .size(12.0)
             .strong()
-            .color(tokens.colors.text_secondary),
+            .color(tokens.colors.text_primary),
     );
 }
 
@@ -375,21 +375,26 @@ pub fn setting_row<R>(
     label: &str,
     add_control: impl FnOnce(&mut Ui) -> R,
 ) -> R {
-    ui.horizontal_top(|ui| {
-        ui.allocate_ui_with_layout(
-            vec2(96.0, 28.0),
-            Layout::left_to_right(Align::Center),
-            |ui| {
-                ui.label(
-                    RichText::new(label)
-                        .size(13.0)
-                        .color(tokens.colors.text_secondary),
-                );
-            },
-        );
-        add_control(ui)
-    })
-    .inner
+    let result = ui
+        .horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(
+                vec2(120.0, 28.0),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    ui.set_min_width(120.0);
+                    ui.label(
+                        RichText::new(label)
+                            .size(13.0)
+                            .color(tokens.colors.text_secondary),
+                    );
+                },
+            );
+            ui.add_space(16.0);
+            add_control(ui)
+        })
+        .inner;
+    ui.add_space(4.0);
+    result
 }
 
 /// 快捷键行：左列固定 120px 键帽，右列说明。
@@ -399,6 +404,7 @@ pub fn kbd_row(ui: &mut Ui, tokens: &DesignTokens, key: &str, description: &str)
             vec2(120.0, 24.0),
             Layout::left_to_right(Align::Center),
             |ui| {
+                ui.set_min_width(120.0);
                 Frame::NONE
                     .fill(tokens.colors.bg_hover)
                     .stroke(Stroke::new(1.0, tokens.colors.border))
@@ -414,6 +420,7 @@ pub fn kbd_row(ui: &mut Ui, tokens: &DesignTokens, key: &str, description: &str)
                     });
             },
         );
+        ui.add_space(16.0);
         ui.label(
             RichText::new(description)
                 .size(13.0)
@@ -572,9 +579,7 @@ pub fn modal_dialog(
                         vec2(ui.available_width(), 56.0),
                         Layout::right_to_left(Align::Center),
                         |ui| {
-                            ui.horizontal(|ui| {
-                                footer(ui);
-                            });
+                            footer(ui);
                         },
                     );
                 });
