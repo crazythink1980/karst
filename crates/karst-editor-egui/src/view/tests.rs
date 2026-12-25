@@ -1315,7 +1315,7 @@ fn escape_leaves_table_cell_editing_and_restores_grid() {
 }
 
 #[test]
-fn typing_pipe_header_and_enter_converts_to_table_and_enters_source_editing() {
+fn typing_pipe_header_and_enter_converts_to_table_and_selects_grid() {
     let mut v = view(vec![para(1, "")]);
     let ctx = egui::Context::default();
     let screen_rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
@@ -1349,11 +1349,15 @@ fn typing_pipe_header_and_enter_converts_to_table_and_enters_source_editing() {
         "|||\n| --- | --- |\n",
         "回车应自动补分隔行并保留用户表头"
     );
-    assert_eq!(v.table_edit_source, Some(BlockId(1)));
+    assert_eq!(
+        v.table_edit_source, None,
+        "手工创建表格后不应自动进入整表源码"
+    );
+    assert_eq!(v.selected_block, Some(BlockId(1)), "应选中整个表格");
     let texts = frame_texts(&ctx, &mut v, screen_rect);
     assert!(
-        texts.iter().any(|text| text.contains("| --- | --- |")),
-        "手工创建表格后应处于源码编辑状态: {texts:?}"
+        !texts.iter().any(|text| text.contains("| --- | --- |")),
+        "手工创建表格后应显示网格而非整表源码: {texts:?}"
     );
     assert!(v.undo().unwrap().is_some(), "手工创建表格应可撤销");
     assert_eq!(v.document().blocks.len(), 1);

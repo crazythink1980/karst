@@ -242,7 +242,29 @@ impl EditorView {
                             continue;
                         }
                     }
-                    self.ensure_table_edit_for_event(event);
+                    // 表格网格上除 Ctrl/Cmd+Enter（上方处理）和 Enter（进入
+                    // 单元格编辑）外的编辑型输入不再自动切整表源码，也不允许
+                    // 静默写入表格源码；保持网格选中语义。
+                    let suppress_editing = matches!(
+                        event,
+                        egui::Event::Text(_)
+                            | egui::Event::Ime(_)
+                            | egui::Event::Paste(_)
+                            | egui::Event::Cut
+                    ) || matches!(
+                        event,
+                        egui::Event::Key {
+                            key: egui::Key::Backspace
+                                | egui::Key::Delete
+                                | egui::Key::Tab,
+                            pressed: true,
+                            modifiers,
+                            ..
+                        } if modifiers.is_none()
+                    );
+                    if suppress_editing {
+                        continue;
+                    }
                 }
                 // M3a：Ctrl/Cmd+Shift+Enter 切换当前任务项勾选。
                 if let egui::Event::Key {
@@ -483,13 +505,14 @@ impl EditorView {
                                 && effects.iter().any(|e| e.content_changed)
                             {
                                 self.mark_doc_changed(&mut output);
-                                // 手工输入表格（表头/分隔行 + 回车）转为 Table 后进入源码编辑，
-                                // 以便继续输入数据行；粘贴表格不经过这里，保持网格渲染。
+                                // 手工输入表格转成 Table 后只选中整个表格（网格），
+                                // 不自动进入整表源码；源码需显式 Ctrl/Cmd+Enter。
                                 if let Some(c) = self.current_cursor()
                                     && self.is_table_block(c.block)
                                     && !matches!(before_kind, Some(BlockKind::Table))
                                 {
-                                    self.table_edit_source = Some(c.block);
+                                    self.selected_block = Some(c.block);
+                                    self.table_edit_source = None;
                                 }
                             }
                         }

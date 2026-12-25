@@ -560,38 +560,4 @@ impl EditorView {
             }
         }
     }
-
-    /// 表格处于网格状态时，编辑类输入自动进入源码编辑模式。
-    pub(crate) fn ensure_table_edit_for_event(&mut self, event: &egui::Event) {
-        if self.table_edit_source.is_some() || self.table_cell_edit.is_some() {
-            return;
-        }
-        let Some(cursor) = self.current_cursor() else {
-            return;
-        };
-        if !self.is_table_block(cursor.block) {
-            return;
-        }
-        let editing = match event {
-            egui::Event::Text(text) => !text.is_empty(),
-            egui::Event::Ime(_) => true,
-            egui::Event::Paste(_) | egui::Event::Cut => true,
-            egui::Event::Key {
-                key,
-                pressed: true,
-                modifiers,
-                ..
-            } => {
-                modifiers.is_none()
-                    && matches!(
-                        key,
-                        egui::Key::Backspace | egui::Key::Delete | egui::Key::Tab
-                    )
-            }
-            _ => false,
-        };
-        if editing {
-            self.table_edit_source = Some(cursor.block);
-        }
-    }
 }
