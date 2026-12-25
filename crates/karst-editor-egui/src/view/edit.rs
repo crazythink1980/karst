@@ -7,7 +7,7 @@ use crate::input::block_allows_newline;
 use super::EditorView;
 
 impl EditorView {
-    /// 当前 Enter 是否会自动补新 Paragraph：Divider 转换，或表格源码末尾空行退出表格。
+    /// 当前 Enter 是否会走 Divider 自动补空段落（仅 `Paragraph` 且文本为 `---`/`***`、光标在块尾）。
     pub(crate) fn enter_needs_new_block_id(&self, cursor: &Cursor) -> bool {
         self.session
             .document()
@@ -15,13 +15,9 @@ impl EditorView {
             .iter()
             .find(|b| b.id == cursor.block)
             .is_some_and(|b| {
-                let len = b.text.chars().count();
-                (matches!(b.kind, BlockKind::Paragraph)
+                matches!(b.kind, BlockKind::Paragraph)
                     && (b.text == "---" || b.text == "***")
-                    && cursor.offset == len)
-                    || (matches!(b.kind, BlockKind::Table)
-                        && b.text.ends_with('\n')
-                        && cursor.offset == len)
+                    && cursor.offset == b.text.chars().count()
             })
     }
 

@@ -6,11 +6,16 @@ use super::table::{
     forms_table_with_previous, table_delimiter_row, table_empty_row, table_header_columns,
 };
 use super::{InputContext, cursor_at};
-use crate::block_policy::{demotes_to_paragraph_on_backspace, is_trailing_empty_line};
+use crate::block_policy::{demotes_to_paragraph_on_backspace, should_exit_on_enter};
 
 pub(super) fn translate_enter(ctx: &InputContext<'_>, text_len: usize) -> Option<Vec<Command>> {
     let block = ctx.block;
     let cursor = *ctx.cursor;
+
+    // 列表/任务项的空项、引用/Callout 与表格源码的尾随空行：统一走 ExitBlock。
+    if should_exit_on_enter(&block.kind, &block.text, cursor.offset) {
+        return Some(vec![Command::ExitBlock { block: block.id }]);
+    }
 
     match &block.kind {
         // 分隔线上回车：无操作
@@ -20,28 +25,7 @@ pub(super) fn translate_enter(ctx: &InputContext<'_>, text_len: usize) -> Option
             at: cursor,
             text: "\n".to_owned(),
         }]),
-        // 表格源码：在末尾空行再次回车退出表格，转为下方普通段落；
-        // 其余位置回车插入换行（第一次回车形成末尾空行）。
-        BlockKind::Table
-            if cursor.offset == text_len
-                && block.text.ends_with('\n')
-                && let Some(new_id) = ctx.new_block_id =>
-        {
-            Some(vec![
-                Command::DeleteRange {
-                    start: cursor_at(block.id, text_len - 1),
-                    end: cursor,
-                },
-                Command::InsertBlock {
-                    after: Some(block.id),
-                    block: Block {
-                        id: new_id,
-                        kind: BlockKind::Paragraph,
-                        text: String::new(),
-                    },
-                },
-            ])
-        }
+        // 表格源码：非空行回车插入换行（形成空行）；尾随空行已在上方统一 ExitBlock。
         BlockKind::Table => Some(vec![Command::InsertText {
             at: cursor,
             text: "\n".to_owned(),
@@ -183,27 +167,12 @@ pub(super) fn translate_enter(ctx: &InputContext<'_>, text_len: usize) -> Option
                 },
             ])
         }
-        // 引用 / Callout：
-        // - 非空行 Enter 插入软换行（同一块内多行，保持类型）；
-        // - 尾随空行（含空块）Enter 统一交给 ExitBlock：由 DocHandler 去掉尾部换行并
-        //   拆出普通 Paragraph（空块直接转 Paragraph）。
-        BlockKind::Quote { .. } => {
-            if is_trailing_empty_line(&block.text, cursor.offset) {
-                Some(vec![Command::ExitBlock { block: block.id }])
-            } else {
-                Some(vec![Command::InsertText {
-                    at: cursor,
-                    text: "\n".to_owned(),
-                }])
-            }
-        }
-        // 空列表项（无序/有序/任务）按 Enter：退出当前层级。
-        // 嵌套项由 DocHandler 查找父级列表并回退一级；顶层项转为普通段落。
-        // 非空列表项继续走 SplitBlock 产生下一项（沿用列表/任务状态）。
-        BlockKind::ListItem { .. } if block.text.is_empty() => {
-            Some(vec![Command::ExitBlock { block: block.id }])
-        }
-        // 其余块（Paragraph / Heading / ListItem）：拆块
+        // 引用 / Callout：非空行 Enter 插入软换行（保持类型）；空行退出在上方处理。
+        BlockKind::Quote { .. } => Some(vec![Command::InsertText {
+            at: cursor,
+            text: "\n".to_owned(),
+        }]),
+        // 其余块（Paragraph / Heading / 非空 ListItem）：拆块
         _ => Some(vec![Command::SplitBlock { at: cursor }]),
     }
 }

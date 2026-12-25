@@ -842,20 +842,7 @@ fn enter_on_table_trailing_empty_line_exits_to_paragraph() {
     };
     assert_eq!(
         translate_input(&context, EditorInput::Enter),
-        Some(vec![
-            Command::DeleteRange {
-                start: cur(1, b.text.chars().count() - 1),
-                end: c,
-            },
-            Command::InsertBlock {
-                after: Some(BlockId(1)),
-                block: Block {
-                    id: BlockId(99),
-                    kind: BlockKind::Paragraph,
-                    text: String::new(),
-                },
-            },
-        ])
+        Some(vec![Command::ExitBlock { block: BlockId(1) }])
     );
 }
 

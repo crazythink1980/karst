@@ -148,11 +148,11 @@ impl DocHandler {
                 }];
                 Ok((effect, inverse))
             }
-            BlockKind::Quote { .. } => {
+            BlockKind::Quote { .. } | BlockKind::Table => {
                 let text = self.document.blocks[idx].text.clone();
                 if !text.is_empty() && !text.ends_with('\n') {
                     return Err(KarstError::InvalidCommand {
-                        reason: "ExitBlock 的引用/Callout 必须以空行结尾".to_owned(),
+                        reason: "ExitBlock 的引用/Callout/表格必须以空行结尾".to_owned(),
                     });
                 }
                 if text.is_empty() {
@@ -225,7 +225,7 @@ impl DocHandler {
                 Ok((effect, inverse))
             }
             _ => Err(KarstError::InvalidCommand {
-                reason: "ExitBlock 只能用于列表项或引用/Callout".to_owned(),
+                reason: "ExitBlock 只能用于列表项、引用/Callout 或表格".to_owned(),
             }),
         }
     }

@@ -41,6 +41,15 @@ pub(crate) fn is_trailing_empty_line(text: &str, offset: usize) -> bool {
     line_bounds(text, offset).is_trailing_empty
 }
 
+/// Enter 是否应触发 `ExitBlock`：列表/任务项（空项退出当前层级）以及
+/// 引用/Callout、表格源码（尾随空行退出为普通段落）。
+pub(crate) fn should_exit_on_enter(kind: &BlockKind, text: &str, offset: usize) -> bool {
+    matches!(
+        kind,
+        BlockKind::ListItem { .. } | BlockKind::Quote { .. } | BlockKind::Table
+    ) && is_trailing_empty_line(text, offset)
+}
+
 /// 非空块按 Enter 拆块后，新块应延续的类型。
 pub(crate) fn next_kind_after_split(kind: &BlockKind) -> BlockKind {
     match kind {
@@ -202,5 +211,40 @@ mod tests {
             number: 0,
             checked: None,
         }));
+        assert!(should_exit_on_enter(
+            &BlockKind::ListItem {
+                ordered: false,
+                indent: 0,
+                number: 0,
+                checked: Some(false),
+            },
+            "",
+            0
+        ));
+        assert!(!should_exit_on_enter(
+            &BlockKind::ListItem {
+                ordered: false,
+                indent: 0,
+                number: 0,
+                checked: None,
+            },
+            "item",
+            4
+        ));
+        assert!(should_exit_on_enter(
+            &BlockKind::Quote { callout: None },
+            "line\n",
+            5
+        ));
+        assert!(!should_exit_on_enter(
+            &BlockKind::Quote { callout: None },
+            "line",
+            4
+        ));
+        assert!(should_exit_on_enter(
+            &BlockKind::Table,
+            "| a |\n| --- |\n| b |\n",
+            20
+        ));
     }
 }

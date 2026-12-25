@@ -2542,3 +2542,35 @@ fn exit_block_rejects_quote_without_trailing_empty_line() {
     let mut h = handler(vec![block(1, BlockKind::Quote { callout: None }, "line")]);
     assert!(h.apply(&Command::ExitBlock { block: BlockId(1) }).is_err());
 }
+
+#[test]
+fn exit_table_block_trims_trailing_empty_line_and_creates_paragraph() {
+    let mut h = handler(vec![block(
+        1,
+        BlockKind::Table,
+        "| a | b |\n|---|---|\n| 1 | 2 |\n",
+    )]);
+    let next_before = h.next_block_id();
+    let effect = h.apply(&Command::ExitBlock { block: BlockId(1) }).unwrap();
+    assert_eq!(kinds(&h), vec![BlockKind::Table, BlockKind::Paragraph]);
+    assert_eq!(texts(&h), vec!["| a | b |\n|---|---|\n| 1 | 2 |", ""]);
+    let new_id = h.document().blocks[1].id;
+    assert_eq!(new_id.0, next_before);
+    assert_eq!(effect.created_blocks, vec![new_id]);
+    assert_eq!(
+        h.cursor().cursor,
+        Some(Cursor {
+            block: new_id,
+            offset: 0
+        })
+    );
+    assert_inv(&h);
+    h.undo().unwrap();
+    assert_eq!(kinds(&h), vec![BlockKind::Table]);
+    assert_eq!(texts(&h), vec!["| a | b |\n|---|---|\n| 1 | 2 |\n"]);
+    assert_eq!(h.next_block_id(), next_before);
+    h.redo().unwrap();
+    assert_eq!(kinds(&h), vec![BlockKind::Table, BlockKind::Paragraph]);
+    assert_eq!(h.document().blocks[1].id, new_id);
+    assert_inv(&h);
+}
