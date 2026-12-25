@@ -585,11 +585,12 @@ pub fn modal_dialog(
             );
         });
 
-    let close_requested = if dismissible {
-        close_button_clicked || modal.should_close()
-    } else {
-        close_button_clicked
-    };
+    // 遮罩只拦截背景交互，不负责关闭弹窗；关闭只来自 X、footer 按钮或 Esc。
+    let escape = dismissible
+        && modal.is_top_modal
+        && !modal.any_popup_open
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    let close_requested = close_button_clicked || escape;
     // 新模态 Area 需要下一帧才能进入 egui 图层顺序并绘制，主动请求一次重绘。
     ctx.request_repaint();
     ModalDialogResponse { close_requested }

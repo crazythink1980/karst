@@ -3412,7 +3412,7 @@ fn local_datetime_format_is_readable() {
 }
 
 #[test]
-fn clicking_modal_backdrop_closes_dismissible_modal() {
+fn clicking_modal_backdrop_does_not_close_dialog() {
     let mock = mock_with_two_notes();
     let backend: Arc<dyn Backend> = mock.clone();
     let mut state = init(&backend, host());
@@ -3451,7 +3451,10 @@ fn clicking_modal_backdrop_closes_dismissible_modal() {
         );
         out.drop_without_applying_deltas();
     }
-    assert!(!state.settings_open, "点击遮罩应关闭设置弹窗");
+    assert!(
+        state.settings_open,
+        "点击遮罩只拦截背景交互，不应关闭设置弹窗；关闭应使用 Esc/X/按钮"
+    );
 }
 
 #[test]
