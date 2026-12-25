@@ -342,42 +342,53 @@ pub(crate) fn render_settings(ctx: &Context, backend: &Arc<dyn Backend>, state: 
         true,
         |ui| {
             ui.horizontal_top(|ui| {
-                // 左侧分区导航栏
-                egui::Frame::NONE
-                    .fill(tokens.colors.bg_sidebar)
-                    .stroke(egui::Stroke::new(1.0, tokens.colors.border_subtle))
-                    .corner_radius(tokens.radius.md)
-                    .inner_margin(egui::Margin::symmetric(6, 8))
-                    .show(ui, |ui| {
-                        ui.set_width(120.0);
-                        ui.set_min_height(250.0);
-                        for (section, label) in [
-                            (SettingsSection::Appearance, "外观"),
-                            (SettingsSection::General, "常规"),
-                            (SettingsSection::Features, "剪藏与 AI"),
-                        ] {
-                            if widgets::nav_item(
-                                ui,
-                                &tokens,
-                                label,
-                                state.settings_section == section,
-                            )
-                            .clicked()
-                            {
-                                state.settings_section = section;
-                            }
-                            ui.add_space(2.0);
-                        }
-                    });
+                // 左侧分区导航栏：固定 140px 外宽，内部垂直排列。
+                ui.allocate_ui_with_layout(
+                    egui::vec2(140.0, 176.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_min_width(140.0);
+                        egui::Frame::NONE
+                            .fill(tokens.colors.bg_sidebar)
+                            .stroke(egui::Stroke::new(1.0, tokens.colors.border_subtle))
+                            .corner_radius(tokens.radius.md)
+                            .inner_margin(egui::Margin::symmetric(6, 8))
+                            .show(ui, |ui| {
+                                ui.set_min_width(128.0);
+                                ui.set_max_width(128.0);
+                                ui.set_min_height(160.0);
+                                ui.vertical(|ui| {
+                                    for (section, label) in [
+                                        (SettingsSection::Appearance, "外观"),
+                                        (SettingsSection::General, "常规"),
+                                        (SettingsSection::Features, "剪藏与 AI"),
+                                    ] {
+                                        if widgets::nav_item(
+                                            ui,
+                                            &tokens,
+                                            label,
+                                            state.settings_section == section,
+                                        )
+                                        .clicked()
+                                        {
+                                            state.settings_section = section;
+                                        }
+                                        ui.add_space(2.0);
+                                    }
+                                });
+                            });
+                    },
+                );
 
                 ui.add_space(16.0);
 
-                // 右侧内容区
+                // 右侧内容区：固定 384px，与左侧对齐；内容少时不再撑出大块空白。
                 ui.allocate_ui_with_layout(
-                    egui::vec2(360.0, 280.0),
+                    egui::vec2(384.0, 176.0),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
-                        ui.set_min_width(360.0);
+                        ui.set_min_width(384.0);
+                        ui.set_min_height(176.0);
                         match state.settings_section {
                             SettingsSection::Appearance => {
                                 settings_card(ui, &tokens, "主题外观", None, |ui| {

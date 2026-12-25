@@ -3987,3 +3987,63 @@ fn open_menu_suspends_editor_input_and_closing_restores_it() {
         "菜单关闭后编辑器应恢复输入"
     );
 }
+
+#[test]
+fn settings_navigation_is_vertical_and_content_sits_to_the_right() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.open_settings();
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+    for _ in 0..3 {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, &mut state),
+        );
+        out.drop_without_applying_deltas();
+    }
+    let out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    fn pos_of(shapes: &[egui::epaint::ClippedShape], target: &str) -> Pos2 {
+        fn walk(shape: &egui::Shape, target: &str) -> Option<Pos2> {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == target => Some(t.pos),
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| walk(s, target)),
+                _ => None,
+            }
+        }
+        shapes
+            .iter()
+            .find_map(|c| walk(&c.shape, target))
+            .unwrap_or_else(|| panic!("应渲染 {target}"))
+    }
+    let appearance = pos_of(&out.shapes, "外观");
+    let general = pos_of(&out.shapes, "常规");
+    let features = pos_of(&out.shapes, "剪藏与 AI");
+    let content = pos_of(&out.shapes, "主题外观");
+    out.drop_without_applying_deltas();
+    assert!(
+        (appearance.x - general.x).abs() < 1.0 && (general.x - features.x).abs() < 1.0,
+        "导航项应垂直排列、左对齐: {:?} {:?} {:?}",
+        appearance,
+        general,
+        features
+    );
+    assert!(
+        general.y > appearance.y && features.y > general.y,
+        "导航项纵向顺序错误"
+    );
+    assert!(
+        content.x > appearance.x + 140.0,
+        "右侧内容应在导航栏右侧: nav={appearance:?} content={content:?}"
+    );
+}
