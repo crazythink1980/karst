@@ -264,43 +264,46 @@ fn latin_main_fonts_are_used_even_when_preferred_family_is_cjk() {
     assert_eq!(selected.mono.as_ref().unwrap().family, "Noto Sans Mono");
     assert_eq!(
         selected.cjk_fallback.as_ref().unwrap().family,
-        "WenQuanYi Micro Hei"
+        "Noto Sans CJK SC",
+        "存在可提供粗体的 CJK 字体时，regular/strong 共用一份"
     );
 }
 
 #[test]
-fn cjk_fallback_priority_is_wenquanyi_then_droid_then_noto() {
+fn cjk_single_font_prefers_bold_capable_then_wenquanyi_then_droid() {
     let preferred = DefaultFamilies::default();
-    let both = MockSource::new(&[
+    let all = MockSource::new(&[
         ("WenQuanYi Micro Hei", 100),
         ("Droid Sans Fallback", 100),
         ("Noto Sans CJK SC", 100),
     ]);
+    let selected = select_fonts_from(&all, &preferred, None);
     assert_eq!(
-        select_fonts_from(&both, &preferred, None)
+        selected.cjk_fallback.as_ref().unwrap().family,
+        "Noto Sans CJK SC",
+        "有粗体能力时只加载一份 Noto CJK 同时服务 regular/strong"
+    );
+    assert_eq!(
+        selected.cjk_bold.as_ref().unwrap().family,
+        "Noto Sans CJK SC"
+    );
+
+    let no_bold = MockSource::new(&[("WenQuanYi Micro Hei", 100), ("Droid Sans Fallback", 100)]);
+    assert_eq!(
+        select_fonts_from(&no_bold, &preferred, None)
             .cjk_fallback
             .unwrap()
             .family,
         "WenQuanYi Micro Hei"
     );
 
-    let droid_and_noto =
-        MockSource::new(&[("Droid Sans Fallback", 100), ("Noto Sans CJK SC", 100)]);
+    let only_droid = MockSource::new(&[("Droid Sans Fallback", 100)]);
     assert_eq!(
-        select_fonts_from(&droid_and_noto, &preferred, None)
+        select_fonts_from(&only_droid, &preferred, None)
             .cjk_fallback
             .unwrap()
             .family,
         "Droid Sans Fallback"
-    );
-
-    let only_noto = MockSource::new(&[("Noto Sans CJK SC", 100)]);
-    assert_eq!(
-        select_fonts_from(&only_noto, &preferred, None)
-            .cjk_fallback
-            .unwrap()
-            .family,
-        "Noto Sans CJK SC"
     );
 }
 
@@ -392,7 +395,7 @@ fn mono_pairs_with_matching_proportional_family_for_baseline_alignment() {
 }
 
 #[test]
-fn bold_cjk_fallback_uses_bold_capable_candidate_only_in_strong_family() {
+fn bold_cjk_capable_candidate_is_reused_for_regular_and_strong() {
     let source = MockSource::new(&[
         ("Noto Sans", 700),
         ("Noto Sans Mono", 600),
@@ -402,12 +405,12 @@ fn bold_cjk_fallback_uses_bold_capable_candidate_only_in_strong_family() {
     let selected = select_fonts_from(&source, &DefaultFamilies::default(), None);
     assert_eq!(
         selected.cjk_fallback.as_ref().unwrap().family,
-        "WenQuanYi Micro Hei"
+        "Noto Sans CJK SC",
+        "只加载一份 Noto CJK 同时服务 regular/strong"
     );
     assert_eq!(
         selected.cjk_bold.as_ref().unwrap().family,
-        "Noto Sans CJK SC",
-        "strong family 应使用可变字重 CJK 字体作为粗体回退"
+        "Noto Sans CJK SC"
     );
     let definitions = build_definitions_from_selected(&selected);
     assert!(definitions.font_data.contains_key(CJK_KEY));
@@ -416,11 +419,17 @@ fn bold_cjk_fallback_uses_bold_capable_candidate_only_in_strong_family() {
     assert!(proportional.iter().any(|key| key == CJK_KEY));
     assert!(
         !proportional.iter().any(|key| key == CJK_BOLD_KEY),
-        "常规正文不应加载粗体 CJK fallback"
+        "常规正文不应直接使用粗体字重 key"
     );
     let strong = &definitions.families[&FontFamily::Name(STRONG_FONT_FAMILY.into())];
     assert!(
         strong.iter().any(|key| key == CJK_BOLD_KEY),
         "strong family 应优先粗体 CJK fallback: {strong:?}"
+    );
+    let regular_font = &definitions.font_data[CJK_KEY];
+    let bold_font = &definitions.font_data[CJK_BOLD_KEY];
+    assert!(
+        std::sync::Arc::ptr_eq(&regular_font.font, &bold_font.font),
+        "常规与粗体 FontData 应共享同一份字体字节"
     );
 }

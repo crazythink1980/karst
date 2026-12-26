@@ -1239,7 +1239,7 @@ pub struct DiffHunk {
 
 - 启动时由 `karst-shell::fonts::register_system_fonts` 用 `fontdb` 枚举系统字体，并在 `egui_wgpu::Painter` 初始化前写入 `egui::FontDefinitions`。
 - **拉丁主字体**：proportional 优先 `Inter` / `Noto Sans` / `DejaVu Sans` / `Liberation Sans` / `Cantarell` / `Adwaita Sans`；monospace 优先与比例主字体同族配对（`Noto Sans` ↔ `Noto Sans Mono`、`Adwaita Sans` ↔ `Adwaita Mono` 等），无配对时再按 `JetBrains Mono` / `DejaVu Sans Mono` / `Liberation Mono` / `Noto Sans Mono` / `Adwaita Mono`。GNOME 默认字体仅在非 CJK 时作为主字体候选，避免 30MB 级 CJK TTC 被当主字体。行内代码与正文同字号、同行高，仅切换等宽 family，保证英文高度/基线对齐。
-- **CJK fallback**：`CJK_CANDIDATES` 顺序为 `WenQuanYi Micro Hei` → `WenQuanYi Zen Hei` → `Droid Sans Fallback` → `Noto Sans CJK SC` → `Noto Sans SC` → `Source Han Sans SC` → `Microsoft YaHei` → `PingFang SC`；优先小体积字体。`KARST_CJK_FONT` 可用 family 名或字体文件路径覆盖。
+- **CJK fallback**：优先选择可提供可变粗体的 `Noto Sans CJK SC` / `Noto Sans SC` / `Source Han Sans SC` 作为唯一 CJK 字体（常规+粗体共享字节）；不存在时再按 `WenQuanYi Micro Hei` → `WenQuanYi Zen Hei` → `Droid Sans Fallback` → `Noto Sans CJK SC` → … 选择小体积字体。`KARST_CJK_FONT` 可用 family 名或字体文件路径覆盖。
 - 回退顺序为拉丁主字体 → 符号/emoji 回退 → CJK 回退 → egui 默认字体；emoji 放在 CJK 之前，避免 ✅/⚠/❌ 被 CJK 字体的窄符号字形截成竖条。
 - 比例与等宽主字体分别判断是否需要 CJK fallback（不再使用全局 `system_has_cjk` 开关）；CJK 字体只读取并插入一份 `FontData`，同一个 key 同时加入 Proportional/Monospace/strong 的 fallback 链，不重复占用字节。
 - 启动日志会输出选中的 proportional/monospace/cjk_fallback/emoji 族名、文件大小和 TTC face 索引，便于用 `KARST_RENDERER=glow|wgpu` 对比 VmRSS。

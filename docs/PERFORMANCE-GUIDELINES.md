@@ -19,7 +19,7 @@
 - 比例主字体和等宽主字体必须优先选择小体积拉丁字体，**不得**把 CJK 字体作为 proportional/monospace 主字体。
 - 等宽主字体优先与比例主字体同族的 mono 配对（`Noto Sans` ↔ `Noto Sans Mono`、`Adwaita Sans` ↔ `Adwaita Mono`、`Liberation Sans` ↔ `Liberation Mono`、`DejaVu Sans` ↔ `DejaVu Sans Mono`）；同族字体的 ascent/descent 一致，行内代码与正文基线才能对齐。无配对时再按拉丁等宽候选（JetBrains Mono、DejaVu Sans Mono、Liberation Mono、Noto Sans Mono）查找。
 - 行内代码使用与正文相同的字号与 `line_height`，仅切换等宽 family；不得通过缩小字号（如 0.95×）导致英文高度/基线与正文不齐。
-- 常规 CJK 字体只作为 fallback 加载一份，供 Proportional/Monospace 使用；strong family 单独加载一份粗体 CJK fallback（如 `Noto Sans CJK SC` 的可变字重），只注入 strong family。两份若来自同一字体文件，必须共享 `Arc<Vec<u8>>`；不要将粗体 fallback 注入正文/等宽 regular 链。
+- CJK 优先只加载**一份可同时提供常规与粗体的字体**（如 `Noto Sans CJK SC` 可变字重）：同一份字节分别生成 400/700 两个 `FontData`，同时供正文/等宽与 strong family 使用。不要一边加载 Noto Sans CJK 一边再加载文泉驿，造成重复常驻。只有系统没有粗体能力的 CJK 字体时，才退回文泉驿/Droid 常规候选（strong 复用同一份）。
 - CJK fallback 选择顺序必须小体积优先：
   `WenQuanYi Micro Hei` → `WenQuanYi Zen Hei` → `Droid Sans Fallback` → `Noto Sans CJK SC` → `Noto Sans SC` → `Source Han Sans SC` → `Microsoft YaHei` → `PingFang SC`。
 - 不得依赖 `NotoSansMonoCJK-VF.ttc` 这类 30MB 级等宽 CJK TTC 作为常规路径；`KARST_CJK_FONT` 可显式覆盖 family 名或字体文件路径。
@@ -27,7 +27,7 @@
 - 启动时必须输出实际选中的字体日志，至少包含：`proportional`、`monospace`、`cjk_fallback`、`emoji` 的族名与文件大小。格式参考：
 
 ```text
-karst-shell: proportional=Noto Sans (0.68MB, index=0), monospace=Noto Sans Mono (0.54MB, index=0), cjk_fallback=WenQuanYi Micro Hei (4.94MB, index=0), cjk_bold=Noto Sans CJK SC (31.17MB, index=2), emoji=Noto Emoji (0.85MB, index=0)
+karst-shell: proportional=Noto Sans (0.68MB, index=0), monospace=Noto Sans Mono (0.54MB, index=0), cjk_fallback=Noto Sans CJK SC (31.17MB, index=2), cjk_bold=reuse-cjk_fallback, emoji=Noto Emoji (0.85MB, index=0)
 ```
 
 - 字体选择逻辑必须与真实 `fontdb` 解耦，允许通过 mock `FontSource` 测试候选顺序、覆盖、复用与去重，不依赖机器上实际安装了哪些字体。
@@ -227,7 +227,7 @@ default_depth_is_bounded_and_undo_respects_byte_budget
 ### 7.1 当前默认值（2026-12-26）
 
 - 字体：拉丁 proportional 优先 `Inter / Noto Sans / DejaVu Sans / Liberation Sans / Cantarell / Adwaita Sans`；拉丁 monospace 优先 `JetBrains Mono / DejaVu Sans Mono / Liberation Mono / Noto Sans Mono / Adwaita Mono`；CJK fallback 文泉驿优先，其次 Droid，再次 Noto。
-- 本机实测日志：`proportional=Noto Sans (0.68MB)`、`monospace=Noto Sans Mono (0.54MB)`（与正文同族配对，行内代码/正文基线一致）、`cjk_fallback=WenQuanYi Micro Hei (4.94MB)`、`cjk_bold=Noto Sans CJK SC (31.17MB)`、`emoji=Noto Emoji (0.85MB)`。注意：为了让中文真正加粗，strong family 会额外加载粗体 CJK fallback，约增加 31MB 常驻内存；如果后续必须优先内存，需要单独讨论合成粗体或关闭该回退。
+- 本机实测日志：`proportional=Noto Sans (0.68MB)`、`monospace=Noto Sans Mono (0.54MB)`（与正文同族配对，行内代码/正文基线一致）、`cjk_fallback=Noto Sans CJK SC (31.17MB)`、`cjk_bold=reuse-cjk-fallback`、`emoji=Noto Emoji (0.85MB)`。Noto CJK 一份字节同时生成常规/粗体两个 `FontData`，不再额外加载文泉驿。注意：为了让中文真正加粗，需承载 Noto Sans CJK 的约 31MB；若系统没有粗体 CJK 字体，才加载文泉驿/Droid 作为常规回退。
 - note cache：2；undo：256 条 / 8MB；图片缓存：32 项 / 约 64MB RGBA8 像素预算；离屏渲染缓存：视口 ±2 块。
 
 ### 7.2 2026-12-26 空闲 CPU 事件复盘

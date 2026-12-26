@@ -76,7 +76,7 @@
 ### 3.3 字体
 
 - **UI 字体**：proportional 优先 `Inter` / `Noto Sans` / `DejaVu Sans` / `Liberation Sans` / `Cantarell` / `Adwaita Sans`；monospace 优先与比例主字体同族配对（`Noto Sans` ↔ `Noto Sans Mono` 等），无配对时再按 `JetBrains Mono` / `DejaVu Sans Mono` / `Liberation Mono` / `Noto Sans Mono` / `Adwaita Mono`。proportional/monospace 均不使用 CJK 字体作为主字体。行内代码与正文同字号、同行高，仅切换等宽 family，避免英文高度/基线不齐。
-- **CJK fallback**：`WenQuanYi Micro Hei` → `WenQuanYi Zen Hei` → `Droid Sans Fallback` → `Noto Sans CJK SC` → …；`KARST_CJK_FONT` 可指定 family 或字体路径。常规 CJK 一份供正文/等宽，strong 另用一份粗体 CJK fallback（优先 Noto Sans CJK SC / Noto Sans SC / Source Han Sans SC），粗体 fallback 不进入正文链。
+- **CJK fallback**：优先 `Noto Sans CJK SC` / `Noto Sans SC` / `Source Han Sans SC` 一份字体同时服务常规与粗体（同一字节生成 400/700 `FontData`）；不存在粗体能力字体时才退回 `WenQuanYi Micro Hei` → `WenQuanYi Zen Hei` → `Droid Sans Fallback`。`KARST_CJK_FONT` 可指定 family 或字体路径。
 - **正文大小**：`15px`；行高 `1.65`。
 - **标题缩放**：H1 `1.9×`（28.5px）、H2 `1.4×`（21px）、H3 `1.17×`（17.55px）、H4 `1.07×`、H5/H6 `1.0×`；标题上留白 12px（叠加前块 12px 段间距 ≈ 24px），段间距 12px，列表项间距 4px，列表 marker 列宽 24px。
 - **行内代码**：`0.88em` 等宽、圆角 4px、背景横向 3px / 纵向 3px 留白；只用于代码/命令/路径片段，不要把整句中文说明包进 code。

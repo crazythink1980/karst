@@ -353,15 +353,20 @@ fn select_fonts_from(
         })
         .or_else(|| find_latin_font(source, SYSTEM_MONO_CANDIDATES));
 
-    let cjk_fallback = cjk_override
-        .and_then(|value| source.by_override(value))
-        .or_else(|| find_font_by_source(source, CJK_CANDIDATES));
-    let cjk_bold = cjk_fallback
+    // 如果一个 CJK 字体同时具备可变粗体（Noto Sans CJK SC 等），就只加载这一份并同时
+    // 服务常规正文与 strong family，避免再额外加载文泉驿/Droid。只有在没有这种字体时，
+    // 才退回小体积常规候选（文泉驿 → Droid → Noto）并在 strong 中复用同一份。
+    let override_font = cjk_override.and_then(|value| source.by_override(value));
+    let bold_candidate = override_font
         .as_ref()
         .filter(|font| BOLD_CJK_CANDIDATES.contains(&font.family.as_str()))
         .cloned()
-        .or_else(|| find_font_by_source(source, BOLD_CJK_CANDIDATES))
-        .or_else(|| cjk_fallback.clone());
+        .or_else(|| find_font_by_source(source, BOLD_CJK_CANDIDATES));
+    let cjk_fallback = override_font
+        .clone()
+        .or_else(|| bold_candidate.clone())
+        .or_else(|| find_font_by_source(source, CJK_CANDIDATES));
+    let cjk_bold = bold_candidate.or_else(|| cjk_fallback.clone());
 
     let emoji_fallback = find_font_by_source(source, EMOJI_CANDIDATES).filter(|emoji| {
         !sans.as_ref().is_some_and(|f| f.same_face(emoji))
@@ -520,11 +525,18 @@ fn describe_fonts(selected: &SelectedFonts) -> String {
             None => format!("{label}=egui-default"),
         }
     }
+    let cjk_bold = match (&selected.cjk_bold, &selected.cjk_fallback) {
+        (Some(bold), Some(fallback)) if bold.same_face(fallback) => {
+            "cjk_bold=reuse-cjk_fallback".to_owned()
+        }
+        (Some(bold), _) => part("cjk_bold", &Some(bold.clone())),
+        (None, _) => "cjk_bold=egui-default".to_owned(),
+    };
     [
         part("proportional", &selected.sans),
         part("monospace", &selected.mono),
         part("cjk_fallback", &selected.cjk_fallback),
-        part("cjk_bold", &selected.cjk_bold),
+        cjk_bold,
         part("emoji", &selected.emoji_fallback),
     ]
     .join(", ")
