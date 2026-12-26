@@ -16,6 +16,10 @@ Karst 是一个本地优先的 Rust 桌面 Markdown 笔记应用：文件系统�
 # 运行应用（需提供或自动创建 vault 目录）
 cargo run -p karst-app -- --vault /tmp/karst-vault
 
+# 发布构建（默认 strip/LTO/单 codegen unit/panic=abort，当前约 16.7MB）
+cargo build --offline --release -p karst-app
+./target/release/karst --vault /tmp/karst-vault
+
 # 全工作区验证（fmt/clippy/test）
 ./scripts/ci.sh
 

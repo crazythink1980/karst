@@ -244,7 +244,37 @@ default_depth_is_bounded_and_undo_respects_byte_budget
 
 ---
 
-## 8. 变更控制
+## 8. Release 构建体积
+
+根 `Cargo.toml` 已配置 release profile：
+
+```toml
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+```
+
+2026-12-26 实测（Fedora x86_64，当前依赖集）：
+
+| 构建 | 文件大小 | `size` text | 说明 |
+| --- | ---: | ---: | --- |
+| 默认 release（未 strip） | 25MB | 18.95MB | `.symtab` + `.strtab` 约 5.9MB；未启用 LTO/单 codegen unit |
+| 仅手工 `strip` | 19MB | 约 18.95MB | 仅去掉符号表/字符串表 |
+| 当前 release profile | **16.7MB**（16,727,944 bytes） | 16.17MB | `strip=true + lto=thin + codegen-units=1 + panic=abort` |
+
+规则：
+
+- 发布构建必须启用 `strip = true`；需要调试符号时使用单独的 `release-with-debug` profile，不要关闭默认 release 的 strip。
+- 更改 release profile 后，必须重新执行 `cargo build --offline --release -p karst-app` 并记录文件大小与 `size`。
+- 当前最大的结构体积来源是 `wgpu` + `naga` 与 `egui_glow` 两个渲染后端同时链接。若需要进一步压到 15MB 以下，应通过 Cargo feature 裁剪单个渲染后端；不要删除 UOS/Deepin 的 glow 回退，除非明确接受平台兼容性变化。
+- `rusqlite` 的 bundled SQLite、字体整形（harfrust/skrifa）和 PNG/JPEG 解码仍有压缩空间，但更换系统 SQLite 或删除格式会引入运行时版本/功能兼容问题，不作为默认优化。
+- 不使用 `opt-level = "z"` 作为默认，避免用编辑/渲染性能换取少量体积。
+
+---
+
+## 9. 变更控制
 
 - 修改本文件中的默认阈值（缓存容量、undo 预算、图片像素预算、字体候选）必须同时更新：
   1. 实现代码中的常量与测试；
