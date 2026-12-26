@@ -126,6 +126,32 @@ fn notebook_paths_and_hidden_or_deep_directories_share_flat_filter() {
 }
 
 #[test]
+fn access_open_events_are_ignored_before_hash_read() {
+    let tmp = TempDir::new("notify-access");
+    let vault = Vault::open(tmp.path().join("vault")).unwrap();
+    let notes = notes_dir_of(&vault);
+    let md = notes.join("a.md");
+    std::fs::write(&md, b"hello").unwrap();
+    let rw = empty_rw();
+    // 文件存在且可读：Access 事件仍必须在读取 hash 前返回 None（否则读本身会再次
+    // 触发 OPEN/CLOSE_NOWRITE，形成 inotify 自激循环）。
+    for kind in [
+        notify::EventKind::Access(notify::event::AccessKind::Open(
+            notify::event::AccessMode::Any,
+        )),
+        notify::EventKind::Access(notify::event::AccessKind::Close(
+            notify::event::AccessMode::Read,
+        )),
+    ] {
+        assert_eq!(
+            translate_event(&event(kind, &md), &rw, &notes),
+            None,
+            "Access 事件应在读 hash 之前被过滤"
+        );
+    }
+}
+
+#[test]
 fn modify_metadata_is_ignored() {
     let tmp = TempDir::new("notify-meta");
     let vault = Vault::open(tmp.path().join("vault")).unwrap();

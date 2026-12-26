@@ -320,7 +320,7 @@ impl Theme {
 - **新建笔记本**：顶栏菜单/命令面板/侧栏 `+` 打开独立模态（宽度 460）：名称输入 + 六种图标选择 + 错误提示；创建后刷新侧栏并 toast。名称校验拒绝空、`/`、`\`、`..`、隐藏名与超过 80 字符；重名报 `NotebookExists`。
 - **搜索/命令面板**：笔记条目显示 `笔记本 / 标题`（未分类不显示前缀）。
 - **缓存边界**：note cache 2（缓存时释放布局/渲染/图片缓存）；undo 深度 256 + 8MB 预算；图片纹理最多 32 项/约 64MB RGBA8 像素预算 LRU；`rendered_paints` 仅保留视口 ± 2 块，离屏释放行盒但保留高度估算。
-- **重绘与 CPU**：`modal_dialog` 不再每帧无条件 `request_repaint`；由 `render` 仅在“无模态 → 有模态”的切换帧请求一次重绘，模态淡入完成后不持续重绘。Toast 前 3 秒使用 `request_repaint_after(3s)`，淡出阶段 16ms；loading 动画 33ms。`Shell` 使用 `repaint_deadline` + `ControlFlow::WaitUntil` 调度延迟重绘，不再用 `egui_ctx.has_requested_repaint()` 立即唤醒（该 API 对延迟重绘也返回 true，会造成忙循环）。`egui-winit` 对 `RedrawRequested` 也返回 `repaint: true`，Shell 对该事件不再二次 `request_redraw`，避免永久重绘循环。
+- **重绘与 CPU**：`modal_dialog` 不再每帧无条件 `request_repaint`；由 `render` 仅在“无模态 → 有模态”的切换帧请求一次重绘，模态淡入完成后不持续重绘。Toast 前 3 秒使用 `request_repaint_after(3s)`，淡出阶段 16ms；loading 动画 33ms。`Shell` 使用 `repaint_deadline` + `ControlFlow::WaitUntil` 调度延迟重绘，不再用 `egui_ctx.has_requested_repaint()` 立即唤醒（该 API 对延迟重绘也返回 true，会造成忙循环）。`egui-winit` 对 `RedrawRequested` 也返回 `repaint: true`，Shell 对该事件不再二次 `request_redraw`，避免永久重绘循环。另有两条空闲唤醒源已修复：notify 事件过滤必须先于 hash 读取（读取文件会触发 inotify Access 事件形成自激循环）；IME 候选框区域按整数像素去重，避免 Wayland 重复回发 `Preedit("")` 引起每帧重绘。
 
 ### 11.4 组件与交互规范
 

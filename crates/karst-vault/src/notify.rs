@@ -119,8 +119,24 @@ pub(crate) fn translate_event(
         return None;
     }
 
-    // 3) 自身写入去重：文件仍存在时读字节算 hash，与登记匹配且在 TTL 内 → 丢弃
-    if path.is_file() {
+    // 3) 先做 EventKind 过滤，再做自身写入去重。
+    //
+    // inotify 默认监听 OPEN/CLOSE_NOWRITE 等访问事件；如果先读文件算 hash，读取本身
+    // 又会触发 Access 事件，形成“读文件 → Access → 再读文件”的自激循环（notify 线程
+    // 100% CPU）。Access/元数据/未知事件必须在任何文件读取之前返回 None。
+    let is_change = match &event.kind {
+        notify::EventKind::Create(_) => true,
+        notify::EventKind::Modify(ModifyKind::Metadata(_)) => return None,
+        notify::EventKind::Modify(_) => true,
+        notify::EventKind::Remove(_) => false,
+        // Access / Any / Other：非变更或不确定的事件不发
+        notify::EventKind::Access(_) | notify::EventKind::Any | notify::EventKind::Other => {
+            return None;
+        }
+    };
+
+    // 4) 自身写入去重：仅变更事件需要读字节算 hash，与登记匹配且在 TTL 内 → 丢弃
+    if is_change && path.is_file() {
         let now = Instant::now();
         if let Ok(bytes) = std::fs::read(path) {
             let hash = fnv1a64(&bytes);
@@ -135,14 +151,12 @@ pub(crate) fn translate_event(
         }
     }
 
-    // 4) EventKind 映射
+    // 5) 映射为后端消费的文件事件
     match &event.kind {
         notify::EventKind::Create(_) => Some(FileEvent::Created(path.clone())),
-        notify::EventKind::Modify(ModifyKind::Metadata(_)) => None,
         notify::EventKind::Modify(_) => Some(FileEvent::Changed(path.clone())),
         notify::EventKind::Remove(_) => Some(FileEvent::Removed(path.clone())),
-        // Access / Any / Other：非变更或不确定的事件不发
-        notify::EventKind::Access(_) | notify::EventKind::Any | notify::EventKind::Other => None,
+        _ => None,
     }
 }
 

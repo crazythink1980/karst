@@ -4314,7 +4314,10 @@ fn idle_editor_does_not_request_continuous_repaint() {
         out.drop_without_applying_deltas();
     }
     assert!(
-        delays.iter().skip(2).all(|delay| !delay.is_zero()),
-        "空闲编辑器稳定后不应持续请求立即重绘: {delays:?}"
+        delays
+            .iter()
+            .skip(2)
+            .all(|delay| *delay >= std::time::Duration::from_millis(500)),
+        "空闲编辑器稳定后不应以动画频率重绘: {delays:?}"
     );
 }
