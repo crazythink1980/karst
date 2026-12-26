@@ -57,6 +57,12 @@ pub(crate) fn delayed_repaint_deadline(repaint_delay: Duration, now: Instant) ->
     }
 }
 
+/// `egui-winit` 对 `RedrawRequested` 也返回 `repaint: true`；若直接据此再次
+/// `request_redraw` 会形成永久重绘循环。重绘事件只由本次帧的 `repaint_delay` 决定。
+pub(crate) fn should_request_redraw_for_event(event: &WindowEvent, response_repaint: bool) -> bool {
+    response_repaint && !matches!(event, WindowEvent::RedrawRequested)
+}
+
 /// 事件循环持有者。
 pub struct Shell {
     egui_ctx: egui::Context,
@@ -244,8 +250,7 @@ impl ApplicationHandler<ShellEvent> for Shell {
 
         if matches!(&event, WindowEvent::RedrawRequested) {
             self.render_frame();
-        }
-        if response.repaint
+        } else if should_request_redraw_for_event(&event, response.repaint)
             && let Some(rt) = self.window.as_ref()
         {
             rt.window.request_redraw();
