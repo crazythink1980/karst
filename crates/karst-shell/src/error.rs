@@ -11,7 +11,7 @@ pub enum ShellError {
     WindowCreate(String),
     /// wgpu 初始化/设置窗口表面失败（`Painter::set_window`）
     WgpuInit(String),
-    /// auto 模式下 wgpu 与 glow 均初始化失败；分别保留两边错误。
+    /// 渲染器初始化失败（glow 或可选 wgpu）；分别保留两边错误。
     RendererInit { wgpu: String, glow: String },
 }
 

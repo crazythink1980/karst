@@ -1,9 +1,10 @@
-//! `WindowRuntime`：单个窗口的 winit 窗口 + `egui-winit::State` + wgpu/glow `Renderer`。
+//! `WindowRuntime`：单个窗口的 winit 窗口 + `egui-winit::State` + `Renderer`。
 //!
 //! 单窗口（`ViewportId::ROOT`）。创建在 `resumed` 中发生：
 //! - 先创建 winit 窗口与 `egui-winit::State`，再调用 [`create_renderer`]；
-//! - 默认 `auto`：wgpu 失败时自动回退 glow（见 `renderer`）；
-//! - 两者均失败时由调用方 `el.exit()`。
+//! - 默认渲染后端为 glow；wgpu 仅在启用 `wgpu-backend` feature 并显式设置
+//!   `KARST_RENDERER=wgpu` 时启用；
+//! - 初始化失败时由调用方 `el.exit()`。
 
 use std::sync::Arc;
 
@@ -45,7 +46,7 @@ pub(crate) fn window_attributes(size: &WindowSession) -> WindowAttributes {
 }
 
 impl WindowRuntime {
-    /// 创建窗口、`egui-winit::State`，再按 `KARST_RENDERER` 创建 wgpu/glow 渲染器。
+    /// 创建窗口、`egui-winit::State`，再按 `KARST_RENDERER` 创建渲染器（默认 glow）。
     pub fn create(
         event_loop: &ActiveEventLoop,
         egui_ctx: &egui::Context,
@@ -68,7 +69,7 @@ impl WindowRuntime {
             None,
         );
 
-        // 3) 渲染后端（auto 时先 wgpu，失败自动回退 glow）
+        // 3) 渲染后端（默认 glow；wgpu 为可选 feature）
         let renderer = create_renderer(event_loop, egui_ctx, &window)?;
 
         Ok(Self {

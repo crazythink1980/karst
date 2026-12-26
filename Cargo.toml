@@ -17,7 +17,7 @@ karst-editor-egui = { path = "crates/karst-editor-egui" }
 karst-vault = { path = "crates/karst-vault" }
 karst-index = { path = "crates/karst-index" }
 karst-ui = { path = "crates/karst-ui" }
-karst-shell = { path = "crates/karst-shell" }
+karst-shell = { path = "crates/karst-shell", default-features = false }
 
 # 外部依赖：版本经确认后锁定到精确小版本（见 DESIGN.md §15）
 # serde：C5 确认的 1.0.229 在 ustc 索引中已不可选（yanked/移除），改用索引当前最新 1.0.230（待确认）

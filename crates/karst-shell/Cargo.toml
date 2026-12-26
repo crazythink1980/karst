@@ -5,18 +5,25 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# 默认且唯一的发布渲染后端：glutin + egui_glow（OpenGL 3.3/ES 3.0）。
+default = ["glow"]
+glow = ["dep:egui_glow", "dep:glutin", "dep:glutin-winit"]
+# 可选的现代 GPU 后端；默认关闭，启用后通过 KARST_RENDERER=wgpu 选择。
+wgpu-backend = ["dep:egui-wgpu", "dep:pollster"]
+
 [dependencies]
 # 依赖规则：shell 只依赖 karst-ui（含 WindowHost re-export）与 karst-core；不依赖业务模块/editor*
 karst-core.workspace = true
 karst-ui.workspace = true
 egui.workspace = true
 egui-winit.workspace = true
-egui-wgpu.workspace = true
-egui_glow.workspace = true
-glutin.workspace = true
-glutin-winit.workspace = true
+egui-wgpu = { workspace = true, optional = true }
+egui_glow = { workspace = true, optional = true }
+glutin = { workspace = true, optional = true }
+glutin-winit = { workspace = true, optional = true }
 winit.workspace = true
-pollster.workspace = true
+pollster = { workspace = true, optional = true }
 fontdb.workspace = true
 
 # M3b：Wayland 原生拖放桥接（winit 0.30 Wayland 后端不派发 DroppedFile）

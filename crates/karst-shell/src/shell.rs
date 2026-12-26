@@ -212,7 +212,7 @@ impl ApplicationHandler<ShellEvent> for Shell {
             Err(e) => {
                 eprintln!("karst-shell: 创建窗口/渲染器失败，退出：{e}");
                 eprintln!(
-                    "karst-shell: 可尝试 KARST_RENDERER=glow（强制 OpenGL）或 WINIT_UNIX_BACKEND=x11；并检查显卡驱动 / OpenGL / Vulkan 安装"
+                    "karst-shell: 可尝试 WINIT_UNIX_BACKEND=x11；并检查显卡驱动 / OpenGL 安装"
                 );
                 event_loop.exit();
             }

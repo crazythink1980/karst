@@ -262,13 +262,14 @@ panic = "abort"
 | --- | ---: | ---: | --- |
 | 默认 release（未 strip） | 25MB | 18.95MB | `.symtab` + `.strtab` 约 5.9MB；未启用 LTO/单 codegen unit |
 | 仅手工 `strip` | 19MB | 约 18.95MB | 仅去掉符号表/字符串表 |
-| 当前 release profile | **16.7MB**（16,727,944 bytes） | 16.17MB | `strip=true + lto=thin + codegen-units=1 + panic=abort` |
+| 当前 release profile（wgpu+glow 双后端） | 16.7MB（16,727,944 bytes） | 16.17MB | `strip=true + lto=thin + codegen-units=1 + panic=abort` |
+| 当前 release profile（默认 glow-only） | **12.2MB**（12,193,536 bytes） | 11.78MB | 默认关闭 `wgpu-backend`；默认且唯一发布后端为 glow |
 
 规则：
 
 - 发布构建必须启用 `strip = true`；需要调试符号时使用单独的 `release-with-debug` profile，不要关闭默认 release 的 strip。
 - 更改 release profile 后，必须重新执行 `cargo build --offline --release -p karst-app` 并记录文件大小与 `size`。
-- 当前最大的结构体积来源是 `wgpu` + `naga` 与 `egui_glow` 两个渲染后端同时链接。若需要进一步压到 15MB 以下，应通过 Cargo feature 裁剪单个渲染后端；不要删除 UOS/Deepin 的 glow 回退，除非明确接受平台兼容性变化。
+- 当前默认发布构建只链接 glow（OpenGL）渲染后端；`egui-wgpu`、`wgpu`、`naga` 与 `pollster` 归入默认关闭的 Cargo feature `wgpu-backend`。默认 `cargo build --release -p karst-app` 约为 **12.2MB**（2026-12-26 实测，`size` text 11.78MB）；需要 wgpu 时使用 `cargo build --release -p karst-app --features wgpu-backend`，体积会显著增加（约多 5–6MB）。
 - `rusqlite` 的 bundled SQLite、字体整形（harfrust/skrifa）和 PNG/JPEG 解码仍有压缩空间，但更换系统 SQLite 或删除格式会引入运行时版本/功能兼容问题，不作为默认优化。
 - 不使用 `opt-level = "z"` 作为默认，避免用编辑/渲染性能换取少量体积。
 

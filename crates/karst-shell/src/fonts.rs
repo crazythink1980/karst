@@ -7,8 +7,8 @@
 //! 3. 主字体放到 `Proportional` / `Monospace` family 最前面，CJK fallback 追加在其后，
 //!    同一份 CJK `Arc<FontData>` 同时被两个 family 引用，不重复读取字体文件。
 //!
-//! **必须在 `egui_wgpu::winit::Painter::new` 之前调用**（字体图集/字体定义在首次
-//! Painter 初始化时读取）；由 `Shell::new` 在构造 `egui::Context` 后立即执行。
+//! **必须在渲染器 Painter 初始化之前调用**（字体图集/字体定义在首次
+//! 渲染器初始化时读取）；由 `Shell::new` 在构造 `egui::Context` 后立即执行。
 //! TTC 内的 face 索引通过 `FaceInfo.index` 传给 `FontData.index`。
 
 use std::path::Path;

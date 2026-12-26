@@ -13,6 +13,12 @@ path = "src/lib.rs"
 name = "karst"
 path = "src/main.rs"
 
+[features]
+# 默认只编译 glow 渲染后端；wgpu 仅作为可选 feature。
+default = ["glow"]
+glow = ["karst-shell/glow"]
+wgpu-backend = ["karst-shell/wgpu-backend"]
+
 [dependencies]
 # 装配层：只在这一个 crate 里把 UI/shell 与业务模块接起来
 # M2：依赖 index + tokio；不直接依赖 egui/winit/eframe；不依赖 clipper/ai/sync（M3+）

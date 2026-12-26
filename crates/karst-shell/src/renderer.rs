@@ -1,28 +1,35 @@
-//! 渲染后端选择：wgpu 优先，失败时回退 glutin + glow（UOS/X11 兼容路径）。
+//! 渲染后端选择：默认且唯一的发布后端为 glutin + glow；wgpu 是默认关闭的可选 feature。
 //!
-//! 选择规则：
-//! - `KARST_RENDERER=auto|wgpu|glow` 显式指定（大小写不敏感；未知值按 `auto` 处理，空值视为未设置）。
-//! - 未设置时按平台默认：读取 `/etc/os-release`（`ID`/`ID_LIKE`），UOS/Deepin 默认 `glow`（Glenfly 等
-//!   驱动上 wgpu GL 管线不工作），其它系统默认 `auto`。
-//! - `auto`：先尝试 `egui-wgpu`；初始化失败后自动尝试 `egui_glow`。
-//! - wgpu 路径创建实例时注入 winit 的 `OwnedDisplayHandle`（`WgpuSetup::from_display_handle`），
-//!   提升 GL/EGL/Wayland 等环境下 surface 创建成功率。
-//! - glow 路径使用 `glutin_winit::DisplayBuilder` 创建显示/配置，再基于已经创建的
+//! - 默认构建只包含 glow；`KARST_RENDERER=glow|auto`（未设置时）均选择 glow；
+//!   未启用 `wgpu-backend` 时 `KARST_RENDERER=wgpu` 会告警并回退 glow。
+//! - 启用 `--features wgpu-backend` 后，只有显式 `KARST_RENDERER=wgpu` 才使用 wgpu；
+//!   其它情况仍默认 glow，保证 UOS/信创与普通桌面行为一致。
+//! - 未知 `KARST_RENDERER` 值告警后使用 glow；环境变量大小写不敏感。
+//! - glow 路径使用 `glutin_winit::DisplayBuilder` 创建显示/配置，再基于已创建的
 //!   winit 窗口创建 GL 上下文、窗口表面与 `egui_glow::Painter`。
 
+#[cfg(feature = "glow")]
 use std::ffi::CStr;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use egui::ViewportId;
+#[cfg(feature = "glow")]
 use egui_glow::glow;
+#[cfg(feature = "glow")]
 use glutin::config::{Config, ConfigTemplateBuilder};
+#[cfg(feature = "glow")]
 use glutin::context::{ContextAttributesBuilder, PossiblyCurrentContext};
+#[cfg(feature = "glow")]
 use glutin::display::{Display, GetGlDisplay};
+#[cfg(feature = "glow")]
 use glutin::prelude::*;
+#[cfg(feature = "glow")]
 use glutin::surface::{Surface, WindowSurface};
+#[cfg(feature = "glow")]
 use glutin_winit::{ApiPreference, DisplayBuilder, GlWindow};
 use winit::event_loop::ActiveEventLoop;
+#[cfg(feature = "glow")]
 use winit::raw_window_handle::HasWindowHandle;
 use winit::window::Window;
 
@@ -31,9 +38,9 @@ use crate::error::ShellError;
 /// 渲染后端选择结果。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RendererChoice {
-    Auto,
-    Wgpu,
     Glow,
+    #[cfg(feature = "wgpu-backend")]
+    Wgpu,
 }
 
 fn is_known_env_value(value: &str) -> bool {
@@ -42,83 +49,47 @@ fn is_known_env_value(value: &str) -> bool {
         || value.eq_ignore_ascii_case("glow")
 }
 
-/// 解析 `/etc/os-release` 内容：UOS / Deepin 默认使用 glow（Glenfly 等驱动上 wgpu GL
-/// 管线存在渲染缺失问题）。
-fn os_release_prefers_glow(content: &str) -> bool {
-    let unquote = |value: &str| {
-        value
-            .trim()
-            .trim_matches('"')
-            .trim_matches('\'')
-            .to_ascii_lowercase()
+/// 解析渲染后端选择：默认/auto/未知值 → glow；只有启用 wgpu-backend 且显式请求时才选 wgpu。
+fn resolve_renderer_choice(env_value: Option<&str>) -> RendererChoice {
+    let Some(value) = env_value.map(str::trim).filter(|value| !value.is_empty()) else {
+        return RendererChoice::Glow;
     };
-    let matches_os = |value: &str| {
-        value
-            .split_whitespace()
-            .any(|token| matches!(token, "uos" | "deepin" | "linuxdeepin" | "uniontech"))
-    };
-    let mut id = String::new();
-    let mut id_like = String::new();
-    for line in content.lines() {
-        let line = line.trim();
-        if let Some(value) = line.strip_prefix("ID=") {
-            id = unquote(value);
-        } else if let Some(value) = line.strip_prefix("ID_LIKE=") {
-            id_like = unquote(value);
+    if value.eq_ignore_ascii_case("glow") || value.eq_ignore_ascii_case("auto") {
+        return RendererChoice::Glow;
+    }
+    if value.eq_ignore_ascii_case("wgpu") {
+        #[cfg(feature = "wgpu-backend")]
+        {
+            return RendererChoice::Wgpu;
+        }
+        #[cfg(not(feature = "wgpu-backend"))]
+        {
+            return RendererChoice::Glow;
         }
     }
-    matches_os(&id) || matches_os(&id_like)
+    RendererChoice::Glow
 }
 
-/// 读取系统 os-release 内容（Linux 上 `/etc/os-release`，回退 `/usr/lib/os-release`）。
-fn read_os_release() -> Option<String> {
-    for path in ["/etc/os-release", "/usr/lib/os-release"] {
-        if let Ok(content) = std::fs::read_to_string(path) {
-            return Some(content);
-        }
-    }
-    None
-}
-
-/// 解析渲染后端选择：显式环境变量优先；未设置时按平台（UOS/Deepin 默认 glow）。
-fn resolve_renderer_choice(env_value: Option<&str>, os_release: Option<&str>) -> RendererChoice {
-    let env_value = env_value.map(str::trim).filter(|value| !value.is_empty());
-    match env_value {
-        Some(value) if value.eq_ignore_ascii_case("wgpu") => RendererChoice::Wgpu,
-        Some(value) if value.eq_ignore_ascii_case("glow") => RendererChoice::Glow,
-        Some(value) if value.eq_ignore_ascii_case("auto") => RendererChoice::Auto,
-        Some(_) => RendererChoice::Auto,
-        None => {
-            if os_release.is_some_and(os_release_prefers_glow) {
-                RendererChoice::Glow
-            } else {
-                RendererChoice::Auto
-            }
-        }
-    }
-}
-
-/// 读取 `KARST_RENDERER` 与系统 os-release 决定渲染后端。
+/// 读取 `KARST_RENDERER` 决定渲染后端（默认 glow）。
 pub fn renderer_choice_from_env() -> RendererChoice {
     let value = std::env::var("KARST_RENDERER").ok();
-    let os_release = read_os_release();
-    let choice = resolve_renderer_choice(value.as_deref(), os_release.as_deref());
+    let choice = resolve_renderer_choice(value.as_deref());
     if let Some(raw) = value.as_deref() {
         let trimmed = raw.trim();
         if !trimmed.is_empty() && !is_known_env_value(trimmed) {
-            eprintln!("karst-shell: 未知 KARST_RENDERER={raw:?}，按 auto 处理");
+            eprintln!("karst-shell: 未知 KARST_RENDERER={raw:?}，按 glow 处理");
+        } else if trimmed.eq_ignore_ascii_case("wgpu") && !cfg!(feature = "wgpu-backend") {
+            eprintln!(
+                "karst-shell: 此构建未启用 wgpu-backend，忽略 KARST_RENDERER=wgpu，使用 glow"
+            );
         }
-    } else if choice == RendererChoice::Glow
-        && os_release.as_deref().is_some_and(os_release_prefers_glow)
-    {
-        eprintln!(
-            "karst-shell: 检测到 UOS/Deepin 桌面，默认使用 glow 渲染后端（可用 KARST_RENDERER=wgpu 覆盖）"
-        );
     }
     choice
 }
 
+#[cfg(feature = "glow")]
 /// glow 后端：持有 egui_glow painter 与 glutin 上下文/表面/显示/配置。
+#[cfg(feature = "glow")]
 pub struct GlowBackend {
     pub painter: egui_glow::Painter,
     pub gl_context: PossiblyCurrentContext,
@@ -128,6 +99,7 @@ pub struct GlowBackend {
     pub gl: Arc<glow::Context>,
 }
 
+#[cfg(feature = "glow")]
 impl Drop for GlowBackend {
     fn drop(&mut self) {
         // egui_glow 要求 Drop 前显式销毁 GL 资源。
@@ -137,7 +109,9 @@ impl Drop for GlowBackend {
 
 /// 单窗口运行时使用的渲染后端。
 pub enum Renderer {
+    #[cfg(feature = "wgpu-backend")]
     Wgpu(Box<egui_wgpu::winit::Painter>),
+    #[cfg(feature = "glow")]
     Glow(Box<GlowBackend>),
 }
 
@@ -145,7 +119,9 @@ impl Renderer {
     /// 当前后端名字（日志/诊断用）。
     pub fn backend_name(&self) -> &'static str {
         match self {
+            #[cfg(feature = "wgpu-backend")]
             Self::Wgpu(_) => "wgpu",
+            #[cfg(feature = "glow")]
             Self::Glow(_) => "glow",
         }
     }
@@ -162,7 +138,9 @@ impl Renderer {
         screenshot: Vec<egui::ScreenshotCallback>,
         window: &Arc<Window>,
     ) -> f32 {
+        let _ = (&viewport, &screenshot);
         match self {
+            #[cfg(feature = "wgpu-backend")]
             Self::Wgpu(painter) => painter.paint_and_update_textures(
                 viewport,
                 pixels_per_point,
@@ -172,6 +150,7 @@ impl Renderer {
                 screenshot,
                 window,
             ),
+            #[cfg(feature = "glow")]
             Self::Glow(backend) => {
                 let screen_size: [u32; 2] = window.inner_size().into();
                 backend.painter.clear(screen_size, clear_color);
@@ -199,8 +178,11 @@ impl Renderer {
         width: NonZeroU32,
         height: NonZeroU32,
     ) {
+        let _ = viewport;
         match self {
+            #[cfg(feature = "wgpu-backend")]
             Self::Wgpu(painter) => painter.on_window_resized(viewport, width, height),
+            #[cfg(feature = "glow")]
             Self::Glow(backend) => backend
                 .gl_surface
                 .resize(&backend.gl_context, width, height),
@@ -210,38 +192,41 @@ impl Renderer {
 
 /// 按 `KARST_RENDERER` 创建渲染后端。
 ///
-/// - `auto`：先 wgpu；失败后记录原因并回退 glow；两者失败返回 `RendererInit`。
-/// - `wgpu`：只走 wgpu，失败返回 `WgpuInit`。
-/// - `glow`：只走 glow，失败返回 `RendererInit`（wgpu 侧标注未尝试）。
+/// 默认 glow；只有启用 `wgpu-backend` feature 且显式设置 `KARST_RENDERER=wgpu`
+/// 才尝试 wgpu。glow 构建失败时不会偷偷加载 wgpu。
 pub fn create_renderer(
     event_loop: &ActiveEventLoop,
     egui_ctx: &egui::Context,
     window: &Arc<Window>,
 ) -> Result<Renderer, ShellError> {
+    let _ = egui_ctx;
     match renderer_choice_from_env() {
+        #[cfg(feature = "wgpu-backend")]
         RendererChoice::Wgpu => create_wgpu(event_loop, egui_ctx, window)
             .map(|painter| Renderer::Wgpu(Box::new(painter)))
             .map_err(ShellError::WgpuInit),
-        RendererChoice::Glow => create_glow(event_loop, window)
-            .map(|backend| Renderer::Glow(Box::new(backend)))
-            .map_err(|glow| ShellError::RendererInit {
-                wgpu: "未尝试（KARST_RENDERER=glow）".to_owned(),
-                glow,
-            }),
-        RendererChoice::Auto => match create_wgpu(event_loop, egui_ctx, window) {
-            Ok(painter) => Ok(Renderer::Wgpu(Box::new(painter))),
-            Err(wgpu) => {
-                eprintln!(
-                    "karst-shell: wgpu 初始化失败（{wgpu}），按 KARST_RENDERER=auto 回退 glow"
-                );
+        RendererChoice::Glow => {
+            #[cfg(feature = "glow")]
+            {
                 create_glow(event_loop, window)
                     .map(|backend| Renderer::Glow(Box::new(backend)))
-                    .map_err(|glow| ShellError::RendererInit { wgpu, glow })
+                    .map_err(|glow| ShellError::RendererInit {
+                        wgpu: "未启用（glow-only 构建）".to_owned(),
+                        glow,
+                    })
             }
-        },
+            #[cfg(not(feature = "glow"))]
+            {
+                Err(ShellError::RendererInit {
+                    wgpu: "wgpu-backend 构建未启用 glow".to_owned(),
+                    glow: "glow feature 未启用".to_owned(),
+                })
+            }
+        }
     }
 }
 
+#[cfg(feature = "wgpu-backend")]
 fn create_wgpu(
     event_loop: &ActiveEventLoop,
     egui_ctx: &egui::Context,
@@ -264,6 +249,7 @@ fn create_wgpu(
     Ok(painter)
 }
 
+#[cfg(feature = "glow")]
 fn create_glow(event_loop: &ActiveEventLoop, window: &Arc<Window>) -> Result<GlowBackend, String> {
     // X11 下先走系统默认（GLX→EGL），若驱动只支持 EGL 再强制 EGL 优先。
     let mut errors = Vec::new();
@@ -276,6 +262,7 @@ fn create_glow(event_loop: &ActiveEventLoop, window: &Arc<Window>) -> Result<Glo
     Err(errors.join("；"))
 }
 
+#[cfg(feature = "glow")]
 fn create_glow_with_preference(
     event_loop: &ActiveEventLoop,
     window: &Arc<Window>,
@@ -336,6 +323,9 @@ fn create_glow_with_preference(
         gl,
     })
 }
+
+#[cfg(not(any(feature = "glow", feature = "wgpu-backend")))]
+compile_error!("karst-shell 至少需要启用 glow 或 wgpu-backend 之一");
 
 #[cfg(test)]
 #[path = "renderer_tests.rs"]
