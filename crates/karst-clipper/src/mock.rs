@@ -21,6 +21,7 @@ struct MockState {
     clips: HashMap<NoteId, StoredClip>,
     imported: Vec<NoteId>,
     folders: Vec<ClipFolder>,
+    images: Vec<(String, Vec<u8>)>,
 }
 
 /// 内存剪藏 sink（线程安全）。`Arc<MockSink>` 可交给 `ClipperServer` 并同时供测试检查。
@@ -56,6 +57,11 @@ impl MockSink {
     /// 配置 mock 的文件夹列表（供测试 `/folders` 与 `parent_id` 路由）。
     pub fn set_folders(&self, folders: Vec<ClipFolder>) {
         self.inner.lock().expect("mock sink 锁可用").folders = folders;
+    }
+
+    /// 测试辅助：查看已保存的剪藏图片（路径、字节）。
+    pub fn images(&self) -> Vec<(String, Vec<u8>)> {
+        self.inner.lock().expect("mock sink 锁可用").images.clone()
     }
 
     pub fn len(&self) -> usize {
@@ -97,6 +103,13 @@ impl MockSink {
 impl ClipSink for MockSink {
     fn list_folders(&self) -> Result<Vec<ClipFolder>, ClipError> {
         Ok(self.inner.lock().expect("mock sink 锁可用").folders.clone())
+    }
+
+    fn store_image(&self, bytes: &[u8], ext: &str) -> Result<String, ClipError> {
+        let mut state = self.inner.lock().expect("mock sink 锁可用");
+        let path = format!("attachments/mock-{}.{}", state.images.len() + 1, ext);
+        state.images.push((path.clone(), bytes.to_vec()));
+        Ok(path)
     }
 
     fn list_clips(&self, limit: Option<usize>) -> Result<Vec<ClipSummary>, ClipError> {

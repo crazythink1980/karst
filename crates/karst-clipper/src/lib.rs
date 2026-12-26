@@ -15,6 +15,7 @@ pub mod mock;
 pub mod server;
 pub mod sink;
 
+mod images;
 pub use mock::MockSink;
 pub use server::{
     ClipperConfig, ClipperHandle, ClipperServer, ClipperStatus, DEFAULT_PORT, MAX_BODY_BYTES,

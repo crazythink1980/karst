@@ -53,6 +53,8 @@ hyper = "=1.12.0"
 hyper-util = "=0.1.21"
 http = "=1.5.0"
 http-body-util = "=0.1.5"
+# M6c：剪藏远程图片本地化（后续 AI/同步统一 HTTP 客户端；纯 Rust TLS，不依赖系统 OpenSSL）
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls", "system-proxy"] }
 # M6a 结构化日志（仅 clipper + logging::init）
 tracing = "=0.1.44"
 tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["fmt", "env-filter", "std"] }

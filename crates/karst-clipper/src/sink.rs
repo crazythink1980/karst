@@ -95,6 +95,9 @@ pub trait ClipSink: Send + Sync {
     /// 列出可用剪藏文件夹（Karst 笔记本）；首版为扁平列表（parent_id 恒为 None）。
     fn list_folders(&self) -> Result<Vec<ClipFolder>, ClipError>;
 
+    /// 保存剪藏下载的图片到本地附件，返回 Markdown 可用的相对路径（如 `attachments/<hash>.png`）。
+    fn store_image(&self, bytes: &[u8], ext: &str) -> Result<String, ClipError>;
+
     /// 按 `updated_time` 降序列出笔记；`limit=Some(n)` 最多返回 n 项。
     fn list_clips(&self, limit: Option<usize>) -> Result<Vec<ClipSummary>, ClipError>;
 

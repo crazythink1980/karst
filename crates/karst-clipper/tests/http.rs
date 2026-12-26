@@ -474,3 +474,34 @@ async fn folders_list_and_parent_id_routes_to_notebook() {
     );
     server.stop().await;
 }
+
+#[tokio::test]
+async fn extension_clip_localizes_inline_image_and_keeps_blocked_remote() {
+    const PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
+    let server = TestServer::start().await;
+    let port = server.handle.port;
+    let payload = format!(
+        r##"{{"title":"Image Clip","body_html":"<p><img src=\"data:image/png;base64,{PNG_B64}\" alt=\"Inline\"><img src=\"http://127.0.0.1:9/blocked.png\" alt=\"Blocked\"></p>","source_url":"https://example.com/page","base_url":"https://example.com/page","tags":""}}"##
+    );
+    let created = request(
+        port,
+        "POST",
+        &format!("/notes?token={TOKEN}"),
+        Some(&payload),
+    )
+    .await;
+    assert_eq!(created.status, 201, "body={}", created.body);
+    let value: serde_json::Value = serde_json::from_str(&created.body).unwrap();
+    let id = value["id"].as_str().unwrap().to_owned();
+    let single = request(port, "GET", &format!("/notes/{id}?token={TOKEN}"), None).await;
+    assert_eq!(single.status, 200, "body={}", single.body);
+    let note: serde_json::Value = serde_json::from_str(&single.body).unwrap();
+    let body = note["body"].as_str().unwrap();
+    assert!(body.contains("attachments/mock-1.png"), "body={body}");
+    assert!(
+        body.contains("http://127.0.0.1:9/blocked.png"),
+        "blocked remote URL should stay remote: {body}"
+    );
+    assert_eq!(server.sink.images().len(), 1);
+    server.stop().await;
+}

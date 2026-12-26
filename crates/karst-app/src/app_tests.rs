@@ -1536,7 +1536,7 @@ fn clip_http_end_to_end_with_app_auto_start() {
         port,
         "POST",
         &format!("/notes?token={token}"),
-        r##"{"title":"Web Clip","body":"<h1>Clip Heading</h1><p>Hello <strong>bold</strong></p><script>alert(1)</script><div style=\"display:none\">hidden</div>","source_url":"https://example.com/page","tags":["clip"],"parent_id":"工作"}"##,
+        r##"{"title":"Web Clip","body":"<h1>Clip Heading</h1><p>Hello <strong>bold</strong></p><p><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" alt=\"inline\"></p><script>alert(1)</script><div style=\"display:none\">hidden</div>","source_url":"https://example.com/page","tags":["clip"],"parent_id":"工作"}"##,
     );
     assert_eq!(code, 201, "body={body}");
     let created: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -1576,6 +1576,23 @@ fn clip_http_end_to_end_with_app_auto_start() {
         !all_text.contains("alert") && !all_text.contains("hidden"),
         "脚本/隐藏元素应清洗: {all_text}"
     );
+    let has_local_image_block = blocks.iter().any(|block| {
+        matches!(&block.kind, BlockKind::Image { url, .. } if url.starts_with("attachments/"))
+            || block.text.contains("attachments/")
+    });
+    assert!(
+        has_local_image_block,
+        "内联 data 图片应本地化为附件引用: {blocks:?}"
+    );
+    let attachment_files: Vec<_> = std::fs::read_dir(app.vault().root().join("attachments"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().is_file())
+        .collect();
+    assert!(
+        !attachment_files.is_empty(),
+        "剪藏图片应写入 vault/attachments/"
+    );
     let events = app.poll_events();
     assert!(
         events
@@ -1600,6 +1617,11 @@ fn clip_http_end_to_end_with_app_auto_start() {
     assert_eq!(note["source_url"], "https://example.com/page");
     assert_eq!(note["parent_id"], "工作");
     assert!(note["created_time"].as_i64().unwrap() > 0);
+    let note_body = note["body"].as_str().unwrap();
+    assert!(
+        note_body.contains("attachments/"),
+        "剪藏正文应引用本地附件: {note_body}"
+    );
 
     // PUT 更新：BlockId 复用 + 主动通知 UI
     let _ = app.open_note(&path).unwrap();

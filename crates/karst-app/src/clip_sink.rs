@@ -92,6 +92,14 @@ impl ClipSink for ClipSinkImpl {
         Ok(folders)
     }
 
+    fn store_image(&self, bytes: &[u8], ext: &str) -> Result<String, ClipError> {
+        let path = self
+            .vault
+            .store_attachment(bytes, ext)
+            .map_err(|e| ClipError::Storage(e.to_string()))?;
+        Ok(path.to_string_lossy().replace('\\', "/"))
+    }
+
     fn list_clips(&self, limit: Option<usize>) -> Result<Vec<ClipSummary>, ClipError> {
         let mut notes = self
             .vault

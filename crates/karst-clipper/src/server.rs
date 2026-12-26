@@ -22,6 +22,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tracing::{debug, error, info, warn};
 
+use crate::images::ImageDownloader;
 use crate::sink::{ClipError, ClipSink};
 
 /// 默认起始端口（依次尝试到 `MAX_PORT`）。
@@ -180,6 +181,7 @@ impl ClipperServer {
         let (listener, port) = bind_listener(&config).await?;
         let token = Arc::new(config.token.into_bytes());
         let auth = Arc::new(Mutex::new(AuthState::default()));
+        let images = Arc::new(ImageDownloader::new());
         let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
         let join = tokio::spawn(async move {
             loop {
@@ -191,15 +193,19 @@ impl ClipperServer {
                                 let sink = sink.clone();
                                 let token = token.clone();
                                 let auth = auth.clone();
+                                let images = images.clone();
                                 tokio::spawn(async move {
                                     let io = TokioIo::new(stream);
                                     let service = service_fn(move |req: Request<Incoming>| {
                                         let sink = sink.clone();
                                         let token = token.clone();
                                         let auth = auth.clone();
+                                        let images = images.clone();
                                         async move {
-                                            let response =
-                                                handle_request(req, sink, token, auth, timeouts).await;
+                                            let response = handle_request(
+                                                req, sink, token, auth, images, timeouts,
+                                            )
+                                            .await;
                                             Ok::<_, Infallible>(response)
                                         }
                                     });
@@ -329,6 +335,7 @@ async fn handle_request(
     sink: Arc<dyn ClipSink>,
     token: Arc<Vec<u8>>,
     auth: Arc<Mutex<AuthState>>,
+    images: Arc<ImageDownloader>,
     timeouts: Timeouts,
 ) -> Response<Full<Bytes>> {
     let method = req.method().clone();
@@ -373,7 +380,7 @@ async fn handle_request(
         return response;
     }
 
-    let response = route(req, &method, &path, &uri, sink, timeouts).await;
+    let response = route(req, &method, &path, &uri, sink, images, timeouts).await;
     log_request(&method, &path, &response);
     response
 }
@@ -384,12 +391,13 @@ async fn route(
     path: &str,
     uri: &Uri,
     sink: Arc<dyn ClipSink>,
+    images: Arc<ImageDownloader>,
     timeouts: Timeouts,
 ) -> Response<Full<Bytes>> {
     if path == "/notes" {
         return match *method {
             Method::GET => handle_list(uri, sink.as_ref()),
-            Method::POST => handle_create(req, sink, timeouts).await,
+            Method::POST => handle_create(req, sink, timeouts, images).await,
             _ => method_not_allowed(),
         };
     }
@@ -426,6 +434,7 @@ struct CreateRequest {
     body: String,
     /// true 表示 body 来自 Joplin Web Clipper 的 `body_html`，强制按 HTML 清洗。
     body_is_html: bool,
+    base_url: Option<String>,
     source_url: Option<String>,
     tags: Vec<String>,
     /// 目标笔记本名；`None` 表示根目录“未分类”。
@@ -491,6 +500,14 @@ fn parse_create_request(value: &Value) -> Result<CreateRequest, String> {
         Some(Value::Null) | None => None,
         Some(_) => return Err("source_url must be a string".to_owned()),
     };
+    let base_url = match object.get("base_url") {
+        Some(Value::String(url)) => {
+            let trimmed = url.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        }
+        Some(Value::Null) | None => None,
+        Some(_) => return Err("base_url must be a string".to_owned()),
+    };
     let tags = parse_tags_value(object.get("tags"))?;
     let parent_id = match object.get("parent_id") {
         Some(Value::String(raw)) => {
@@ -510,6 +527,7 @@ fn parse_create_request(value: &Value) -> Result<CreateRequest, String> {
         title,
         body,
         body_is_html,
+        base_url,
         source_url,
         tags,
         parent_id,
@@ -520,6 +538,7 @@ async fn handle_create(
     req: Request<Incoming>,
     sink: Arc<dyn ClipSink>,
     timeouts: Timeouts,
+    images: Arc<ImageDownloader>,
 ) -> Response<Full<Bytes>> {
     let value = match read_json_body(req, timeouts).await {
         Ok(value) => value,
@@ -530,7 +549,13 @@ async fn handle_create(
         Err(message) => return json_error(StatusCode::BAD_REQUEST, &message),
     };
     let markdown = if request.body_is_html || looks_like_html(&request.body) {
-        html_to_markdown(&request.body)
+        let base = request
+            .base_url
+            .as_deref()
+            .or(request.source_url.as_deref());
+        let localized =
+            crate::images::localize_html_images(&request.body, base, sink.as_ref(), &images).await;
+        html_to_markdown(&localized)
     } else {
         request.body.clone()
     };
