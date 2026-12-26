@@ -333,3 +333,75 @@ async fn invalid_json_and_oversized_body_return_expected_errors() {
 
     server.stop().await;
 }
+
+#[tokio::test]
+async fn web_clipper_extension_auth_handshake_and_body_html_payload() {
+    let server = TestServer::start().await;
+    let port = server.handle.port;
+
+    // 扩展首次打开：无已保存 token → GET /auth/check?token=undefined 必须 200 且 valid=false
+    let check = request(port, "GET", "/auth/check?token=undefined", None).await;
+    assert_eq!(check.status, 200, "body={}", check.body);
+    let value: serde_json::Value = serde_json::from_str(&check.body).unwrap();
+    assert_eq!(value["valid"], false);
+
+    // 扩展请求授权：POST /auth?token=null（无有效 token）
+    let auth = request(port, "POST", "/auth?token=null", Some("")).await;
+    assert_eq!(auth.status, 200, "body={}", auth.body);
+    let value: serde_json::Value = serde_json::from_str(&auth.body).unwrap();
+    let auth_token = value["auth_token"]
+        .as_str()
+        .expect("应返回 auth_token")
+        .to_owned();
+
+    // 扩展轮询 auth_token（同时带 token=null）→ accepted + 配置 token
+    let accepted = request(
+        port,
+        "GET",
+        &format!("/auth/check?auth_token={auth_token}&token=null"),
+        None,
+    )
+    .await;
+    assert_eq!(accepted.status, 200, "body={}", accepted.body);
+    let value: serde_json::Value = serde_json::from_str(&accepted.body).unwrap();
+    assert_eq!(value["status"], "accepted");
+    assert_eq!(value["token"], TOKEN);
+
+    // 扩展之后用 token 验证
+    let valid = request(port, "GET", &format!("/auth/check?token={TOKEN}"), None).await;
+    assert_eq!(valid.status, 200);
+    let value: serde_json::Value = serde_json::from_str(&valid.body).unwrap();
+    assert_eq!(value["valid"], true);
+
+    let wrong = request(port, "GET", "/auth/check?token=wrong", None).await;
+    assert_eq!(wrong.status, 200);
+    let value: serde_json::Value = serde_json::from_str(&wrong.body).unwrap();
+    assert_eq!(value["valid"], false);
+
+    // 扩展实际 POST 载荷：body_html + 逗号分隔 tags + parent_id/base_url/convert_to
+    let created = request(
+        port,
+        "POST",
+        &format!("/notes?nounce=123456&token={TOKEN}"),
+        Some(
+            r##"{"title":"Ext Page","body_html":"<div><h1>Ext Title</h1><p>Hi <b>bold</b></p><script>alert(1)</script></div>","base_url":"https://example.com","source_url":"https://example.com/page","parent_id":null,"tags":"tag1,tag2","convert_to":"markdown"}"##,
+        ),
+    )
+    .await;
+    assert_eq!(created.status, 201, "body={}", created.body);
+    let value: serde_json::Value = serde_json::from_str(&created.body).unwrap();
+    let id = value["id"].as_str().unwrap().to_owned();
+    let single = request(port, "GET", &format!("/notes/{id}?token={TOKEN}"), None).await;
+    assert_eq!(single.status, 200, "body={}", single.body);
+    let note: serde_json::Value = serde_json::from_str(&single.body).unwrap();
+    assert_eq!(note["title"], "Ext Page");
+    assert_eq!(note["source_url"], "https://example.com/page");
+    assert_eq!(note["tags"], serde_json::json!(["tag1", "tag2"]));
+    let body = note["body"].as_str().unwrap();
+    assert!(
+        body.contains("Ext Title") && body.contains("bold"),
+        "body={body}"
+    );
+    assert!(!body.contains("alert"), "脚本应清洗: {body}");
+    server.stop().await;
+}

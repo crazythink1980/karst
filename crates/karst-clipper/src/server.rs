@@ -3,8 +3,9 @@
 //! 仅绑定 `127.0.0.1`，单请求 `Connection: close`；请求体上限 2 MiB，
 //! 请求头读取超时 5s、请求体读取超时 10s；错误响应统一为 `{"error": "..."}`。
 
+use std::collections::HashSet;
 use std::convert::Infallible;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use http::{HeaderValue, Method, Request, Response, StatusCode, Uri, header};
@@ -45,6 +46,15 @@ impl Default for Timeouts {
             body: Duration::from_secs(10),
         }
     }
+}
+
+/// 浏览器扩展授权握手状态（M6b：Joplin Web Clipper `/auth` + `/auth/check`）。
+///
+/// 扩展首次连接执行 `POST /auth` → 轮询 `GET /auth/check?auth_token=...`；
+/// 在已启用剪藏服务的本地桌面应用中自动批准并返回配置 token。
+#[derive(Default)]
+struct AuthState {
+    issued: HashSet<String>,
 }
 
 /// 剪藏服务配置。
@@ -167,6 +177,7 @@ impl ClipperServer {
         }
         let (listener, port) = bind_listener(&config).await?;
         let token = Arc::new(config.token.into_bytes());
+        let auth = Arc::new(Mutex::new(AuthState::default()));
         let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
         let join = tokio::spawn(async move {
             loop {
@@ -177,13 +188,16 @@ impl ClipperServer {
                             Ok((stream, peer)) => {
                                 let sink = sink.clone();
                                 let token = token.clone();
+                                let auth = auth.clone();
                                 tokio::spawn(async move {
                                     let io = TokioIo::new(stream);
                                     let service = service_fn(move |req: Request<Incoming>| {
                                         let sink = sink.clone();
                                         let token = token.clone();
+                                        let auth = auth.clone();
                                         async move {
-                                            let response = handle_request(req, sink, token, timeouts).await;
+                                            let response =
+                                                handle_request(req, sink, token, auth, timeouts).await;
                                             Ok::<_, Infallible>(response)
                                         }
                                     });
@@ -253,10 +267,66 @@ async fn bind_range(start: u16, end: u16) -> Result<(TcpListener, u16), ClipErro
     )))
 }
 
+fn handle_auth(auth: &Arc<Mutex<AuthState>>) -> Response<Full<Bytes>> {
+    let auth_token = match NoteId::generate() {
+        Ok(id) => id.to_string(),
+        Err(err) => {
+            error!(error = %err, "karst-clipper: generate auth token failed");
+            return json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to generate auth token",
+            );
+        }
+    };
+    auth.lock()
+        .expect("auth 状态锁可用")
+        .issued
+        .insert(auth_token.clone());
+    debug!("karst-clipper: issued extension auth token");
+    json_response(StatusCode::OK, json!({"auth_token": auth_token}))
+}
+
+fn handle_auth_check(
+    uri: &Uri,
+    token: &[u8],
+    auth: &Arc<Mutex<AuthState>>,
+) -> Response<Full<Bytes>> {
+    // 扩展的 auth_token 轮询请求同时附带 token=null，必须优先按 auth_token 判定。
+    if let Some(auth_token) = query_param(uri, "auth_token")
+        && !auth_token.is_empty()
+        && auth_token != "null"
+        && auth_token != "undefined"
+    {
+        let accepted = auth
+            .lock()
+            .expect("auth 状态锁可用")
+            .issued
+            .remove(&auth_token);
+        if accepted {
+            let configured = String::from_utf8_lossy(token).into_owned();
+            debug!("karst-clipper: extension auth accepted");
+            return json_response(
+                StatusCode::OK,
+                json!({"status": "accepted", "token": configured}),
+            );
+        }
+        return json_response(StatusCode::OK, json!({"status": "rejected"}));
+    }
+    let provided = query_param(uri, "token");
+    let valid = provided.is_some_and(|provided| {
+        !provided.is_empty()
+            && provided != "null"
+            && provided != "undefined"
+            && constant_time_eq(provided.as_bytes(), token)
+    });
+    json_response(StatusCode::OK, json!({"valid": valid}))
+}
+
 async fn handle_request(
     req: Request<Incoming>,
     sink: Arc<dyn ClipSink>,
     token: Arc<Vec<u8>>,
+    auth: Arc<Mutex<AuthState>>,
     timeouts: Timeouts,
 ) -> Response<Full<Bytes>> {
     let method = req.method().clone();
@@ -267,6 +337,26 @@ async fn handle_request(
     if path == "/ping" {
         let response = if method == Method::GET {
             text_response(StatusCode::OK, "JoplinClipperServer")
+        } else {
+            method_not_allowed()
+        };
+        log_request(&method, &path, &response);
+        return response;
+    }
+
+    // Joplin Web Clipper 扩展授权握手：扩展首次连接时在未持有 token 的情况下调用。
+    if path == "/auth" {
+        let response = if method == Method::POST {
+            handle_auth(&auth)
+        } else {
+            method_not_allowed()
+        };
+        log_request(&method, &path, &response);
+        return response;
+    }
+    if path == "/auth/check" {
+        let response = if method == Method::GET {
+            handle_auth_check(&uri, &token, &auth)
         } else {
             method_not_allowed()
         };
@@ -332,34 +422,28 @@ async fn route(
 struct CreateRequest {
     title: String,
     body: String,
+    /// true 表示 body 来自 Joplin Web Clipper 的 `body_html`，强制按 HTML 清洗。
+    body_is_html: bool,
     source_url: Option<String>,
     tags: Vec<String>,
 }
 
-fn parse_create_request(value: &Value) -> Result<CreateRequest, String> {
-    let Some(object) = value.as_object() else {
-        return Err("Request body must be a JSON object".to_owned());
-    };
-    let title = match object.get("title") {
-        Some(Value::String(title)) => title.clone(),
-        Some(Value::Null) | None => String::new(),
-        Some(_) => return Err("title must be a string".to_owned()),
-    };
-    let body = match object.get("body") {
-        Some(Value::String(body)) => body.clone(),
-        Some(Value::Null) | None => String::new(),
-        Some(_) => return Err("body must be a string".to_owned()),
-    };
-    let source_url = match object.get("source_url") {
-        Some(Value::String(url)) => {
-            let trimmed = url.trim();
-            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+fn normalize_tag_string(raw: &str) -> Vec<String> {
+    let mut tags = Vec::new();
+    for part in raw.split([',', '，']) {
+        let tag = part.trim().trim_start_matches('#').trim();
+        if !tag.is_empty() && !tags.iter().any(|existing| existing == tag) {
+            tags.push(tag.to_owned());
         }
-        Some(Value::Null) | None => None,
-        Some(_) => return Err("source_url must be a string".to_owned()),
-    };
-    let tags = match object.get("tags") {
-        Some(Value::Null) | None => Vec::new(),
+    }
+    tags
+}
+
+fn parse_tags_value(value: Option<&Value>) -> Result<Vec<String>, String> {
+    match value {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        // Joplin Web Clipper 扩展把 tags 作为逗号分隔字符串发送。
+        Some(Value::String(raw)) => Ok(normalize_tag_string(raw)),
         Some(Value::Array(items)) => {
             let mut tags = Vec::new();
             for item in items {
@@ -371,13 +455,43 @@ fn parse_create_request(value: &Value) -> Result<CreateRequest, String> {
                     tags.push(tag.to_owned());
                 }
             }
-            tags
+            Ok(tags)
         }
-        Some(_) => return Err("tags must be an array of strings".to_owned()),
+        Some(_) => Err("tags must be an array of strings or comma-separated string".to_owned()),
+    }
+}
+
+fn parse_create_request(value: &Value) -> Result<CreateRequest, String> {
+    let Some(object) = value.as_object() else {
+        return Err("Request body must be a JSON object".to_owned());
     };
+    let title = match object.get("title") {
+        Some(Value::String(title)) => title.clone(),
+        Some(Value::Null) | None => String::new(),
+        Some(_) => return Err("title must be a string".to_owned()),
+    };
+    let (body, body_is_html) = match object.get("body") {
+        Some(Value::String(body)) => (body.clone(), false),
+        Some(Value::Null) | None => match object.get("body_html") {
+            Some(Value::String(html)) => (html.clone(), true),
+            Some(Value::Null) | None => (String::new(), false),
+            Some(_) => return Err("body_html must be a string".to_owned()),
+        },
+        Some(_) => return Err("body must be a string".to_owned()),
+    };
+    let source_url = match object.get("source_url") {
+        Some(Value::String(url)) => {
+            let trimmed = url.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        }
+        Some(Value::Null) | None => None,
+        Some(_) => return Err("source_url must be a string".to_owned()),
+    };
+    let tags = parse_tags_value(object.get("tags"))?;
     Ok(CreateRequest {
         title,
         body,
+        body_is_html,
         source_url,
         tags,
     })
@@ -396,7 +510,7 @@ async fn handle_create(
         Ok(request) => request,
         Err(message) => return json_error(StatusCode::BAD_REQUEST, &message),
     };
-    let markdown = if looks_like_html(&request.body) {
+    let markdown = if request.body_is_html || looks_like_html(&request.body) {
         html_to_markdown(&request.body)
     } else {
         request.body.clone()
@@ -553,38 +667,30 @@ async fn handle_update(
         };
     }
     if let Some(value) = object.get("tags") {
-        tags = match value {
-            Value::Null => Vec::new(),
-            Value::Array(items) => {
-                let mut normalized = Vec::new();
-                for item in items {
-                    let Some(raw) = item.as_str() else {
-                        return json_error(
-                            StatusCode::BAD_REQUEST,
-                            "tags must be an array of strings",
-                        );
-                    };
-                    let tag = raw.trim().trim_start_matches('#').trim();
-                    if !tag.is_empty() && !normalized.iter().any(|existing| existing == tag) {
-                        normalized.push(tag.to_owned());
-                    }
-                }
-                normalized
-            }
-            _ => {
-                return json_error(StatusCode::BAD_REQUEST, "tags must be an array of strings");
-            }
-        };
+        match parse_tags_value(Some(value)) {
+            Ok(normalized) => tags = normalized,
+            Err(message) => return json_error(StatusCode::BAD_REQUEST, &message),
+        }
     }
+    let mut body_is_html = false;
     if let Some(value) = object.get("body") {
         body = match value {
             Value::String(body) => body.clone(),
             Value::Null => String::new(),
             _ => return json_error(StatusCode::BAD_REQUEST, "body must be a string"),
         };
+    } else if let Some(value) = object.get("body_html") {
+        body = match value {
+            Value::String(html) => {
+                body_is_html = true;
+                html.clone()
+            }
+            Value::Null => String::new(),
+            _ => return json_error(StatusCode::BAD_REQUEST, "body_html must be a string"),
+        };
     }
 
-    let markdown = if looks_like_html(&body) {
+    let markdown = if body_is_html || looks_like_html(&body) {
         html_to_markdown(&body)
     } else {
         body
