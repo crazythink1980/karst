@@ -4307,3 +4307,100 @@ fn suspended_editor_does_not_hover_highlight_table_rows() {
         "编辑器挂起时（菜单/模态打开）不应响应全局指针绘制表格行 hover"
     );
 }
+
+#[test]
+fn image_cache_evicts_by_entry_and_pixel_budget_lru() {
+    let ctx = egui::Context::default();
+    let make_ready = |name: &str, pixels: usize| {
+        let texture = ctx.load_texture(
+            name,
+            egui::ColorImage::from_rgba_unmultiplied([10, 10], &[255; 400]),
+            egui::TextureOptions::LINEAR,
+        );
+        super::image::ImageState::Ready {
+            texture,
+            size: vec2(pixels as f32, 1.0),
+        }
+    };
+    let mut cache = super::image::ImageCache::with_limits(3, 1000);
+    cache.insert("a".to_owned(), make_ready("a", 100));
+    cache.insert("b".to_owned(), make_ready("b", 100));
+    cache.insert("c".to_owned(), make_ready("c", 100));
+    // 访问 a，使 b 成为最久未使用；插入 d 后按数量上限淘汰 b。
+    assert!(cache.get("a").is_some());
+    cache.insert("d".to_owned(), make_ready("d", 100));
+    assert!(cache.get("b").is_none(), "最久未使用的 b 应被淘汰");
+    assert!(cache.get("a").is_some(), "最近访问的 a 应保留");
+    assert!(cache.get("c").is_some());
+    assert!(cache.get("d").is_some());
+    assert_eq!(cache.len(), 3);
+
+    let mut tiny = super::image::ImageCache::with_limits(3, 250);
+    tiny.insert("x".to_owned(), make_ready("x", 100));
+    tiny.insert("y".to_owned(), make_ready("y", 100));
+    tiny.insert("z".to_owned(), make_ready("z", 100));
+    assert!(
+        tiny.len() <= 2,
+        "像素预算应淘汰最旧纹理到 250 以内: len={}",
+        tiny.len()
+    );
+}
+
+#[test]
+fn offscreen_blocks_release_render_paints_but_keep_total_height() {
+    let mut blocks = vec![para(1, "first")];
+    for i in 2..=300u64 {
+        blocks.push(para(i, "line"));
+    }
+    let mut v = view(blocks);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
+    run_editor_frame(&ctx, &mut v, rect, Vec::new());
+    let before_total = v.layout_cache.total_height();
+    let before_top = v.layout_cache.block_top(BlockId(1));
+    assert!(
+        v.rendered_paints.contains_key(&BlockId(1)),
+        "首屏首块应有渲染缓存"
+    );
+    // 光标移到末尾，避免首块因 active/cursor 保留。
+    v.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(300),
+            offset: 0,
+        }),
+        selection: None,
+    });
+    let palette = RenderPalette::from_render_style(&v.render_style);
+    let reveal = v.reveal_state();
+    let active = v.source_block_id();
+    v.refresh_layout(
+        &ctx,
+        Viewport {
+            scroll_y: before_total - 600.0,
+            height: 600.0,
+            width: 500.0,
+        },
+        active,
+        palette,
+        reveal,
+    );
+    assert!(
+        !v.rendered_paints.contains_key(&BlockId(1)),
+        "离屏块应释放 rendered_paints"
+    );
+    assert!(
+        v.layout_cache.block_layout(BlockId(1)).is_none(),
+        "离屏块应释放行盒布局"
+    );
+    let after_total = v.layout_cache.total_height();
+    let after_top = v.layout_cache.block_top(BlockId(1));
+    assert!(
+        (after_total - before_total).abs() < 1.0,
+        "总高应保持稳定: before={before_total} after={after_total}"
+    );
+    assert_eq!(before_top, after_top, "块顶部位置应保持稳定");
+    assert!(
+        v.layout_cache.block_layout(BlockId(300)).is_some(),
+        "视口内块应保留布局"
+    );
+}

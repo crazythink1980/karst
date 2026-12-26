@@ -94,6 +94,38 @@ fn non_md_and_temp_files_are_filtered_out() {
 }
 
 #[test]
+fn notebook_paths_and_hidden_or_deep_directories_share_flat_filter() {
+    let tmp = TempDir::new("notify-flat");
+    let vault = Vault::open(tmp.path().join("vault")).unwrap();
+    let notes = notes_dir_of(&vault);
+    let rw = empty_rw();
+
+    let notebook_note = notes.join("工作").join("a.md");
+    assert_eq!(
+        translate_event(&event(modify_data(), &notebook_note), &rw, &notes),
+        Some(FileEvent::Changed(notebook_note))
+    );
+    // 深层目录不在扁平笔记模型内
+    let deep = notes.join("工作").join("子目录").join("a.md");
+    assert_eq!(
+        translate_event(&event(modify_data(), &deep), &rw, &notes),
+        None
+    );
+    // 隐藏目录组件与 list_notes 一样忽略
+    let hidden = notes.join(".hidden").join("a.md");
+    assert_eq!(
+        translate_event(&event(modify_data(), &hidden), &rw, &notes),
+        None
+    );
+    // 隐藏文件名同样忽略
+    let hidden_file = notes.join("工作").join(".a.md");
+    assert_eq!(
+        translate_event(&event(modify_data(), &hidden_file), &rw, &notes),
+        None
+    );
+}
+
+#[test]
 fn modify_metadata_is_ignored() {
     let tmp = TempDir::new("notify-meta");
     let vault = Vault::open(tmp.path().join("vault")).unwrap();

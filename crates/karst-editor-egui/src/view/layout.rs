@@ -216,6 +216,67 @@ impl EditorView {
                 break;
             }
         }
+        self.prune_offscreen_caches(&layout_viewport, active, cursor_block);
+    }
+
+    /// 裁剪视口外块的渲染/行盒缓存：保留块高度（写入估算），保证滚动条稳定。
+    fn prune_offscreen_caches(
+        &mut self,
+        viewport: &Viewport,
+        active: Option<BlockId>,
+        cursor_block: Option<BlockId>,
+    ) {
+        let ordered: Vec<BlockId> = self.layout_cache.ordered_ids().to_vec();
+        if ordered.is_empty() {
+            self.rendered_paints.clear();
+            self.layout_hashes.clear();
+            return;
+        }
+        let visible: Vec<BlockId> = self.layout_cache.visible_blocks(viewport).to_vec();
+        let (start, end) = match (visible.first(), visible.last()) {
+            (Some(first), Some(last)) => {
+                let start = ordered.iter().position(|id| id == first).unwrap_or(0);
+                let end = ordered
+                    .iter()
+                    .position(|id| id == last)
+                    .map(|idx| idx + 1)
+                    .unwrap_or(0);
+                (start, end)
+            }
+            _ => (0, 0),
+        };
+        // visible_blocks 已含上下各 1 个缓冲块；再扩 1 个，得到上下各 2 块。
+        let keep_start = if end > start {
+            start.saturating_sub(1)
+        } else {
+            0
+        };
+        let keep_end = if end > start {
+            (end + 1).min(ordered.len())
+        } else {
+            0
+        };
+        let mut keep: std::collections::HashSet<BlockId> = if end > start {
+            ordered[keep_start..keep_end].iter().copied().collect()
+        } else {
+            std::collections::HashSet::new()
+        };
+        keep.extend(active);
+        keep.extend(cursor_block);
+        keep.extend(self.selected_block);
+        keep.extend(self.layout_selected_code);
+        keep.extend(self.table_cell_edit.as_ref().map(|edit| edit.block));
+        keep.extend(self.table_edit_source);
+
+        for id in ordered {
+            if keep.contains(&id) {
+                continue;
+            }
+            self.rendered_paints.remove(&id);
+            self.layout_hashes.remove(&id);
+            self.layout_cache.release_layout_preserving_height(id);
+        }
+        self.layout_cache.flush_prefix();
     }
 
     /// 视口外块的粗略高度估算（按块类型、字号、换行和字符数），用于懒布局的滚动高度。

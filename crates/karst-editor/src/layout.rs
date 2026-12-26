@@ -237,6 +237,17 @@ impl MemoryLayoutCache {
         self.prefix_dirty = true;
     }
 
+    /// 释放块的行盒细节但保留其高度：用于离屏裁剪，保证滚动条总高稳定。
+    pub fn release_layout_preserving_height(&mut self, id: BlockId) -> bool {
+        if let Some(layout) = self.layouts.remove(&id) {
+            self.estimates.insert(id, layout.height.max(0.0));
+            self.prefix_dirty = true;
+            true
+        } else {
+            false
+        }
+    }
+
     /// 延迟前缀和重算的单块布局移除（重新测量前调用）。
     pub fn remove_layout_deferred(&mut self, id: BlockId) {
         if self.layouts.remove(&id).is_some() {

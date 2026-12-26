@@ -11,7 +11,7 @@ use crate::icons::{Icon, notebook_icon, paint_icon};
 use crate::widgets;
 
 use super::format::{derive_document_title, relative_time_label, truncate_to_width};
-use super::notebooks::{UNFILED_NOTEBOOK, notebook_from_path};
+use super::notebooks::UNFILED_NOTEBOOK;
 use super::{NOTE_ROW_HEIGHT, SEARCH_DEBOUNCE_MS, UiState};
 
 /// 侧边栏：笔记本树（文件夹 → 笔记）+ 回收站 + 标签。
@@ -86,13 +86,11 @@ pub(crate) fn render_sidebar(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, stat
 /// 笔记本树：根目录旧笔记归入“未分类”，每个文件夹是一个笔记本，下面列出笔记。
 fn render_notebook_tree(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, state: &mut UiState) {
     let tokens = state.tokens.clone();
-    let vault_root = state.vault_root.clone();
 
     let filtered = state.filter_notes_by_tags();
     let mut groups: BTreeMap<Option<String>, Vec<karst_core::NoteSummary>> = BTreeMap::new();
     for note in filtered {
-        let key = notebook_from_path(&note.path, vault_root.as_deref());
-        groups.entry(key).or_default().push(note);
+        groups.entry(note.notebook.clone()).or_default().push(note);
     }
 
     let mut defs: Vec<(Option<String>, String, String)> = Vec::new();
@@ -523,11 +521,17 @@ pub(crate) fn render_search_results(
                 let Some(hit) = results.get(i) else { continue };
                 let is_current = state.current_note_path.as_ref() == Some(&hit.path);
                 let ctx = ui.ctx().clone();
+                let notebook = state
+                    .note_list
+                    .iter()
+                    .find(|note| note.id == hit.note_id)
+                    .and_then(|note| note.notebook.as_deref());
+                let display_title = super::format::note_display_title(notebook, &hit.title);
                 let resp = note_row(
                     ui,
                     &ctx,
                     &state.tokens,
-                    &hit.title,
+                    &display_title,
                     &hit.snippet,
                     is_current,
                 );

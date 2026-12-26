@@ -175,6 +175,7 @@ fn bench_document_switch(quick: bool) {
             path: path.clone(),
             updated: parse_rfc3339_utc("2026-12-19T15:00:00Z").expect("time"),
             tags: Vec::new(),
+            notebook: None,
         });
         docs.push((path, document, BlockIdAllocator::new(next)));
     }
@@ -477,6 +478,7 @@ fn bench_startup(quick: bool) {
         path: path.clone(),
         updated: parse_rfc3339_utc("2026-12-19T15:00:00Z").expect("time"),
         tags: Vec::new(),
+        notebook: None,
     };
     let session = SessionState {
         active_note_path: Some(path.clone()),

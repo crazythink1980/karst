@@ -22,6 +22,12 @@ pub enum VaultError {
         context: String,
         source: serde_json::Error,
     },
+    /// 笔记本名称非法（空、包含路径分隔符/`..`、以 `.` 开头或过长）
+    InvalidNotebookName(String),
+    /// 同名笔记本已存在
+    NotebookExists(String),
+    /// 找不到指定笔记本
+    NotebookNotFound(String),
     /// 无法确定 Vault 路径（未给 `--vault`、无 `KARST_VAULT`、无 `XDG_DATA_HOME`/`HOME`）
     VaultLocationUnavailable { reason: String },
 }
@@ -33,6 +39,9 @@ impl fmt::Display for VaultError {
             Self::Notify(e) => write!(f, "文件监听失败：{e}"),
             Self::Markdown(e) => write!(f, "Markdown 解析/序列化失败：{e}"),
             Self::Json { context, source } => write!(f, "JSON 处理失败（{context}）：{source}"),
+            Self::InvalidNotebookName(name) => write!(f, "笔记本名称非法：{name}"),
+            Self::NotebookExists(name) => write!(f, "笔记本已存在：{name}"),
+            Self::NotebookNotFound(name) => write!(f, "找不到笔记本：{name}"),
             Self::VaultLocationUnavailable { reason } => {
                 write!(f, "无法确定 Vault 路径：{reason}")
             }
@@ -47,6 +56,9 @@ impl std::error::Error for VaultError {
             Self::Notify(e) => Some(e),
             Self::Markdown(e) => Some(e),
             Self::Json { source, .. } => Some(source),
+            Self::InvalidNotebookName(_) | Self::NotebookExists(_) | Self::NotebookNotFound(_) => {
+                None
+            }
             Self::VaultLocationUnavailable { .. } => None,
         }
     }

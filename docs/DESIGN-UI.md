@@ -75,12 +75,12 @@
 
 ### 3.3 字体
 
-- **UI 字体**：已安装 `Inter` 时优先；否则 GNOME 系统 UI 字体（`gsettings font-name`，本机 Adwaita Sans）或 `fc-match sans-serif:lang=en`；回退顺序为拉丁主字体 → 符号/emoji 回退 → CJK 回退 → egui 默认字体。
-- **等宽字体**：已安装 `JetBrains Mono` 时优先；否则 GNOME `monospace-font-name`（本机 Adwaita Mono）或 `fc-match monospace:lang=en`。
+- **UI 字体**：proportional 优先 `Inter` / `Noto Sans` / `DejaVu Sans` / `Liberation Sans` / `Cantarell` / `Adwaita Sans`；monospace 优先 `JetBrains Mono` / `DejaVu Sans Mono` / `Liberation Mono` / `Noto Sans Mono` / `Adwaita Mono`。proportional/monospace 均不使用 CJK 字体作为主字体。
+- **CJK fallback**：`WenQuanYi Micro Hei` → `WenQuanYi Zen Hei` → `Droid Sans Fallback` → `Noto Sans CJK SC` → …；`KARST_CJK_FONT` 可指定 family 或字体路径；只加载一份 CJK `FontData`，供 proportional/monospace/strong 共用。
 - **正文大小**：`15px`；行高 `1.65`。
 - **标题缩放**：H1 `1.9×`（28.5px）、H2 `1.4×`（21px）、H3 `1.17×`（17.55px）、H4 `1.07×`、H5/H6 `1.0×`；标题上留白 12px（叠加前块 12px 段间距 ≈ 24px），段间距 12px，列表项间距 4px，列表 marker 列宽 24px。
 - **行内代码**：`0.88em` 等宽、圆角 4px、背景横向 3px / 纵向 3px 留白；只用于代码/命令/路径片段，不要把整句中文说明包进 code。
-- **字重**：系统 UI 字体与 CJK 回退分别有 Regular(400)/Semibold(600) 数据；标题、粗体、主按钮、选中导航使用独立 strong family 的 Semibold。正文 wght=400，辅助 normal + `text.secondary`。
+- **字重**：拉丁主字体有 Regular(400)/Semibold(600) 数据；标题、粗体、主按钮、选中导航使用独立 strong family 的 Semibold。正文 wght=400，辅助 normal + `text.secondary`。
 
 ### 3.4 动效
 
@@ -315,9 +315,11 @@ impl Theme {
 ### 11.3.1 侧栏笔记本树（2026-12-26）
 
 - **数据模型**：`notes/<notebook>/<NoteId>.md`；`notes/` 下每个顶层文件夹是一个笔记本，文件夹内 `.md` 为一篇笔记；根目录旧笔记归入虚拟“未分类”。笔记本图标存于文件夹内 `.karst-notebook.json`（默认 `folder`），支持 `folder/book/briefcase/star/tag/heart` 六种矢量图标。
-- **Vault/App**：`Vault::list_notes`/`orphan_attachments` 递归扫描，`Vault::list_notebooks`/`create_notebook`/`note_path_in` 提供笔记本目录与元数据；notify watcher 改为 `Recursive`；`NoteStore` 增加 `list_notebooks`、`create_notebook`、`create_new_note_in_notebook`；App 默认在首个笔记本（无则新建“笔记”）创建笔记，支持指定笔记本。
+- **Vault/App**：`Vault::list_notes`/`orphan_attachments` 采用扁平扫描（`notes/*.md` + `notes/<notebook>/*.md`，深层目录忽略并告警）；`NoteSummary.notebook` 由 Vault 填充，UI 不再靠路径反推；隐藏路径组件由统一 `is_valid_note_path` 过滤，notify watcher 复用同一规则；`Vault::list_notebooks`/`create_notebook`/`note_path_in`/`require_notebook` 提供笔记本目录与严格校验；`NoteStore` 增加 `list_notebooks`、`create_notebook`、`create_new_note_in_notebook`；`None` 表示根目录“未分类”，`Some(name)` 必须存在且合法，非法/不存在分别报 `InvalidNotebookName` / `NotebookNotFound`。
 - **侧栏布局（第一张图风格）**：顶部标题“笔记本” + 搜索/新建笔记本图标；每个笔记本为可折叠行（图标 + 名称 + 右侧 `+` 新建该笔记本内笔记）；展开后显示单行笔记（标题 + 右侧相对时间，当前笔记高亮）；笔记本列表底部为“回收站”行；下方为“标签”区（“全部笔记” + 标签行 + 数量，点击筛选，参考第二张图）。搜索框通过搜索图标展开。
-- **新建笔记本**：顶栏菜单/命令面板/侧栏 `+` 打开独立模态（宽度 460）：名称输入 + 六种图标选择 + 错误提示；创建后刷新侧栏并 toast。
+- **新建笔记本**：顶栏菜单/命令面板/侧栏 `+` 打开独立模态（宽度 460）：名称输入 + 六种图标选择 + 错误提示；创建后刷新侧栏并 toast。名称校验拒绝空、`/`、`\`、`..`、隐藏名与超过 80 字符；重名报 `NotebookExists`。
+- **搜索/命令面板**：笔记条目显示 `笔记本 / 标题`（未分类不显示前缀）。
+- **缓存边界**：note cache 2（缓存时释放布局/渲染/图片缓存）；undo 深度 256 + 8MB 预算；图片纹理最多 32 项/约 64MB RGBA8 像素预算 LRU；`rendered_paints` 仅保留视口 ± 2 块，离屏释放行盒但保留高度估算。
 
 ### 11.4 组件与交互规范
 

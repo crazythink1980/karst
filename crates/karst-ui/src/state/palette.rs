@@ -88,8 +88,9 @@ fn palette_entries(state: &UiState) -> Vec<PaletteEntry> {
         };
         let path = note.path.to_string_lossy();
         if matches(title) || matches(&path) {
+            let display = super::format::note_display_title(note.notebook.as_deref(), title);
             entries.push(PaletteEntry {
-                label: format!("打开笔记：{title}"),
+                label: format!("打开笔记：{display}"),
                 action: PaletteAction::OpenNote(note.path.clone()),
             });
             if entries.len() >= 40 {

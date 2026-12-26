@@ -15,7 +15,7 @@
 
 > **2026-12-25 复审**：新增 **M5.5 UI 补全与设计收口**（新建/删除/重命名笔记、标签与属性、设置等），并将“剪藏内容 AI 优化排版建议”纳入 M7 首个垂直场景。详见 [PROJECT-REVIEW-2026-12-25.md](PROJECT-REVIEW-2026-12-25.md) 与 [ROADMAP.md](ROADMAP.md)。
 
-> **当前状态（2026-12-24）**：M0–M2.5、M2.6 工程收敛、M3 前置整改、**M3a（任务列表 + Callout）**、**M3b（图片 + 附件）**、**M4 核心（高亮/上下标、脚注、引用式链接/自动链接、HTML 粘贴）** 与 **M5 编辑体验（数学降级、Wikilink 解析/跳转/补全、命令面板、导航与跨块选区/鼠标拖选/双击选词、孤儿附件清理、AiProposal 类型、表格单元格编辑、启动/滚动基准）** 已完成；9 个产品 crate 已实现（`karst-core`/`karst-markdown`/`karst-editor`/`karst-editor-egui`/`karst-vault`/`karst-index`/`karst-ui`/`karst-shell`/`karst-app`），`karst-clipper`/`karst-ai`/`karst-sync` 仍为空壳；另有基准工具 crate `karst-bench`。全工作区 **757 个测试**通过，`cargo fmt --all -- --check` 与 `cargo clippy --offline --workspace --all-targets -- -D warnings` 通过。
+> **当前状态（2026-12-26）**：M0–M2.5、M2.6 工程收敛、M3 前置整改、**M3a（任务列表 + Callout）**、**M3b（图片 + 附件）**、**M4 核心（高亮/上下标、脚注、引用式链接/自动链接、HTML 粘贴）** 与 **M5 编辑体验（数学降级、Wikilink 解析/跳转/补全、命令面板、导航与跨块选区/鼠标拖选/双击选词、孤儿附件清理、AiProposal 类型、表格单元格编辑、启动/滚动基准）** 已完成；9 个产品 crate 已实现（`karst-core`/`karst-markdown`/`karst-editor`/`karst-editor-egui`/`karst-vault`/`karst-index`/`karst-ui`/`karst-shell`/`karst-app`），`karst-clipper`/`karst-ai`/`karst-sync` 仍为空壳；另有基准工具 crate `karst-bench`。全工作区 **772 个测试**通过，`cargo fmt --all -- --check` 与 `cargo clippy --offline --workspace --all-targets -- -D warnings` 通过。
 >
 > 工程收敛包含：Markdown 解析/序列化抽离为 `karst-markdown`；单写线程、缓冲 journal、异步打开/保存、最近文档 LRU、`StartupGate`；视口懒布局与 O(n) 布局缓存更新；测试与生产代码分离；超大模块目录化；Markdown 扩展结构闭环（块/行内能力、解析与序列化规则、渲染分发、扩展清单）。M3 前置整改已完成：Git 基线 + CI 门禁、`karst-app` 模块拆分、UOS/Deepin 默认 glow + wgpu display_handle 注入、性能基准骨架与 [BENCH-BASELINE.md](BENCH-BASELINE.md)。M3a 已实现任务列表（`ListItem.checked`、checkbox 渲染/点击、`SetListItemChecked`）与 Callout（`Quote.callout` 5 种类型）；M3b 已实现 `BlockKind::Image { url, alt }`、行内 `InlineImage` 元数据、内容寻址附件（`store_attachment`，SHA-256）、本地 PNG/JPEG 纹理渲染/占位、拖放与剪贴板图片粘贴（剪贴板走 egui-winit `Event::PasteImage`；Linux Wayland 文件拖放由 `karst-shell` 的 `wayland_dnd` 桥接补齐；行内图片当前渲染 alt 文本 + 灰色揭示）。M4 核心已实现高亮 `==text==`、上标/下标、脚注定义块 `BlockKind::FootnoteDef` 与引用后处理、引用式链接后处理与定义行保留、自动链接/多反引号渲染测试，以及 HTML→Markdown 粘贴转换；M5 已实现数学块/行内数学降级显示、Wikilink 解析/渲染/点击跳转/`[[` 补全、`Ctrl/Cmd+P` 命令面板、Home/End、Ctrl/Cmd+A、Shift+方向键、跨块鼠标拖选/双击选词与跨块复制/删除、块级选区高亮、孤儿附件确认清理、`AiProposal` 纯类型、轻量代码块语法高亮、脚注点击跳转/返回、表格单元格内联编辑（Enter/Tab 单元移动、Ctrl/Cmd+Enter 整表源码）与启动/滚动基准；M5.5a 已实现 `NoteStore`/`Annotations` 后端分组、writer 创建/删除/元数据更新、删除到 `.karst/trash/`（丢弃脏编辑、清 journal/.state、不删附件、空 vault 空状态 CTA）、新建/重命名/属性弹窗（title/tags chips 自动补全/source_url + 只读时间/extra）、侧栏键盘导航与 `Ctrl/Cmd+Shift+P`/`F2`/`Delete`（仅侧栏焦点）、设置弹窗冻结；M5.5b 已实现 SaveState + `BackendEvent::Saved` 顶栏保存状态、设置/帮助分页只读占位、上下文菜单视觉与 reveal API、Toast 队列、空/加载态与手工验收清单；远程图片 opt-in/本地缓存、脚注定义前缀编辑等仍待后续。文档索引见 [README.md](README.md)；最新评审见 [PROJECT-REVIEW-2026-12.md](PROJECT-REVIEW-2026-12.md)，后续里程碑见 [ROADMAP.md](ROADMAP.md)；历史 M2/M2.5 报告已归档到 `docs/archive/`。
 
@@ -33,7 +33,7 @@
 | `karst-vault` | 已实现（M1/M2 + M3b + M5） | 原子写入、Vault 读写、内容寻址附件 `store_attachment`（SHA-256、扩展名清洗、去重）、孤儿附件扫描/指定删除 `orphan_attachments`/`delete_attachments`、缓冲 journal（单调 seq、`next_block_id` hint）、`.state`、session、notify watcher（多 hash 登记 + 二次判定）；64 单测 |
 | `karst-index` | 已实现（M2） | schema/能力探测、FTS5/trigram + LIKE 搜索、重建与启动对账、`block_ids` 高水位与 block 同步、`note_id_by_path`/`all_note_paths`；26 单测 |
 | `karst-ui` | 已实现（M1/M2.5 + M3b + M4 + M5） | `Backend`（含 `vault_root`/`store_attachment`/孤儿附件）、`UiState`、`design`、`widgets`、`icons`、主题切换与持久化、侧边栏/搜索/标签、冲突条 A/B、自动保存与失败重试、`flush`、最近文档缓存；拖放与剪贴板图片/HTML 粘贴；命令面板（`Ctrl/Cmd+P`）、Wikilink 补全/跳转、孤儿附件确认清理；75 单测 |
-| `karst-shell` | 已实现（M1/M2.5 + M3b） | winit 事件循环与单窗口、系统默认字体、渲染后端选择与降级（UOS/Deepin 按 `/etc/os-release` 默认 glow；wgpu 注入 `OwnedDisplayHandle`）、`WindowHostImpl`、自动保存/重试 deadline 驱动、关闭 flush；Wayland 原生拖放桥接（`wayland_dnd.rs`）；17 单测 |
+| `karst-shell` | 已实现（M1/M2.5 + M3b） | winit 事件循环与单窗口、系统默认字体、渲染后端选择与降级（UOS/Deepin 按 `/etc/os-release` 默认 glow；wgpu 注入 `OwnedDisplayHandle`）、`WindowHostImpl`、自动保存/重试 deadline 驱动、关闭 flush；Wayland 原生拖放桥接（`wayland_dnd.rs`）；22 单测 |
 | `karst-app` | 已实现（M1/M2 + 工程收敛 + 模块拆分） | 入口、`--vault`；模块：`app.rs`（App 创建）、`backend.rs`（`Backend` 实现与笔记辅助）、`events.rs`（notify 消费/外部事件）、`startup/{mod,index,reconcile,replay}.rs`（重建/对账/回放）、`writer.rs`（单写线程）；异步打开/保存、搜索 request_id/错误回传；45 单测 |
 | `karst-clipper` / `karst-ai` / `karst-sync` | 未实现（空壳） | 只有 `Cargo.toml` + `lib.rs` 中文 doc 注释；分别对应后续 M6 / M7 / M9 |
 | 依赖版本锁定 | 已实现 | 精确版本 + `Cargo.lock`；CI（`scripts/ci.sh` + GitHub Actions）与基准见 §15/ROADMAP |
@@ -620,7 +620,7 @@ pub struct AppliedRecord {
     pub cursor_after: EditorSelectionSnapshot,
 }
 
-pub struct UndoStack { pub undo: VecDeque<AppliedRecord>, pub redo: Vec<AppliedRecord>, pub max_depth: usize /* 如 1000 */ }
+pub struct UndoStack { pub undo: VecDeque<AppliedRecord>, pub redo: Vec<AppliedRecord>, pub max_depth: usize /* 默认 256 */, max_bytes: usize /* 默认 8MB */ }
 ```
 
 - 撤销：弹出 `AppliedRecord`，按 `Vec` 顺序逐条 `apply` `inverse`（该列表在记录时已排成撤销应用顺序：批次内各命令的逆按 forward 逆序拼接，单条命令的复合逆按应用顺序；这些新 apply 不进 undo 栈），恢复 `cursor_before`，把原 `forward` 推入 redo。
@@ -632,7 +632,7 @@ pub struct UndoStack { pub undo: VecDeque<AppliedRecord>, pub redo: Vec<AppliedR
 其他细节：
 
 - 一次原子批次（`Vec<Command>`）对所有 `apply` 应要么全成功、要么回滚：实现为对克隆文档试算或“逐条 apply、失败则按逆记录回退”。因为批次是用户输入路径上的小批次（≤4 条），采用“先克隆 Document 试算 → 成功再替换”简单可靠；小文档克隆成本可接受（大笔记见风险 R16）。
-- 撤销深度上限 1000 条（内存保护）；溢出时丢弃最旧记录。
+- 撤销深度上限 256 条，并设 8MB 命令文本粗估字节预算（内存保护）；溢出时从最旧记录淘汰，始终保留最新一条。
 - 不做输入合并（连续字符各自一条），第一版实现简单为先。
 - **`DocHandler` API（M0 已实现）**：`DocHandler::new(document, block_ids)`；`with_undo_depth(document, block_ids, max_depth)`；`document()` / `document_mut()`（整篇替换后调用 `reset_history()`）；`can_undo()` / `can_redo()`；`apply_batch(Vec<Command>) -> Result<Vec<CommandEffect>, KarstError>`（空批次直接返回空、不动栈；克隆试算全成功才提交；整批 effects 全为 `content_changed=false` 时不入栈、不更新 `last_applied`；否则 1 条 `AppliedRecord` 入栈，仅 `commands.len()==1` 时设 `last_applied`）；`undo()` / `redo() -> Result<Option<Vec<CommandEffect>>, KarstError>`（先克隆试算、成功再提交并弹/推栈；redo 重新生成 inverse 经 `push_after_redo` 回 undo，其余 redo 记录保留；两者都清空 `last_applied`；`undo` 同时回退 `BlockIdAllocator` 计数——见 §8.2 实现契约）。
 - **光标快照（M1 起）**：`DocHandler` 持有 `current_cursor: EditorSelectionSnapshot`，提供 `cursor()` / `set_cursor(snapshot)`（`set_cursor` 只改光标状态，不入撤销栈、不更新 `last_applied`）。`apply` / `apply_batch` 成功且有变化时：`cursor_before` = 调用前的 `current_cursor`，若最后一个 effect 的 `cursor_hint` 为 `Some(hint)` 则 `current_cursor = { cursor: Some(hint), selection: None }`（否则保持不变），`cursor_after` = 更新后的 `current_cursor`，两者写入 `AppliedRecord`；无操作不改光标。`undo` 成功后 `current_cursor = record.cursor_before`；`redo` 成功后 `current_cursor = record.cursor_after`。（M0 中这两字段固定为 `Default`，M1 已改为由 `DocHandler` 维护。）
@@ -819,7 +819,7 @@ impl ImeState {
 - `karst-editor` 的输出：`Document` 状态、`CommandEffect`、`CaretRect`/`SelectionRects`、布局切片、IME 状态。输入：编辑器事件枚举（按键、文本提交、IME、鼠标、宽度/字体度量）。
 - `karst-editor-egui` 只做：把 egui 输入翻译为编辑器事件；把布局结果画出来；把 `TextMeasurer` 接到 egui 字体度量上。
 - `karst-editor-egui` 的 `EditorView` 持有 `DocHandler`（`CommandHandler` 实现）与撤销栈，对外暴露 `apply_batch` / `undo` / `redo` / 布局与命中查询（§4.3）；`karst-ui` 只调用这些方法，不直接持有 `CommandHandler`。
-- 键盘快捷键（Ctrl+Z/Y/S、Ctrl+K 命令面板等）由 `karst-ui` 的应用级快捷键层先拦截（归属表见 §14.8）；未被拦截的文本/编辑按键交给 `karst-editor-egui` 翻译。
+- 键盘快捷键（Ctrl+Z/Y/S、Ctrl+K 命令面板等）由 `karst-ui` 的应用级快捷键层先拦截（归属表见 §14.9）；未被拦截的文本/编辑按键交给 `karst-editor-egui` 翻译。
 - 编辑器拥有键盘焦点时设置 egui focus lock filter（水平/垂直方向键）并取消本帧方向焦点导航，避免方向键把焦点移到侧边栏搜索框；点击命中与光标绘制均基于与渲染相同的 egui galley 实际字形位置（比例字体/CJK 下不再用行宽比例近似）；`current_cursor` 会把文档变换后的旧 offset 夹到块长度内，保证 `### ` 标题转换后同帧后续输入仍被接受。
 - 选区/剪贴板（M2 手工反馈补充）：支持同块内鼠标拖选（跨块选区暂不支持），`Ctrl/Cmd+C/X` 复制/剪切选区，`Ctrl/Cmd+V` 在光标处插入（有选区时先替换）；文本输入/Backspace/Delete/Enter 会先替换或删除选区。系统剪贴板通过 `egui-winit` 的 `arboard` 特性启用（Linux Wayland 走 arboard/wayland-data-control）。
 - 剪贴板目前只接收纯文本：从渲染后的 Markdown 预览复制会丢失 `#`/`|`/`-` 等结构（缩进列表甚至会被解析成代码块）。需要复制 `.md` 源文件；后续若要支持从渲染视图复制，需接入 HTML 剪贴板或内部 clipboard fragment，并做 HTML→Markdown/块结构转换。
@@ -1238,11 +1238,13 @@ pub struct DiffHunk {
 ### 14.5 字体与中文（R4，已实现）
 
 - 启动时由 `karst-shell::fonts::register_system_fonts` 用 `fontdb` 枚举系统字体，并在 `egui_wgpu::Painter` 初始化前写入 `egui::FontDefinitions`。
-- 系统默认字体优先：GNOME 上读取 `gsettings` 的 `font-name` / `monospace-font-name`（本机为 Adwaita Sans / Adwaita Mono）；取不到时 Linux 向 fontconfig 查询 `sans-serif:lang=en` / `monospace:lang=en`；非 Linux 或查询失败时按平台候选族名查找（Windows：`Segoe UI`/`Consolas`，macOS：`SF Pro Text`/`SF Mono`，Linux：`Adwaita Sans`/`Cantarell`/`Noto Sans`/`DejaVu Sans` 等）。
-- 回退顺序为系统 UI 字体 → 符号/emoji 回退（Noto Emoji / Symbola 等）→ CJK 回退 → egui 默认字体；emoji 放在 CJK 之前，避免 ✅/⚠/❌ 被 CJK 字体的窄符号字形截成竖条。
-- 找到的系统默认比例/等宽字体放到 `Proportional` / `Monospace` family **最前面**作为主字体；egui 自带字体保留为缺字回退。若系统主字体本身已覆盖中文（例如 `Noto Sans CJK SC`），不再重复加载独立 CJK 字体；否则追加 `Noto Sans CJK SC` 等 CJK 回退（`CJK_CANDIDATES`）。
-- TTC 的 face 索引通过 `FaceInfo.index` 传给 `FontData.index`；同一字体文件通过 `Arc` 共享字节，Regular(400)/Semibold(600) 各自持有 `FontData`，避免重复读取字体文件。
-- 字重：egui 的 `FontId` 没有字重轴，`RichText::strong()` 也只改颜色；现在为系统 UI 字体和 CJK 回退建立 Regular(400)/Semibold(600) `FontData`（`FontTweak.coords`），注册独立 strong family；标题、`**粗体**`、主按钮、选中导航使用 Semibold。静态字体没有 `wght` 轴时退化为 regular。
+- **拉丁主字体**：proportional 优先 `Inter` / `Noto Sans` / `DejaVu Sans` / `Liberation Sans` / `Cantarell` / `Adwaita Sans`；monospace 优先 `JetBrains Mono` / `DejaVu Sans Mono` / `Liberation Mono` / `Noto Sans Mono` / `Adwaita Mono`。GNOME 默认字体仅在非 CJK 时作为主字体候选，避免 30MB 级 CJK TTC 被当主字体。
+- **CJK fallback**：`CJK_CANDIDATES` 顺序为 `WenQuanYi Micro Hei` → `WenQuanYi Zen Hei` → `Droid Sans Fallback` → `Noto Sans CJK SC` → `Noto Sans SC` → `Source Han Sans SC` → `Microsoft YaHei` → `PingFang SC`；优先小体积字体。`KARST_CJK_FONT` 可用 family 名或字体文件路径覆盖。
+- 回退顺序为拉丁主字体 → 符号/emoji 回退 → CJK 回退 → egui 默认字体；emoji 放在 CJK 之前，避免 ✅/⚠/❌ 被 CJK 字体的窄符号字形截成竖条。
+- 比例与等宽主字体分别判断是否需要 CJK fallback（不再使用全局 `system_has_cjk` 开关）；CJK 字体只读取并插入一份 `FontData`，同一个 key 同时加入 Proportional/Monospace/strong 的 fallback 链，不重复占用字节。
+- 启动日志会输出选中的 proportional/monospace/cjk_fallback/emoji 族名、文件大小和 TTC face 索引，便于用 `KARST_RENDERER=glow|wgpu` 对比 VmRSS。
+- TTC 的 face 索引通过 `FaceInfo.index` 传给 `FontData.index`；`Arc<Vec<u8>>` 共享字体字节。
+- 字重：egui 的 `FontId` 没有字重轴，`RichText::strong()` 也只改颜色；为拉丁主字体建立 Regular(400)/Semibold(600) `FontData`（`FontTweak.coords`），注册独立 strong family；CJK fallback 复用同一字形数据。标题、`**粗体**`、主按钮、选中导航使用 strong family；静态字体没有 `wght` 轴时退化为 regular。
 
 ### 14.6 编辑器呈现
 
@@ -1252,13 +1254,21 @@ pub struct DiffHunk {
 - 光标由编辑器状态绘制（闪烁周期 egui 自定，如 500ms）；选区高亮用 accent 低 alpha；IME preedit 在光标处带下划线。
 - 编辑器滚动由 `karst-ui` 包装 `ScrollArea`，`Viewport` 传给内核做 `visible_blocks`。
 
-### 14.7 非阻塞规则（UI 侧）
+### 14.7 缓存与内存边界（2026-12-26）
+
+- `NOTE_CACHE_CAPACITY = 2`：最近文档缓存保留 `EditorView` 的文档/undo/滚动位置，移入缓存前调用 `clear_visual_caches()` 释放 `MemoryLayoutCache` 行盒、`rendered_paints`、`image_cache` 与布局宽度环境键。
+- `UndoStack` 默认深度 256，并设 8MB 命令文本粗估预算（`DEFAULT_UNDO_BYTES`）；超限从最旧记录淘汰，始终保留最新一条。
+- 图片纹理：`ImageCache` 默认最多 32 项、约 64MB RGBA8 像素预算（16M 像素），按最近使用时间做 LRU；被驱逐后滚回重新加载，缺失/远程占位也计入条目上限。
+- 渲染缓存：`refresh_layout` 在每轮可见块处理结束后，保留视口上下各 2 个缓冲块以及 active/cursor/selected/表格编辑块；离屏块释放 `rendered_paints` 和行盒布局，但通过 `MemoryLayoutCache::release_layout_preserving_height` 把高度写入估算，保证 `total_height` 与 `block_top` 稳定。
+- 布局缓存的块高度/前缀和不丢弃；`estimate_block_height` 继续为未测量块提供高度估算。
+
+### 14.8 非阻塞规则（UI 侧）
 
 - `Backend::open_note`、`load/save_session`、`flush_all_sync` 是明确的同步接口（小数据量、关闭路径必须同步）；其他一律 `submit` + 事件。
 - 每帧开头 `poll_events()` 处理后台事件；egui 重绘由 `ctx.request_repaint()` 或 `Waker` 触发。
 - 文件对话框等系统调用（如选择 Vault）若会阻塞，走后台线程 + `BackendEvent`（首版可用 egui 默认文件对话框，阻塞时间是用户主动操作，标注 `待验证`）。
 
-### 14.8 快捷键归属（应用内，初稿）
+### 14.9 快捷键归属（应用内，初稿）
 
 本表是**应用内**快捷键（窗口获得键盘焦点时生效）；系统级全局热键已随无托盘兜底一起取消（§6.5）。`karst-ui` 的快捷键层先于快捷键表处理，未被拦截的编辑类按键才交给 `karst-editor-egui`。
 
@@ -1414,7 +1424,7 @@ pub struct DiffHunk {
 
 | 分类 | 内容 |
 | --- | --- |
-| 已实现 | **M0 + M1 + M2 + M2.5 + M2.6 工程收敛 + M3 前置整改 + M3a（任务列表 + Callout）+ M3b（图片 + 附件）+ M4 核心（高亮/上下标、脚注、链接增强、HTML 粘贴）+ M5 编辑体验（数学/Wikilink/命令面板/导航与跨块选区/鼠标拖选/孤儿清理/AiProposal 类型/轻量语法高亮/脚注跳转）完成**：9 个产品 crate 已实现（`karst-clipper`/`karst-ai`/`karst-sync` 为空壳），另有 `karst-bench` 工具 crate。`karst-core`（类型/命令/frontmatter/哈希/BlockId 匹配/session/BlockKind 能力）；`karst-markdown`（块/行内/表格解析、序列化、`ParseOptions`、`block/rules`/`serialize/rules`、InlineStyle/InlineRunKind/MarkerInfo）；`karst-editor`（`DocumentSession`、`DocHandler`、撤销、布局缓存、输入拦截、IME、块行为策略 `block_policy`）；`karst-editor-egui`（视图/渲染/命中/输入/行编辑模式/渲染分发、图片纹理缓存与占位）；`karst-vault`（原子写、缓冲 journal/.state、notify 去重、SHA-256 附件存储）；`karst-index`（FTS5/trigram/LIKE、重建与对账、BlockId 高水位）；`karst-ui`（Backend、状态机、设计系统/组件/图标、主题、侧边栏、冲突条、自动保存重试、LRU）；`karst-shell`（winit 单窗口、字体、渲染后端、自动保存驱动）；`karst-app`（启动/对账/回放、单写线程、异步打开/保存、notify 消费）。测试 **757 个全绿**（core 52；markdown 50+47；editor 182+5；editor-egui 147；vault 64；index 26；ui 108；shell 17；app 53）；fmt/clippy/test 通过；Git 基线 + `scripts/ci.sh`/GitHub Actions 已建立；基准基线见 `BENCH-BASELINE.md` |
+| 已实现 | **M0 + M1 + M2 + M2.5 + M2.6 工程收敛 + M3 前置整改 + M3a（任务列表 + Callout）+ M3b（图片 + 附件）+ M4 核心（高亮/上下标、脚注、链接增强、HTML 粘贴）+ M5 编辑体验（数学/Wikilink/命令面板/导航与跨块选区/鼠标拖选/孤儿清理/AiProposal 类型/轻量语法高亮/脚注跳转）完成**：9 个产品 crate 已实现（`karst-clipper`/`karst-ai`/`karst-sync` 为空壳），另有 `karst-bench` 工具 crate。`karst-core`（类型/命令/frontmatter/哈希/BlockId 匹配/session/BlockKind 能力）；`karst-markdown`（块/行内/表格解析、序列化、`ParseOptions`、`block/rules`/`serialize/rules`、InlineStyle/InlineRunKind/MarkerInfo）；`karst-editor`（`DocumentSession`、`DocHandler`、撤销、布局缓存、输入拦截、IME、块行为策略 `block_policy`）；`karst-editor-egui`（视图/渲染/命中/输入/行编辑模式/渲染分发、图片纹理缓存与占位）；`karst-vault`（原子写、缓冲 journal/.state、notify 去重、SHA-256 附件存储）；`karst-index`（FTS5/trigram/LIKE、重建与对账、BlockId 高水位）；`karst-ui`（Backend、状态机、设计系统/组件/图标、主题、侧边栏、冲突条、自动保存重试、LRU）；`karst-shell`（winit 单窗口、字体、渲染后端、自动保存驱动）；`karst-app`（启动/对账/回放、单写线程、异步打开/保存、notify 消费）。测试 **772 个全绿**（core 52；markdown 50+47；editor 183+5；editor-egui 149；vault 69；index 26；ui 114；shell 22；app 55）；fmt/clippy/test 通过；Git 基线 + `scripts/ci.sh`/GitHub Actions 已建立；基准基线见 `BENCH-BASELINE.md` |
 | 未实现 / 后续 | `karst-clipper`、`karst-ai`、`karst-sync` 为空壳（计划 M6/M7/M9）。任务列表与 Callout 已在 M3a 实现；图片/附件已在 M3b 实现（行内图片位图渲染、GIF/WebP、后台解码留待后续）；高亮/上下标、脚注、引用式链接/自动链接、HTML 粘贴已在 M4 核心实现（脚注点击跳转/`Alt+Left` 返回已补齐）；数学降级、Wikilink 解析/渲染/跳转/补全、命令面板、Home/End/Ctrl+A/Shift+方向键/跨块鼠标拖选/双击选词/跨块复制删除、块级选区高亮、孤儿附件清理、AiProposal 纯类型、轻量代码语法高亮已在 M5 实现；远端图片 opt-in、脚注定义前缀编辑等待后续。编辑器边界：块拖拽、三击选块等未实现（跨块鼠标拖选、双击选词、跨块键盘选区/复制/删除、Shift+方向键、Home/End、Ctrl+A 已实现）；渲染回退（UOS/Deepin 默认 glow + display_handle 注入）已在 M3 前置完成；平台收口（托盘/Wayland token/Windows）在 M8；同步在 M9 |
 | 待验证 | 真实窗口/真实 inotify/IME 回归/Wayland/Windows 手工验收（含 UOS/Deepin 上 glow 默认与 Fedora 上 wgpu 路径的真机验证）；剪贴板图片粘贴在 X11/Wayland 真机上的回归；结构化日志待补；`Backend` 方法分组待整理；行内图片位图渲染与远程图片 opt-in 在 M4/后续完成 |
 ---

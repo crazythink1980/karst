@@ -114,18 +114,8 @@ pub(crate) fn translate_event(
     // 1) 只取第一个路径（M2 简化）
     let path = event.paths.first()?;
 
-    // 2) 路径过滤：必须在 notes/ 下、必须是 .md、忽略 `.` 开头的临时文件
-    if !path.starts_with(notes_dir) {
-        return None;
-    }
-    if path.extension().and_then(|e| e.to_str()) != Some("md") {
-        return None;
-    }
-    if path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .is_some_and(|name| name.starts_with('.'))
-    {
+    // 2) 路径过滤：与 list_notes 共用同一规则（扁平两层、忽略隐藏组件/临时文件）。
+    if !crate::vault::is_valid_note_path(notes_dir, path) {
         return None;
     }
 

@@ -19,9 +19,10 @@ impl UiState {
 
     /// 当前笔记所属笔记本；根目录旧笔记为 `None`。
     pub(crate) fn current_notebook_name(&self) -> Option<String> {
-        self.current_note_path
-            .as_ref()
-            .and_then(|path| super::notebooks::notebook_from_path(path, self.vault_root.as_deref()))
+        self.note_list
+            .iter()
+            .find(|note| Some(&note.path) == self.current_note_path.as_ref())
+            .and_then(|note| note.notebook.clone())
     }
 
     /// 在指定笔记本（`None` 为根目录“未分类”）内新建并打开笔记。

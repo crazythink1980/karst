@@ -1080,3 +1080,25 @@ fn create_notebook_and_note_in_notebook_folder() {
     assert!(app.list_notes().unwrap().iter().any(|n| n.id == id));
     assert!(app.open_note(&path).is_ok());
 }
+
+#[test]
+fn create_note_none_uses_root_and_missing_notebook_is_rejected() {
+    let (_tmp, app) = setup();
+    let (id, path) = app.create_new_note().unwrap();
+    assert_eq!(
+        path.parent(),
+        Some(app.vault().notes_dir().as_path()),
+        "None 应落在 notes/ 根目录（未分类）"
+    );
+    assert_eq!(
+        app.list_notes()
+            .unwrap()
+            .into_iter()
+            .find(|note| note.id == id)
+            .and_then(|note| note.notebook),
+        None
+    );
+    assert!(app.create_new_note_in_notebook(Some("不存在")).is_err());
+    assert!(app.create_new_note_in_notebook(Some("../escape")).is_err());
+    assert!(app.create_notebook("a..b", "folder").is_err());
+}

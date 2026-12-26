@@ -105,3 +105,16 @@ pub(crate) fn filter_notes_by_tags(
         .cloned()
         .collect()
 }
+
+/// 搜索/命令面板展示标题：有笔记本时显示 `笔记本 / 标题`。
+pub(crate) fn note_display_title(notebook: Option<&str>, title: &str) -> String {
+    let title = if title.trim().is_empty() {
+        "无标题笔记"
+    } else {
+        title.trim()
+    };
+    match notebook.filter(|name| !name.trim().is_empty()) {
+        Some(notebook) => format!("{} / {title}", notebook.trim()),
+        None => title.to_owned(),
+    }
+}

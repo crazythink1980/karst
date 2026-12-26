@@ -6,22 +6,66 @@ fn find_cjk_font() -> Option<FoundFont> {
     find_font_by_candidates(&db, CJK_CANDIDATES)
 }
 
+fn mock_font(family: &str, bytes: usize) -> FoundFont {
+    FoundFont {
+        family: family.to_owned(),
+        bytes: Arc::new(vec![0; bytes.max(1)]),
+        index: 0,
+    }
+}
+
+struct MockSource {
+    fonts: Vec<FoundFont>,
+}
+
+impl MockSource {
+    fn new(fonts: &[(&str, usize)]) -> Self {
+        Self {
+            fonts: fonts
+                .iter()
+                .map(|(family, bytes)| mock_font(family, *bytes))
+                .collect(),
+        }
+    }
+}
+
+impl FontSource for MockSource {
+    fn by_family(&self, family: &str) -> Option<FoundFont> {
+        self.fonts
+            .iter()
+            .find(|font| font.family == family)
+            .cloned()
+    }
+}
+
 #[test]
-fn cjk_candidates_are_nonempty_and_prefer_noto() {
-    assert_eq!(CJK_CANDIDATES[0], "Noto Sans CJK SC");
-    assert!(CJK_CANDIDATES.contains(&"Droid Sans Fallback"));
+fn cjk_candidates_prefer_wenquanyi_then_droid_then_noto() {
+    assert_eq!(CJK_CANDIDATES[0], "WenQuanYi Micro Hei");
+    assert_eq!(CJK_CANDIDATES[1], "WenQuanYi Zen Hei");
+    assert_eq!(CJK_CANDIDATES[2], "Droid Sans Fallback");
+    let noto = CJK_CANDIDATES
+        .iter()
+        .position(|family| *family == "Noto Sans CJK SC")
+        .expect("Noto 应作为后置候选");
+    assert!(noto > 2);
+    assert_eq!(PREFERRED_LATIN_CANDIDATES[0], "Inter");
+    assert!(PREFERRED_LATIN_CANDIDATES.contains(&"Noto Sans"));
+    assert!(PREFERRED_LATIN_CANDIDATES.contains(&"DejaVu Sans"));
+    assert!(PREFERRED_LATIN_CANDIDATES.contains(&"Liberation Sans"));
+    assert!(PREFERRED_LATIN_CANDIDATES.contains(&"Cantarell"));
+    assert_eq!(PREFERRED_MONO_CANDIDATES[0], "JetBrains Mono");
+    assert!(PREFERRED_MONO_CANDIDATES.contains(&"Noto Sans Mono"));
     assert_eq!(SYSTEM_SANS_CANDIDATES[0], "Segoe UI");
     assert!(!SYSTEM_MONO_CANDIDATES.is_empty());
 }
 
 #[test]
 fn find_cjk_font_reads_bytes_and_index_if_installed() {
-    // 本机（Fedora）实测应有 Noto/Droid 中文字体；若环境确实没有，跳过而不是误报失败
+    // 本机（Fedora）实测应有 Noto/Droid/文泉驿中文字体；若环境确实没有，跳过而不是误报失败
     match find_cjk_font() {
         Some(found) => {
             assert!(!found.family.is_empty());
             assert!(!found.bytes.is_empty(), "字体字节不应为空");
-            // TTC 的 index 可能是 0（单 face）或 SC face 的索引；至少应能被 egui 接受
             let mut defs = egui::FontDefinitions::default();
             let data = egui::FontData::from_blob(found.bytes.clone(), found.index);
             defs.font_data
@@ -30,7 +74,6 @@ fn find_cjk_font_reads_bytes_and_index_if_installed() {
                 .entry(egui::FontFamily::Proportional)
                 .or_default()
                 .push(found.family);
-            // 冒烟：set_fonts 不 panic
             let ctx = egui::Context::default();
             ctx.set_fonts(defs);
         }
@@ -49,7 +92,6 @@ fn register_on_default_context_does_not_error() {
 #[cfg(unix)]
 #[test]
 fn fontconfig_returns_a_family_for_sans_serif() {
-    // 若系统没有 fc-match/字体配置就跳过，避免环境差异导致误报
     if std::process::Command::new("fc-match")
         .arg("--version")
         .output()
@@ -72,12 +114,17 @@ fn system_font_is_primary_when_available() {
     let selected = select_fonts(&db, &preferred);
     let definitions = build_definitions(&db, &preferred);
 
-    if selected.sans.is_some() {
+    if let Some(sans) = &selected.sans {
+        assert!(
+            !is_cjk_family(&sans.family),
+            "拉丁主字体不应选择 CJK 字体: {}",
+            sans.family
+        );
         let proportional = &definitions.families[&FontFamily::Proportional];
         assert_eq!(
             proportional.first().map(String::as_str),
             Some(SANS_KEY),
-            "系统比例字体应排在 Proportional 最前: {proportional:?}"
+            "拉丁主字体应排在 Proportional 最前: {proportional:?}"
         );
         assert!(
             definitions.font_data.get(SANS_KEY).is_some_and(|data| !data
@@ -85,17 +132,15 @@ fn system_font_is_primary_when_available() {
                 .as_ref()
                 .as_ref()
                 .is_empty()),
-            "应注册系统比例字体数据"
+            "应注册拉丁主字体数据"
         );
-        // CJK 回退（若与主字体不同）应排在主字体之后
-        if selected.cjk_fallback.is_some() {
-            assert!(
-                proportional.iter().any(|key| key == CJK_KEY),
-                "CJK 回退应加入 Proportional: {proportional:?}"
-            );
-        }
     }
     if let Some(mono) = &selected.mono {
+        assert!(
+            !is_cjk_family(&mono.family),
+            "拉丁等宽主字体不应选择 CJK 字体: {}",
+            mono.family
+        );
         let monospace = &definitions.families[&FontFamily::Monospace];
         let expected = if selected
             .sans
@@ -109,10 +154,18 @@ fn system_font_is_primary_when_available() {
         assert_eq!(
             monospace.first().map(String::as_str),
             Some(expected),
-            "系统等宽字体应排在 Monospace 最前: {monospace:?}"
+            "拉丁等宽字体应排在 Monospace 最前: {monospace:?}"
         );
     }
-    // 默认字体应保留为回退（没有系统字体时也不应清空）
+    if selected.cjk_fallback.is_some() {
+        for family in [FontFamily::Proportional, FontFamily::Monospace] {
+            let keys = &definitions.families[&family];
+            assert!(
+                keys.iter().any(|key| key == CJK_KEY),
+                "{family:?} 应包含 CJK fallback: {keys:?}"
+            );
+        }
+    }
     assert!(
         definitions
             .families
@@ -120,6 +173,7 @@ fn system_font_is_primary_when_available() {
             .is_some_and(|list| !list.is_empty())
     );
 }
+
 #[test]
 fn gnome_font_name_parses() {
     assert_eq!(
@@ -163,7 +217,7 @@ fn strong_family_uses_semibold_and_cjk_before_defaults() {
     }
 
     if selected.sans.is_some()
-        && let Some(cjk) = &selected.cjk_fallback
+        && selected.cjk_fallback.is_some()
         && definitions.font_data.contains_key(CJK_KEY)
     {
         let proportional = &definitions.families[&FontFamily::Proportional];
@@ -184,7 +238,126 @@ fn strong_family_uses_semibold_and_cjk_before_defaults() {
         }
         let strong = &definitions.families[&FontFamily::Name(STRONG_FONT_FAMILY.into())];
         assert_eq!(strong.first().map(String::as_str), Some(SANS_STRONG_KEY));
-        assert!(strong.iter().any(|key| key == CJK_STRONG_KEY));
-        assert!(!cjk.bytes.is_empty(), "CJK 回退应有字体数据");
+        assert!(strong.iter().any(|key| key == CJK_KEY));
     }
+}
+
+#[test]
+fn latin_main_fonts_are_used_even_when_preferred_family_is_cjk() {
+    let source = MockSource::new(&[
+        ("Noto Sans", 700),
+        ("Noto Sans Mono", 600),
+        ("Noto Sans CJK SC", 32 * 1024 * 1024),
+        ("WenQuanYi Micro Hei", 4 * 1024 * 1024),
+    ]);
+    let preferred = DefaultFamilies {
+        proportional: Some("Noto Sans CJK SC".to_owned()),
+        monospace: Some("Noto Sans Mono CJK SC".to_owned()),
+    };
+    let selected = select_fonts_from(&source, &preferred, None);
+    assert_eq!(selected.sans.as_ref().unwrap().family, "Noto Sans");
+    assert_eq!(selected.mono.as_ref().unwrap().family, "Noto Sans Mono");
+    assert_eq!(
+        selected.cjk_fallback.as_ref().unwrap().family,
+        "WenQuanYi Micro Hei"
+    );
+}
+
+#[test]
+fn cjk_fallback_priority_is_wenquanyi_then_droid_then_noto() {
+    let preferred = DefaultFamilies::default();
+    let both = MockSource::new(&[
+        ("WenQuanYi Micro Hei", 100),
+        ("Droid Sans Fallback", 100),
+        ("Noto Sans CJK SC", 100),
+    ]);
+    assert_eq!(
+        select_fonts_from(&both, &preferred, None)
+            .cjk_fallback
+            .unwrap()
+            .family,
+        "WenQuanYi Micro Hei"
+    );
+
+    let droid_and_noto =
+        MockSource::new(&[("Droid Sans Fallback", 100), ("Noto Sans CJK SC", 100)]);
+    assert_eq!(
+        select_fonts_from(&droid_and_noto, &preferred, None)
+            .cjk_fallback
+            .unwrap()
+            .family,
+        "Droid Sans Fallback"
+    );
+
+    let only_noto = MockSource::new(&[("Noto Sans CJK SC", 100)]);
+    assert_eq!(
+        select_fonts_from(&only_noto, &preferred, None)
+            .cjk_fallback
+            .unwrap()
+            .family,
+        "Noto Sans CJK SC"
+    );
+}
+
+#[test]
+fn cjk_fallback_is_inserted_once_and_reused_by_both_families() {
+    let source = MockSource::new(&[
+        ("Noto Sans", 700),
+        ("Noto Sans Mono", 600),
+        ("Droid Sans Fallback", 3_900_000),
+        ("Noto Emoji", 100),
+    ]);
+    let definitions = build_definitions_with_override(
+        &source,
+        &DefaultFamilies::default(),
+        Some("Droid Sans Fallback"),
+    );
+    let cjk_keys: Vec<&String> = definitions
+        .font_data
+        .keys()
+        .filter(|key| key.starts_with("karst-cjk"))
+        .collect();
+    assert_eq!(cjk_keys.len(), 1, "CJK 字体只应插入一份: {cjk_keys:?}");
+    assert!(definitions.font_data.contains_key(CJK_KEY));
+    for family in [
+        FontFamily::Proportional,
+        FontFamily::Monospace,
+        FontFamily::Name(STRONG_FONT_FAMILY.into()),
+    ] {
+        let keys = &definitions.families[&family];
+        assert!(
+            keys.iter().any(|key| key == CJK_KEY),
+            "{family:?} 应复用同一 CJK fallback: {keys:?}"
+        );
+    }
+}
+
+#[test]
+fn cjk_override_can_select_a_specific_family() {
+    let source = MockSource::new(&[("WenQuanYi Micro Hei", 400), ("Droid Sans Fallback", 300)]);
+    let selected = select_fonts_from(
+        &source,
+        &DefaultFamilies::default(),
+        Some("Droid Sans Fallback"),
+    );
+    assert_eq!(
+        selected.cjk_fallback.as_ref().unwrap().family,
+        "Droid Sans Fallback"
+    );
+}
+
+#[test]
+fn font_summary_includes_selected_families_and_sizes() {
+    let selected = SelectedFonts {
+        sans: Some(mock_font("Noto Sans", 700 * 1024)),
+        mono: Some(mock_font("Noto Sans Mono", 600 * 1024)),
+        cjk_fallback: Some(mock_font("WenQuanYi Micro Hei", 4 * 1024 * 1024)),
+        emoji_fallback: None,
+    };
+    let summary = describe_fonts(&selected);
+    assert!(summary.contains("proportional=Noto Sans"));
+    assert!(summary.contains("monospace=Noto Sans Mono"));
+    assert!(summary.contains("cjk_fallback=WenQuanYi Micro Hei"));
+    assert!(summary.contains("MB"));
+    assert!(summary.contains("emoji=egui-default"));
 }

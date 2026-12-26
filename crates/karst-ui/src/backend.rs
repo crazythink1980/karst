@@ -111,8 +111,11 @@ pub trait NoteStore: Send + Sync {
     /// 在指定笔记本（`None` 为当前/默认笔记本）内新建空笔记。
     fn create_new_note_in_notebook(
         &self,
-        _notebook: Option<&str>,
+        notebook: Option<&str>,
     ) -> Result<(NoteId, PathBuf), UiError> {
+        if notebook.is_some() {
+            return Err(UiError::new("当前后端不支持指定笔记本"));
+        }
         self.create_new_note()
     }
 

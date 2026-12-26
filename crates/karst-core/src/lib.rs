@@ -39,6 +39,6 @@ pub use handler::{AppliedRecord, CommandHandler};
 pub use hash::fnv1a64;
 pub use ids::{BlockId, NoteId};
 pub use matching::{match_block_ids, match_block_ids_with_batch_alloc};
-pub use note::ParsedNote;
-pub use search::{NoteSummary, NotebookInfo, SearchHit};
+pub use note::{NoteSummary, NotebookInfo, ParsedNote};
+pub use search::SearchHit;
 pub use session::{SessionState, WindowSession};

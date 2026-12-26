@@ -325,7 +325,7 @@ fn orphan_attachments_detects_unreferenced_and_deletes_only_valid_paths() {
 }
 
 #[test]
-fn notebooks_create_folders_and_list_notes_recursively() {
+fn notebooks_create_folders_and_list_notes_flat_top_level() {
     let tmp = TempDir::new("vault-notebooks");
     let vault = Vault::open(tmp.path().to_path_buf()).unwrap();
     let info = vault.create_notebook("工作", "briefcase").unwrap();
@@ -340,27 +340,136 @@ fn notebooks_create_folders_and_list_notes_recursively() {
     );
 
     let fm = fm_with("嵌套笔记", "2026-12-19T15:00:00Z");
-    let path = vault.note_path_in(Some("工作"), &fm.id);
+    let path = vault.note_path_in(Some("工作"), &fm.id).unwrap();
     let blocks = vec![Block {
         id: BlockId(1),
         kind: BlockKind::Paragraph,
         text: "在笔记本里的正文".to_owned(),
     }];
     vault.write_note(&path, &fm, &blocks).unwrap();
-    assert!(path.starts_with(vault.notebook_dir("工作")));
+    assert!(path.starts_with(vault.notebook_dir("工作").unwrap()));
 
     let notes = vault.list_notes().unwrap();
     assert_eq!(notes.len(), 1);
     assert_eq!(notes[0].title, "嵌套笔记");
     assert_eq!(notes[0].path, path);
-    assert!(
-        vault.create_notebook("工作", "folder").is_err(),
-        "重名应拒绝"
+    assert_eq!(notes[0].notebook.as_deref(), Some("工作"));
+    assert!(matches!(
+        vault.create_notebook("工作", "folder"),
+        Err(VaultError::NotebookExists(name)) if name == "工作"
+    ));
+    assert!(matches!(
+        vault.create_notebook("../escape", "folder"),
+        Err(VaultError::InvalidNotebookName(_))
+    ));
+    assert!(matches!(
+        vault.create_notebook("a..b", "folder"),
+        Err(VaultError::InvalidNotebookName(_))
+    ));
+}
+
+#[test]
+fn list_notes_supports_root_and_top_level_and_ignores_deep_and_hidden() {
+    let tmp = TempDir::new("vault-flat");
+    let vault = Vault::open(tmp.path().to_path_buf()).unwrap();
+    vault.create_notebook("工作", "folder").unwrap();
+
+    let root_fm = fm_with("根笔记", "2026-12-19T15:00:00Z");
+    let root_path = vault.note_path(&root_fm.id);
+    vault
+        .write_note(
+            &root_path,
+            &root_fm,
+            &[Block {
+                id: BlockId(1),
+                kind: BlockKind::Paragraph,
+                text: "root".to_owned(),
+            }],
+        )
+        .unwrap();
+
+    let note_fm = fm_with("笔记本笔记", "2026-12-19T15:01:00Z");
+    let note_path = vault.note_path_in(Some("工作"), &note_fm.id).unwrap();
+    vault
+        .write_note(
+            &note_path,
+            &note_fm,
+            &[Block {
+                id: BlockId(1),
+                kind: BlockKind::Paragraph,
+                text: "note".to_owned(),
+            }],
+        )
+        .unwrap();
+
+    // deeper than two levels must be ignored
+    let deep_fm = fm_with("深层笔记", "2026-12-19T15:02:00Z");
+    let deep_path = vault
+        .notes_dir()
+        .join("工作")
+        .join("子目录")
+        .join("deep.md");
+    vault
+        .write_note(
+            &deep_path,
+            &deep_fm,
+            &[Block {
+                id: BlockId(1),
+                kind: BlockKind::Paragraph,
+                text: "deep".to_owned(),
+            }],
+        )
+        .unwrap();
+    // hidden file in notebook must be ignored
+    let hidden_path = vault.notes_dir().join("工作").join(".hidden.md");
+    vault
+        .write_note(
+            &hidden_path,
+            &fm_with("隐藏笔记", "2026-12-19T15:03:00Z"),
+            &[Block {
+                id: BlockId(1),
+                kind: BlockKind::Paragraph,
+                text: "hidden".to_owned(),
+            }],
+        )
+        .unwrap();
+
+    let notes = vault.list_notes().unwrap();
+    assert_eq!(notes.len(), 2);
+    assert_eq!(
+        notes
+            .iter()
+            .find(|note| note.title == "根笔记")
+            .and_then(|note| note.notebook.clone()),
+        None
     );
-    assert!(
-        vault.create_notebook("../escape", "folder").is_err(),
-        "非法路径应拒绝"
+    assert_eq!(
+        notes
+            .iter()
+            .find(|note| note.title == "笔记本笔记")
+            .and_then(|note| note.notebook.clone()),
+        Some("工作".to_owned())
     );
+    assert!(!notes.iter().any(|note| note.title == "深层笔记"));
+    assert!(!notes.iter().any(|note| note.title == "隐藏笔记"));
+    assert!(!is_valid_note_path(&vault.notes_dir(), &deep_path));
+    assert!(!is_valid_note_path(&vault.notes_dir(), &hidden_path));
+}
+
+#[test]
+fn require_notebook_rejects_missing_and_invalid_names() {
+    let tmp = TempDir::new("vault-require-notebook");
+    let vault = Vault::open(tmp.path().to_path_buf()).unwrap();
+    vault.create_notebook("工作", "folder").unwrap();
+    assert!(vault.require_notebook("工作").is_ok());
+    assert!(matches!(
+        vault.require_notebook("不存在"),
+        Err(VaultError::NotebookNotFound(name)) if name == "不存在"
+    ));
+    assert!(matches!(
+        vault.require_notebook("../escape"),
+        Err(VaultError::InvalidNotebookName(_))
+    ));
 }
 
 #[test]
@@ -369,7 +478,7 @@ fn orphan_attachments_scans_notes_in_notebooks() {
     let vault = Vault::open(tmp.path().to_path_buf()).unwrap();
     vault.create_notebook("工作", "folder").unwrap();
     let fm = fm_with("附件", "2026-12-19T15:00:00Z");
-    let path = vault.note_path_in(Some("工作"), &fm.id);
+    let path = vault.note_path_in(Some("工作"), &fm.id).unwrap();
     let blocks = vec![Block {
         id: BlockId(1),
         kind: BlockKind::Paragraph,

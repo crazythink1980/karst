@@ -77,7 +77,12 @@ pub(crate) fn create_note_with_meta_failing_in(
         kind: BlockKind::Paragraph,
         text: String::new(),
     };
-    let path = vault.note_path_in(notebook, &meta.id);
+    if let Some(name) = notebook {
+        vault.require_notebook(name).map_err(to_ui_error)?;
+    }
+    let path = vault
+        .note_path_in(notebook, &meta.id)
+        .map_err(to_ui_error)?;
     let blocks = vec![block];
     let hash = vault
         .write_note(&path, &meta, &blocks)
@@ -147,22 +152,7 @@ pub(crate) fn create_note_with_meta_failing_in(
     Ok((path, document, BlockIdAllocator::new(next_block_id)))
 }
 
-/// 创建一篇默认空 frontmatter 的新笔记；返回路径、文档与分配器。
-pub(crate) fn default_notebook_name(vault: &Vault) -> Result<String, UiError> {
-    if let Some(first) = vault
-        .list_notebooks()
-        .map_err(to_ui_error)?
-        .into_iter()
-        .next()
-    {
-        return Ok(first.name);
-    }
-    vault
-        .create_notebook("笔记", "folder")
-        .map(|info| info.name)
-        .map_err(to_ui_error)
-}
-
+/// 创建一篇默认空 frontmatter 的新笔记；`None` 落在根目录（未分类）。
 pub(crate) fn create_empty_note(
     vault: &Vault,
     index: &Arc<Mutex<IndexDb>>,
@@ -170,8 +160,7 @@ pub(crate) fn create_empty_note(
     known_hashes: &Arc<Mutex<HashMap<NoteId, u64>>>,
 ) -> Result<(PathBuf, Document, BlockIdAllocator), UiError> {
     let meta = Frontmatter::new().map_err(to_ui_error)?;
-    let notebook = default_notebook_name(vault)?;
-    create_note_with_meta_in(vault, index, watcher, known_hashes, meta, Some(&notebook))
+    create_note_with_meta_in(vault, index, watcher, known_hashes, meta, None)
 }
 
 /// 无 session 目标时选择或创建第一篇笔记（App 方法与后台 OpenInitialNote 共用）。
@@ -296,13 +285,15 @@ impl NoteStore for App {
         self.startup.wait().map_err(UiError::new)?;
         let meta = Frontmatter::new().map_err(to_ui_error)?;
         let id = meta.id.clone();
-        let notebook = match notebook {
-            Some(name) => name.to_owned(),
-            None => default_notebook_name(&self.vault)?,
-        };
-        let path = self.vault.note_path_in(Some(&notebook), &id);
+        if let Some(name) = notebook {
+            self.vault.require_notebook(name).map_err(to_ui_error)?;
+        }
+        let path = self
+            .vault
+            .note_path_in(notebook, &id)
+            .map_err(to_ui_error)?;
         self.writer
-            .create_note_in(meta, Some(notebook))
+            .create_note_in(meta, notebook.map(str::to_owned))
             .map_err(UiError::new)?;
         Ok((id, path))
     }

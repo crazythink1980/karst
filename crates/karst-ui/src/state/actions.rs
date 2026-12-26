@@ -176,7 +176,9 @@ impl UiState {
             return;
         }
         let placeholder = self.empty_editor();
-        let editor = std::mem::replace(&mut self.editor, placeholder);
+        let mut editor = std::mem::replace(&mut self.editor, placeholder);
+        // 缓存文档时保留 Document/undo/滚动位置，但释放可重建的布局、渲染与图片纹理缓存。
+        editor.clear_visual_caches();
         let dirty = self.dirty;
         self.note_cache.retain(|(cached, _, _)| cached != &path);
         self.note_cache.push((path, editor, dirty));

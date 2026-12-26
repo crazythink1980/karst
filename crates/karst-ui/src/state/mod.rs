@@ -43,8 +43,8 @@ pub const AUTO_SAVE_DEBOUNCE: Duration = Duration::from_millis(800);
 pub const AUTO_SAVE_RETRY_DELAY: Duration = Duration::from_secs(5);
 /// 笔记列表行高
 const NOTE_ROW_HEIGHT: f32 = 48.0;
-/// 最近文档 EditorView 缓存容量（含撤销栈/滚动位置）
-const NOTE_CACHE_CAPACITY: usize = 4;
+/// 最近文档 EditorView 缓存容量（含文档与撤销栈；移入缓存时释放可视化缓存）
+const NOTE_CACHE_CAPACITY: usize = 2;
 
 /// 设置弹窗左侧导航分区。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

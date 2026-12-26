@@ -1,5 +1,6 @@
 //! 图片块渲染：本地图片解码/纹理缓存、宽高比布局与占位降级。
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
@@ -21,6 +22,135 @@ pub(crate) enum ImageState {
     Unresolved,
     Remote,
     Failed,
+}
+
+impl ImageState {
+    fn pixel_count(&self) -> usize {
+        match self {
+            ImageState::Ready { size, .. } if size.x > 0.0 && size.y > 0.0 => {
+                (size.x as usize).saturating_mul(size.y as usize)
+            }
+            _ => 0,
+        }
+    }
+}
+
+const IMAGE_CACHE_MAX_ENTRIES: usize = 32;
+/// 约 64MB RGBA8 纹理（4 字节/像素）的像素预算。
+const IMAGE_CACHE_MAX_PIXELS: usize = 16 * 1024 * 1024;
+
+struct ImageEntry {
+    state: ImageState,
+    pixels: usize,
+    last_used: Cell<u64>,
+}
+
+/// 图片纹理缓存：按纹理数量与总像素预算做 LRU；被驱逐后滚回会重新加载。
+pub(crate) struct ImageCache {
+    entries: HashMap<String, ImageEntry>,
+    tick: Cell<u64>,
+    total_pixels: usize,
+    max_entries: usize,
+    max_pixels: usize,
+}
+
+impl ImageCache {
+    pub(crate) fn new() -> Self {
+        Self::with_limits(IMAGE_CACHE_MAX_ENTRIES, IMAGE_CACHE_MAX_PIXELS)
+    }
+
+    pub(crate) fn with_limits(max_entries: usize, max_pixels: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            tick: Cell::new(0),
+            total_pixels: 0,
+            max_entries: max_entries.max(1),
+            max_pixels: max_pixels.max(1),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+        self.total_pixels = 0;
+        self.tick.set(0);
+    }
+
+    fn next_tick(&self) -> u64 {
+        let tick = self.tick.get().saturating_add(1);
+        self.tick.set(tick);
+        tick
+    }
+
+    /// 读取图片状态并标记最近使用（用于绘制路径）。
+    pub(crate) fn get(&self, url: &str) -> Option<&ImageState> {
+        let entry = self.entries.get(url)?;
+        entry.last_used.set(self.next_tick());
+        Some(&entry.state)
+    }
+
+    pub(crate) fn insert(&mut self, url: String, state: ImageState) {
+        let pixels = state.pixel_count();
+        if let Some(old) = self.entries.remove(&url) {
+            self.total_pixels = self.total_pixels.saturating_sub(old.pixels);
+        }
+        let tick = self.next_tick();
+        self.entries.insert(
+            url.clone(),
+            ImageEntry {
+                state,
+                pixels,
+                last_used: Cell::new(tick),
+            },
+        );
+        self.total_pixels = self.total_pixels.saturating_add(pixels);
+        self.evict(&url);
+    }
+
+    fn evict(&mut self, keep: &str) {
+        while self.entries.len() > self.max_entries || self.total_pixels > self.max_pixels {
+            let Some(candidate) = self
+                .entries
+                .iter()
+                .filter(|(key, _)| key.as_str() != keep)
+                .min_by_key(|(_, entry)| entry.last_used.get())
+                .map(|(key, _)| key.clone())
+            else {
+                break;
+            };
+            if let Some(entry) = self.entries.remove(&candidate) {
+                self.total_pixels = self.total_pixels.saturating_sub(entry.pixels);
+            }
+        }
+    }
+
+    fn ensure(&mut self, root: Option<&Path>, url: &str, ctx: &Context) -> &ImageState {
+        if !self.entries.contains_key(url) {
+            let state = match resolve_target(root, url) {
+                ImageTarget::Remote => ImageState::Remote,
+                ImageTarget::Missing => ImageState::Missing,
+                ImageTarget::Unresolved => ImageState::Unresolved,
+                ImageTarget::Local(path) => load_image(&path, url, ctx),
+            };
+            self.insert(url.to_owned(), state);
+        }
+        let tick = self.next_tick();
+        let entry = self
+            .entries
+            .get_mut(url)
+            .expect("ensure 后应存在图片缓存项");
+        entry.last_used.set(tick);
+        &entry.state
+    }
 }
 
 enum ImageTarget {
@@ -104,19 +234,12 @@ fn load_image(path: &Path, url: &str, ctx: &Context) -> ImageState {
 
 /// 确保 URL 对应的图片状态已加载并缓存；返回缓存中的状态。
 pub(crate) fn ensure_image_state<'a>(
-    cache: &'a mut HashMap<String, ImageState>,
+    cache: &'a mut ImageCache,
     root: Option<&Path>,
     url: &str,
     ctx: &Context,
 ) -> &'a ImageState {
-    cache
-        .entry(url.to_owned())
-        .or_insert_with(|| match resolve_target(root, url) {
-            ImageTarget::Remote => ImageState::Remote,
-            ImageTarget::Missing => ImageState::Missing,
-            ImageTarget::Unresolved => ImageState::Unresolved,
-            ImageTarget::Local(path) => load_image(&path, url, ctx),
-        })
+    cache.ensure(root, url, ctx)
 }
 
 /// 图片内容高度（不含块尾间距）：按可用宽度等比缩放；占位状态固定约 3 行高。
@@ -146,7 +269,7 @@ pub(crate) fn paint_image_block(
     block: &Block,
     layout: &BlockLayout,
     pos: Pos2,
-    cache: &HashMap<String, ImageState>,
+    cache: &ImageCache,
     style: &Style,
     palette: &RenderPalette,
     selected: bool,

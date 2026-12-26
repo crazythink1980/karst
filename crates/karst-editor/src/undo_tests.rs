@@ -122,3 +122,43 @@ fn clear_empties_both_stacks() {
     assert!(!s.can_undo());
     assert!(!s.can_redo());
 }
+
+#[test]
+fn default_depth_is_bounded_and_undo_respects_byte_budget() {
+    assert_eq!(DEFAULT_UNDO_DEPTH, 256);
+
+    // 预算极小：每次 push 后最多保留最新一条（第一条件 len>1）。
+    let mut s = UndoStack::with_budget(10, 1);
+    s.push(rec(1));
+    s.push(rec(2));
+    assert_eq!(s.undo_len(), 1);
+    assert_eq!(tag_of(&s.pop_undo().unwrap()), 2);
+    assert_eq!(s.estimated_bytes(), 0, "弹出最后一条后字节预算应归零");
+
+    // 常规预算下，大量带文本的记录会从最旧开始淘汰，同时保留最新记录。
+    let mut s = UndoStack::with_budget(100, 2048);
+    for tag in 0..20u64 {
+        s.push(AppliedRecord {
+            forward: vec![Command::InsertText {
+                at: karst_core::Cursor {
+                    block: BlockId(tag),
+                    offset: 0,
+                },
+                text: "x".repeat(512),
+            }],
+            inverse: Vec::new(),
+            cursor_before: EditorSelectionSnapshot::default(),
+            cursor_after: EditorSelectionSnapshot::default(),
+            allocated_block_ids: 0,
+        });
+    }
+    assert!(s.undo_len() < 20, "字节预算应淘汰旧命令");
+    assert!(s.estimated_bytes() < 4096, "字节数应保持在预算附近");
+    assert!(
+        matches!(
+            s.last_undo().and_then(|record| record.forward.first()),
+            Some(Command::InsertText { at, .. }) if at.block == BlockId(19)
+        ),
+        "最新记录必须保留"
+    );
+}

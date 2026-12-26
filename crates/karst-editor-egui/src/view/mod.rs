@@ -98,7 +98,7 @@ pub struct EditorView {
     /// vault 根目录（解析 Markdown 中 `attachments/...` 等相对图片路径）。
     attachment_root: Option<PathBuf>,
     /// 图片 URL → 解码纹理/失败状态缓存。
-    image_cache: HashMap<String, image::ImageState>,
+    image_cache: image::ImageCache,
     /// 点击非当前块中的 Wikilink 时暂存的跳转目标（由 karst-ui 取走并切换笔记）。
     wikilink_request: Option<String>,
     /// 上一次绘制时的光标屏幕矩形（供命令面板/Wikilink 补全弹窗定位）。
@@ -178,7 +178,7 @@ impl EditorView {
             block_index: HashMap::new(),
             cached_list_markers: HashMap::new(),
             attachment_root: None,
-            image_cache: HashMap::new(),
+            image_cache: image::ImageCache::new(),
             wikilink_request: None,
             last_caret_rect: None,
             navigation_back: Vec::new(),
@@ -231,6 +231,21 @@ impl EditorView {
     pub fn invalidate_rendered_galleys(&mut self) {
         self.layout_hashes.clear();
         self.rendered_paints.clear();
+    }
+
+    /// 移入最近文档缓存前释放可重建的可视化缓存（布局高度、文档与撤销栈保留）。
+    pub fn clear_visual_caches(&mut self) {
+        self.layout_cache.clear();
+        self.layout_hashes.clear();
+        self.rendered_paints.clear();
+        self.image_cache.clear();
+        self.layout_width = None;
+        self.layout_pixels_per_point = None;
+        self.layout_active = None;
+        self.layout_selected_code = None;
+        self.layout_reveal = None;
+        self.layout_palette = None;
+        self.render_style_dirty = false;
     }
 
     pub(crate) fn mark_doc_changed(&mut self, output: &mut EditorViewOutput) {

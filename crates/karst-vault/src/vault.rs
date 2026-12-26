@@ -6,7 +6,7 @@
 //!   `serialize_markdown`（vault 只是文件层，不做命令流）。
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use karst_core::{Block, Frontmatter, NoteId, NotebookInfo};
 use karst_markdown::{inline_display, parse_inline, parse_markdown, serialize_markdown};
@@ -81,19 +81,35 @@ impl Vault {
             .join(format!("{}.md", safe_file_stem(note_id.as_str())))
     }
 
-    /// 指定笔记本内的笔记路径：`notes/<notebook>/<note-id>.md`；`None` 为根目录旧笔记。
-    pub fn note_path_in(&self, notebook: Option<&str>, note_id: &NoteId) -> PathBuf {
+    /// 指定笔记本内的笔记路径：`notes/<notebook>/<note-id>.md`；`None` 为根目录未分类。
+    pub fn note_path_in(
+        &self,
+        notebook: Option<&str>,
+        note_id: &NoteId,
+    ) -> Result<PathBuf, VaultError> {
         match notebook {
-            Some(name) => self
-                .notebook_dir(name)
-                .join(format!("{}.md", safe_file_stem(note_id.as_str()))),
-            None => self.note_path(note_id),
+            Some(name) => {
+                let dir = self.notebook_dir(name)?;
+                Ok(dir.join(format!("{}.md", safe_file_stem(note_id.as_str()))))
+            }
+            None => Ok(self.note_path(note_id)),
         }
     }
 
-    /// 笔记本文件夹路径（名称已校验/清洗）。
-    pub fn notebook_dir(&self, name: &str) -> PathBuf {
-        self.notes_dir().join(notebook_dir_name(name))
+    /// 笔记本文件夹路径（校验名称；不检查目录是否存在）。
+    pub fn notebook_dir(&self, name: &str) -> Result<PathBuf, VaultError> {
+        Ok(self.notes_dir().join(validate_notebook_name(name)?))
+    }
+
+    /// 校验并返回已存在的笔记本目录。
+    pub fn require_notebook(&self, name: &str) -> Result<PathBuf, VaultError> {
+        let name = validate_notebook_name(name)?;
+        let dir = self.notes_dir().join(&name);
+        if dir.is_dir() {
+            Ok(dir)
+        } else {
+            Err(VaultError::NotebookNotFound(name))
+        }
     }
 
     /// 列出 `notes/` 下的所有笔记本文件夹（按名称排序）；文件夹可包含任意 `.md` 笔记。
@@ -137,10 +153,7 @@ impl Vault {
         let name = validate_notebook_name(name)?;
         let dir = self.notes_dir().join(&name);
         if dir.exists() {
-            return Err(VaultError::Io {
-                path: dir,
-                source: std::io::Error::new(std::io::ErrorKind::AlreadyExists, "笔记本已存在"),
-            });
+            return Err(VaultError::NotebookExists(name));
         }
         fs::create_dir_all(&dir).map_err(|e| io_err(&dir, e))?;
         let icon = if icon.trim().is_empty() {
@@ -310,12 +323,14 @@ impl Vault {
             } else {
                 fm.title
             };
+            let notebook = notebook_for_note_path(&notes_dir, &path);
             summaries.push(NoteSummary {
                 id: fm.id,
                 title,
                 path,
                 updated: fm.updated,
                 tags: fm.tags,
+                notebook,
             });
         }
 
@@ -332,45 +347,65 @@ struct NotebookMeta {
     icon: Option<String>,
 }
 
-/// 笔记本名称清洗：trim、拒绝空/路径分隔符/隐藏名；允许中文与空格。
+/// 笔记本名称校验：trim、拒绝空/路径分隔符/`..`/隐藏名；允许中文与空格。
 fn validate_notebook_name(raw: &str) -> Result<String, VaultError> {
     let name = raw.trim();
-    if name.is_empty() {
-        return Err(VaultError::Io {
-            path: PathBuf::new(),
-            source: std::io::Error::new(std::io::ErrorKind::InvalidInput, "笔记本名称不能为空"),
-        });
-    }
-    if name.len() > 80
+    if name.is_empty()
+        || name.chars().count() > 80
         || name.starts_with('.')
         || name.contains(['/', '\\', '\0'])
-        || name == "."
-        || name == ".."
+        || name.contains("..")
     {
-        return Err(VaultError::Io {
-            path: PathBuf::new(),
-            source: std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "笔记本名称非法（不能包含 / \\ 或以 . 开头）",
-            ),
-        });
+        return Err(VaultError::InvalidNotebookName(raw.trim().to_owned()));
     }
     Ok(name.to_owned())
 }
 
-fn notebook_dir_name(raw: &str) -> String {
-    validate_notebook_name(raw).unwrap_or_else(|_| "_".to_owned())
+/// 决定一条笔记路径是否属于可索引的扁平笔记：
+/// - 相对 `notes/` 仅允许 1 段（根目录笔记）或 2 段（`<notebook>/<file>.md`）；
+/// - 任一路径组件以 `.` 开头忽略；
+/// - 必须是 `.md` 文件。
+pub(crate) fn is_valid_note_path(notes_dir: &Path, path: &Path) -> bool {
+    let Ok(relative) = path.strip_prefix(notes_dir) else {
+        return false;
+    };
+    let components: Vec<Component<'_>> = relative.components().collect();
+    if components.is_empty() || components.len() > 2 {
+        return false;
+    }
+    if components.iter().any(|component| {
+        component
+            .as_os_str()
+            .to_str()
+            .is_some_and(|name| name.starts_with('.'))
+    }) {
+        return false;
+    }
+    path.extension().and_then(|ext| ext.to_str()) == Some("md")
 }
 
-/// 递归收集 `notes/` 下所有 `.md` 笔记（忽略隐藏目录/文件）。
-fn collect_note_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), VaultError> {
-    let rd = match fs::read_dir(dir) {
+/// 顶层笔记归属：`notes/<notebook>/<file>.md` → Some(notebook)；根目录 → None。
+pub(crate) fn notebook_for_note_path(notes_dir: &Path, path: &Path) -> Option<String> {
+    let relative = path.strip_prefix(notes_dir).ok()?;
+    let components: Vec<Component<'_>> = relative.components().collect();
+    if components.len() != 2 {
+        return None;
+    }
+    components
+        .first()
+        .and_then(|component| component.as_os_str().to_str())
+        .map(str::to_owned)
+}
+
+/// 收集 `notes/*.md` 与 `notes/<notebook>/*.md`；不递归更深层目录。
+fn collect_note_files(notes_dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), VaultError> {
+    let rd = match fs::read_dir(notes_dir) {
         Ok(rd) => rd,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(io_err(dir, e)),
+        Err(e) => return Err(io_err(notes_dir, e)),
     };
     for entry in rd {
-        let entry = entry.map_err(|e| io_err(dir, e))?;
+        let entry = entry.map_err(|e| io_err(notes_dir, e))?;
         let path = entry.path();
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
@@ -379,8 +414,38 @@ fn collect_note_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), VaultErr
             continue;
         }
         if path.is_dir() {
-            collect_note_files(&path, out)?;
-        } else if path.extension().and_then(|e| e.to_str()) == Some("md") {
+            collect_notebook_note_files(notes_dir, &path, out)?;
+        } else if is_valid_note_path(notes_dir, &path) {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+/// 扫描一个顶层笔记本，只接受直接子文件；深层目录忽略并告警。
+fn collect_notebook_note_files(
+    notes_dir: &Path,
+    notebook_dir: &Path,
+    out: &mut Vec<PathBuf>,
+) -> Result<(), VaultError> {
+    let rd = fs::read_dir(notebook_dir).map_err(|e| io_err(notebook_dir, e))?;
+    for entry in rd {
+        let entry = entry.map_err(|e| io_err(notebook_dir, e))?;
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        if path.is_dir() {
+            eprintln!(
+                "karst-vault: 忽略深层目录（笔记本模型仅支持顶层文件夹）：{}",
+                path.display()
+            );
+            continue;
+        }
+        if is_valid_note_path(notes_dir, &path) {
             out.push(path);
         }
     }

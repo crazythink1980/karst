@@ -211,6 +211,7 @@ impl crate::backend::NoteStore for MockBackend {
             path: path.clone(),
             updated: karst_core::parse_rfc3339_utc("2026-12-25T01:00:00Z").unwrap(),
             tags: Vec::new(),
+            notebook: None,
         });
         Ok((id, path))
     }
@@ -353,6 +354,7 @@ fn mock_with_two_notes() -> Arc<MockBackend> {
                 path: PathBuf::from("/vault/notes/a.md"),
                 updated: karst_core::parse_rfc3339_utc("2026-12-19T15:00:00Z").unwrap(),
                 tags: vec!["rust".to_owned()],
+                notebook: None,
             },
             NoteSummary {
                 id: NoteId::parse("11111111111111111111111111111111").unwrap(),
@@ -360,6 +362,7 @@ fn mock_with_two_notes() -> Arc<MockBackend> {
                 path: PathBuf::from("/vault/notes/b.md"),
                 updated: karst_core::parse_rfc3339_utc("2026-12-19T14:00:00Z").unwrap(),
                 tags: vec!["设计".to_owned()],
+                notebook: None,
             },
         ];
     }
@@ -603,6 +606,75 @@ fn switch_note_reuses_cached_editor_without_reopening() {
 }
 
 #[test]
+fn note_cache_keeps_at_most_two_documents() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.note_cache.clear();
+    for index in 0..4 {
+        state.current_note_path = Some(PathBuf::from(format!("/vault/notes/cached-{index}.md")));
+        state.pending_open = None;
+        state.push_current_to_cache();
+    }
+    assert_eq!(state.note_cache.len(), 2, "note cache 容量应为 2");
+    assert_eq!(
+        state.note_cache[0].0,
+        PathBuf::from("/vault/notes/cached-2.md")
+    );
+    assert_eq!(
+        state.note_cache[1].0,
+        PathBuf::from("/vault/notes/cached-3.md")
+    );
+}
+
+#[test]
+fn cached_editor_drops_visual_caches_but_keeps_document() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend, &mut state)
+    });
+    out.drop_without_applying_deltas();
+    let before = state.editor.document().blocks[0].text.clone();
+    state.push_current_to_cache();
+    let cached = &state.note_cache[0].1;
+    assert_eq!(cached.document().blocks[0].text, before);
+}
+
+#[test]
+fn palette_note_entries_show_notebook_prefix() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.note_list[1].title = "周报".to_owned();
+    state.note_list[1].notebook = Some("工作".to_owned());
+    state.open_palette();
+    state.palette_query = "周报".to_owned();
+    state.palette_selected = 0;
+    let ctx = egui::Context::default();
+    for _ in 0..3 {
+        let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+            render(ctx, &backend, &mut state)
+        });
+        out.drop_without_applying_deltas();
+    }
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend, &mut state)
+    });
+    let mut texts = Vec::new();
+    for clipped in &out.shapes {
+        collect_shape_texts_local(&clipped.shape, &mut texts);
+    }
+    out.drop_without_applying_deltas();
+    assert!(
+        texts.iter().any(|text| text.contains("工作 / 周报")),
+        "命令面板应显示 笔记本 / 标题: {texts:?}"
+    );
+}
+
+#[test]
 fn pending_open_keeps_current_note_until_loaded_event() {
     let mock = mock_with_two_notes();
     mock.lock().defer_open = true;
@@ -768,6 +840,7 @@ fn backend_events_update_note_list_and_search() {
         path: PathBuf::from("/vault/notes/new.md"),
         updated: karst_core::parse_rfc3339_utc("2026-12-19T16:00:00Z").unwrap(),
         tags: Vec::new(),
+        notebook: None,
     }];
     state.handle_backend_events(&backend, vec![BackendEvent::NoteList(notes.clone())]);
     assert_eq!(state.note_list, notes);
@@ -2754,6 +2827,7 @@ fn wikilink_completion_popup_accepts_enter() {
                 path: PathBuf::from("/vault/notes/a.md"),
                 updated: karst_core::parse_rfc3339_utc("2026-12-19T15:00:00Z").unwrap(),
                 tags: Vec::new(),
+                notebook: None,
             },
             NoteSummary {
                 id: NoteId::parse("11111111111111111111111111111111").unwrap(),
@@ -2761,6 +2835,7 @@ fn wikilink_completion_popup_accepts_enter() {
                 path: PathBuf::from("/vault/notes/b.md"),
                 updated: karst_core::parse_rfc3339_utc("2026-12-19T14:00:00Z").unwrap(),
                 tags: Vec::new(),
+                notebook: None,
             },
         ];
     }
@@ -4076,19 +4151,15 @@ fn settings_navigation_is_vertical_and_content_sits_to_the_right() {
 }
 
 #[test]
-fn notebook_path_helper_maps_folders_and_root() {
-    let root = Path::new("/vault");
+fn note_display_title_prefixes_notebook_when_present() {
     assert_eq!(
-        super::notebooks::notebook_from_path(Path::new("/vault/notes/工作/a.md"), Some(root)),
-        Some("工作".to_owned())
+        super::format::note_display_title(Some("工作"), "周报"),
+        "工作 / 周报"
     );
+    assert_eq!(super::format::note_display_title(None, "周报"), "周报");
     assert_eq!(
-        super::notebooks::notebook_from_path(Path::new("/vault/notes/a.md"), Some(root)),
-        None
-    );
-    assert_eq!(
-        super::notebooks::notebook_from_path(Path::new("/other/a.md"), Some(root)),
-        None
+        super::format::note_display_title(Some("工作"), "  "),
+        "工作 / 无标题笔记"
     );
 }
 
@@ -4106,6 +4177,7 @@ fn sidebar_renders_notebook_tree_recycle_bin_and_tags() {
                 path: PathBuf::from("/vault/notes/工作/plan.md"),
                 updated: work,
                 tags: vec!["工作".to_owned()],
+                notebook: Some("工作".to_owned()),
             },
             NoteSummary {
                 id: NoteId::parse("11111111111111111111111111111111").unwrap(),
@@ -4113,6 +4185,7 @@ fn sidebar_renders_notebook_tree_recycle_bin_and_tags() {
                 path: PathBuf::from("/vault/notes/工作/weekly.md"),
                 updated: work,
                 tags: vec!["工作".to_owned(), "每周".to_owned()],
+                notebook: Some("工作".to_owned()),
             },
             NoteSummary {
                 id: NoteId::parse("22222222222222222222222222222222").unwrap(),
@@ -4120,6 +4193,7 @@ fn sidebar_renders_notebook_tree_recycle_bin_and_tags() {
                 path: PathBuf::from("/vault/notes/legacy.md"),
                 updated: work,
                 tags: vec!["旧".to_owned()],
+                notebook: None,
             },
         ];
         inner.notebooks = vec![karst_core::NotebookInfo {
