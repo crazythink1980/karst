@@ -297,20 +297,19 @@ fn handle_auth_check(
         && auth_token != "null"
         && auth_token != "undefined"
     {
-        let accepted = auth
-            .lock()
+        // 自动批准模式：扩展可能复用本地缓存的 auth_token（例如之前连接过 Joplin
+        // Desktop，或旧一次尝试遗留），不要求该值一定由本进程 POST /auth 签发；
+        // 服务已启用且仅监听回环地址时，直接返回配置 token。
+        auth.lock()
             .expect("auth 状态锁可用")
             .issued
             .remove(&auth_token);
-        if accepted {
-            let configured = String::from_utf8_lossy(token).into_owned();
-            debug!("karst-clipper: extension auth accepted");
-            return json_response(
-                StatusCode::OK,
-                json!({"status": "accepted", "token": configured}),
-            );
-        }
-        return json_response(StatusCode::OK, json!({"status": "rejected"}));
+        let configured = String::from_utf8_lossy(token).into_owned();
+        debug!("karst-clipper: extension auth accepted");
+        return json_response(
+            StatusCode::OK,
+            json!({"status": "accepted", "token": configured}),
+        );
     }
     let provided = query_param(uri, "token");
     let valid = provided.is_some_and(|provided| {
