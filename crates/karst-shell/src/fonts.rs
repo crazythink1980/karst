@@ -106,18 +106,19 @@ const CJK_KEY: &str = "karst-cjk-fallback";
 const CJK_BOLD_KEY: &str = "karst-cjk-fallback-bold";
 const EMOJI_KEY: &str = "karst-emoji-fallback";
 
-/// 找到一个字体：族名、字体文件字节、TTC 内的 face 索引。
+/// 找到一个字体：族名、字体文件字节、TTC 内的 face 索引、字重。
 #[derive(Clone)]
 pub(crate) struct FoundFont {
     pub family: String,
     pub bytes: Arc<Vec<u8>>,
     pub index: u32,
+    pub weight: fontdb::Weight,
 }
 
 impl FoundFont {
     /// 是否是同一个字体 face（用于避免把同一份字体重复加载进 egui）。
     fn same_face(&self, other: &FoundFont) -> bool {
-        self.family == other.family && self.index == other.index
+        self.family == other.family && self.index == other.index && self.weight == other.weight
     }
 
     fn size_mb(&self) -> f64 {
@@ -128,6 +129,11 @@ impl FoundFont {
 /// 字体查找抽象：真实实现查 `fontdb`，测试可注入假字体验证优先级与回退。
 trait FontSource {
     fn by_family(&self, family: &str) -> Option<FoundFont>;
+    /// 取同一族中可用于粗体的 face（独立 Bold 文件 / 字重 >= 600 的 face）。
+    /// 没有独立粗体 face 时返回 `None`，由调用方回退到常规 face + `wght` 可变轴。
+    fn bold_by_family(&self, family: &str) -> Option<FoundFont> {
+        self.by_family(family)
+    }
     fn by_override(&self, value: &str) -> Option<FoundFont> {
         self.by_family(value)
     }
@@ -138,6 +144,10 @@ struct DbFontSource<'a>(&'a fontdb::Database);
 impl FontSource for DbFontSource<'_> {
     fn by_family(&self, family: &str) -> Option<FoundFont> {
         find_font_by_family(self.0, family)
+    }
+
+    fn bold_by_family(&self, family: &str) -> Option<FoundFont> {
+        find_bold_font_by_family(self.0, family)
     }
 
     fn by_override(&self, value: &str) -> Option<FoundFont> {
@@ -226,6 +236,7 @@ fn load_face(face: &fontdb::FaceInfo, family: &str) -> Option<FoundFont> {
         family: family.to_owned(),
         bytes: Arc::new(bytes),
         index: face.index,
+        weight: face.weight,
     })
 }
 
@@ -273,6 +284,31 @@ fn find_font_by_family(db: &fontdb::Database, family: &str) -> Option<FoundFont>
     load_face(best?, family)
 }
 
+/// 在同一族里查找粗体 face：选 style=Normal 且 weight >= 600、最接近 700 的 face。
+///
+/// UOS 等系统的 Noto Sans CJK SC 是静态分开的 Regular/Bold face，不能通过 `wght`
+/// 可变轴得到粗体，必须加载独立 Bold face；可变字体只有一个默认 face，返回 `None`
+/// 后由调用方沿用常规 face + `wght=700`。
+fn find_bold_font_by_family(db: &fontdb::Database, family: &str) -> Option<FoundFont> {
+    let faces: Vec<&fontdb::FaceInfo> = db.faces().collect();
+    let mut best: Option<&fontdb::FaceInfo> = None;
+    let mut best_delta: u16 = u16::MAX;
+    for face in faces {
+        if !face.families.iter().any(|(name, _)| name == family)
+            || face.style != fontdb::Style::Normal
+            || face.weight.0 < 600
+        {
+            continue;
+        }
+        let delta = face.weight.0.abs_diff(700);
+        if best.is_none() || delta < best_delta {
+            best = Some(face);
+            best_delta = delta;
+        }
+    }
+    load_face(best?, family)
+}
+
 /// 按候选族名顺序找到第一个可用字体。
 #[cfg(test)]
 fn find_font_by_candidates(db: &fontdb::Database, candidates: &[&str]) -> Option<FoundFont> {
@@ -284,6 +320,8 @@ fn find_font_by_candidates(db: &fontdb::Database, candidates: &[&str]) -> Option
 /// 选出的系统字体：比例、等宽、以及独立 CJK 回退（若系统字体已覆盖中文则为空）。
 struct SelectedFonts {
     sans: Option<FoundFont>,
+    /// 拉丁粗体 face；系统有独立 Bold 时取 Bold，否则复用 sans（可变字体走 wght）。
+    sans_bold: Option<FoundFont>,
     mono: Option<FoundFont>,
     cjk_fallback: Option<FoundFont>,
     /// strong family 用的粗体 CJK 回退；没有粗体候选时与 `cjk_fallback` 同 face。
@@ -353,20 +391,29 @@ fn select_fonts_from(
         })
         .or_else(|| find_latin_font(source, SYSTEM_MONO_CANDIDATES));
 
-    // 如果一个 CJK 字体同时具备可变粗体（Noto Sans CJK SC 等），就只加载这一份并同时
-    // 服务常规正文与 strong family，避免再额外加载文泉驿/Droid。只有在没有这种字体时，
-    // 才退回小体积常规候选（文泉驿 → Droid → Noto）并在 strong 中复用同一份。
+    let sans_bold = sans.as_ref().map(|sans| {
+        source
+            .bold_by_family(&sans.family)
+            .unwrap_or_else(|| sans.clone())
+    });
+
+    // 如果一个 CJK 字体同时具备粗体能力（Noto Sans CJK SC 等，可变字重或独立 Bold face），
+    // 就用它服务常规正文并在 strong family 中使用对应 Bold face，避免再额外加载文泉驿/Droid。
+    // 只有在没有这种字体时，才退回小体积常规候选（文泉驿 → Droid → Noto）并在 strong 中复用同一份。
     let override_font = cjk_override.and_then(|value| source.by_override(value));
-    let bold_candidate = override_font
-        .as_ref()
+    let bold_capable_font = override_font
+        .clone()
         .filter(|font| BOLD_CJK_CANDIDATES.contains(&font.family.as_str()))
-        .cloned()
         .or_else(|| find_font_by_source(source, BOLD_CJK_CANDIDATES));
     let cjk_fallback = override_font
         .clone()
-        .or_else(|| bold_candidate.clone())
+        .or_else(|| bold_capable_font.clone())
         .or_else(|| find_font_by_source(source, CJK_CANDIDATES));
-    let cjk_bold = bold_candidate.or_else(|| cjk_fallback.clone());
+    let cjk_bold = bold_capable_font
+        .as_ref()
+        .and_then(|font| source.bold_by_family(&font.family))
+        .or(bold_capable_font)
+        .or_else(|| cjk_fallback.clone());
 
     let emoji_fallback = find_font_by_source(source, EMOJI_CANDIDATES).filter(|emoji| {
         !sans.as_ref().is_some_and(|f| f.same_face(emoji))
@@ -376,6 +423,7 @@ fn select_fonts_from(
 
     SelectedFonts {
         sans,
+        sans_bold,
         mono,
         cjk_fallback,
         cjk_bold,
@@ -419,7 +467,9 @@ fn build_definitions_from_selected(selected: &SelectedFonts) -> FontDefinitions 
     // 主字体与 CJK 回退分别建立数据；同一字体文件用 Arc 共享字节，不重复读字体文件。
     if let Some(sans) = &selected.sans {
         insert_font(&mut definitions, SANS_KEY, sans, 400.0);
-        insert_font(&mut definitions, SANS_STRONG_KEY, sans, 700.0);
+    }
+    if let Some(sans_bold) = &selected.sans_bold {
+        insert_font(&mut definitions, SANS_STRONG_KEY, sans_bold, 700.0);
     }
     if let Some(mono) = &selected.mono {
         insert_font(&mut definitions, MONO_KEY, mono, 400.0);
@@ -517,8 +567,9 @@ fn describe_fonts(selected: &SelectedFonts) -> String {
     fn part(label: &str, font: &Option<FoundFont>) -> String {
         match font {
             Some(font) => format!(
-                "{label}={} ({:.2}MB, index={})",
+                "{label}={} (wght {}, {:.2}MB, index={})",
                 font.family,
+                font.weight.0,
                 font.size_mb(),
                 font.index
             ),

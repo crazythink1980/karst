@@ -7,10 +7,15 @@ fn find_cjk_font() -> Option<FoundFont> {
 }
 
 fn mock_font(family: &str, bytes: usize) -> FoundFont {
+    mock_font_with_weight(family, bytes, 400)
+}
+
+fn mock_font_with_weight(family: &str, bytes: usize, weight: u16) -> FoundFont {
     FoundFont {
         family: family.to_owned(),
         bytes: Arc::new(vec![0; bytes.max(1)]),
         index: 0,
+        weight: fontdb::Weight(weight),
     }
 }
 
@@ -27,13 +32,31 @@ impl MockSource {
                 .collect(),
         }
     }
+
+    fn with_weights(fonts: &[(&str, usize, u16)]) -> Self {
+        Self {
+            fonts: fonts
+                .iter()
+                .map(|(family, bytes, weight)| mock_font_with_weight(family, *bytes, *weight))
+                .collect(),
+        }
+    }
 }
 
 impl FontSource for MockSource {
     fn by_family(&self, family: &str) -> Option<FoundFont> {
         self.fonts
             .iter()
-            .find(|font| font.family == family)
+            .find(|font| font.family == family && font.weight.0 < 600)
+            .or_else(|| self.fonts.iter().find(|font| font.family == family))
+            .cloned()
+    }
+
+    fn bold_by_family(&self, family: &str) -> Option<FoundFont> {
+        self.fonts
+            .iter()
+            .filter(|font| font.family == family && font.weight.0 >= 600)
+            .min_by_key(|font| font.weight.0.abs_diff(700))
             .cloned()
     }
 }
@@ -363,6 +386,7 @@ fn cjk_override_can_select_a_specific_family() {
 fn font_summary_includes_selected_families_and_sizes() {
     let selected = SelectedFonts {
         sans: Some(mock_font("Noto Sans", 700 * 1024)),
+        sans_bold: Some(mock_font_with_weight("Noto Sans", 700 * 1024, 700)),
         mono: Some(mock_font("Noto Sans Mono", 600 * 1024)),
         cjk_fallback: Some(mock_font("WenQuanYi Micro Hei", 4 * 1024 * 1024)),
         cjk_bold: Some(mock_font("Noto Sans CJK SC", 32 * 1024 * 1024)),
@@ -431,5 +455,54 @@ fn bold_cjk_capable_candidate_is_reused_for_regular_and_strong() {
     assert!(
         std::sync::Arc::ptr_eq(&regular_font.font, &bold_font.font),
         "常规与粗体 FontData 应共享同一份字体字节"
+    );
+}
+
+#[test]
+fn static_separate_bold_faces_are_loaded_for_cjk_and_latin() {
+    // 模拟 UOS：Noto Sans CJK SC / Noto Sans 的 Regular 与 Bold 是分开的静态 face。
+    let source = MockSource::with_weights(&[
+        ("Noto Sans", 700_000, 400),
+        ("Noto Sans", 750_000, 700),
+        ("Noto Sans Mono", 600_000, 400),
+        ("Noto Sans CJK SC", 31_000_000, 400),
+        ("Noto Sans CJK SC", 32_000_000, 700),
+    ]);
+    let preferred = DefaultFamilies::default();
+    let selected = select_fonts_from(&source, &preferred, None);
+    assert_eq!(selected.cjk_fallback.as_ref().unwrap().weight.0, 400);
+    assert_eq!(
+        selected.cjk_bold.as_ref().unwrap().weight.0,
+        700,
+        "静态系统字体的粗体必须选择独立 Bold face，而不是给 Regular 设 wght=700"
+    );
+    assert!(
+        !selected
+            .cjk_bold
+            .as_ref()
+            .unwrap()
+            .same_face(selected.cjk_fallback.as_ref().unwrap()),
+        "Regular 与 Bold 是不同 face"
+    );
+    assert_eq!(
+        selected.sans_bold.as_ref().unwrap().weight.0,
+        700,
+        "拉丁主字体也应使用独立 Bold face"
+    );
+    let definitions = build_definitions_from_selected(&selected);
+    assert_eq!(
+        definitions.font_data[CJK_KEY].bytes().len(),
+        31_000_000,
+        "常规正文应使用 Regular face 字节"
+    );
+    assert_eq!(
+        definitions.font_data[CJK_BOLD_KEY].bytes().len(),
+        32_000_000,
+        "strong family 应使用独立 Bold face 字节"
+    );
+    assert_eq!(
+        definitions.font_data[SANS_STRONG_KEY].bytes().len(),
+        750_000,
+        "拉丁 strong 应使用独立 Bold face 字节"
     );
 }
