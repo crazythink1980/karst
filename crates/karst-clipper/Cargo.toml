@@ -6,4 +6,16 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-# M0：空壳，不引入任何依赖（后续只允许依赖 karst-core）
+# M6a：Joplin 剪藏桥；只依赖纯函数 crate 与 HTTP/日志基础设施，不依赖 vault/ui/editor/index/shell
+karst-core.workspace = true
+karst-markdown.workspace = true
+tokio = { workspace = true, features = ["net", "io-util"] }
+hyper = { workspace = true, features = ["server", "http1"] }
+hyper-util = { workspace = true, default-features = false, features = ["tokio"] }
+http = { workspace = true }
+http-body-util = { workspace = true }
+tracing.workspace = true
+
+[dev-dependencies]
+# examples/clipper_dev.rs 用于 M6a curl 手工验证（仅开发示例使用）
+tracing-subscriber.workspace = true

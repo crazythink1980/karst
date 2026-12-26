@@ -15,10 +15,17 @@ pub fn html_to_markdown(html: &str) -> String {
 #[derive(Default)]
 struct Converter {
     out: String,
-    skip_depth: usize,
+    /// 正在跳过的元素（script/style/noscript/隐藏元素）：记录标签名与同类嵌套深度。
+    skip: Option<SkipState>,
     pre_depth: usize,
     list_stack: Vec<Option<u64>>,
     link_stack: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+struct SkipState {
+    tag: String,
+    depth: usize,
 }
 
 impl Converter {
@@ -71,7 +78,7 @@ impl Converter {
     }
 
     fn push_text(&mut self, text: &str) {
-        if self.skip_depth > 0 || text.is_empty() {
+        if self.skip.is_some() || text.is_empty() {
             return;
         }
         let decoded = decode_entities(text);
@@ -101,7 +108,7 @@ impl Converter {
     }
 
     fn block_break(&mut self) {
-        if self.skip_depth > 0 {
+        if self.skip.is_some() {
             return;
         }
         while self.out.ends_with([' ', '\t']) {
@@ -135,15 +142,29 @@ impl Converter {
                 "br" | "img" | "hr" | "meta" | "link" | "input"
             );
 
-        if matches!(tag.as_str(), "script" | "style") {
-            if closing {
-                self.skip_depth = self.skip_depth.saturating_sub(1);
-            } else if !self_closing {
-                self.skip_depth += 1;
+        if let Some(skip) = self.skip.as_mut() {
+            if skip.tag == tag {
+                if closing {
+                    skip.depth = skip.depth.saturating_sub(1);
+                    if skip.depth == 0 {
+                        self.skip = None;
+                    }
+                } else if !self_closing {
+                    skip.depth += 1;
+                }
             }
             return;
         }
-        if self.skip_depth > 0 {
+
+        // 丢弃 script/style/noscript 内容，以及 display:none / aria-hidden 的隐藏元素。
+        if !closing
+            && !self_closing
+            && (matches!(tag.as_str(), "script" | "style" | "noscript") || is_hidden_element(attrs))
+        {
+            self.skip = Some(SkipState { tag, depth: 1 });
+            return;
+        }
+        if closing && matches!(tag.as_str(), "script" | "style" | "noscript") {
             return;
         }
 
@@ -258,12 +279,16 @@ impl Converter {
                     }
                 } else {
                     self.out.push('[');
-                    self.link_stack
-                        .push(attr_value(attrs, "href").unwrap_or_default());
+                    let href = attr_value(attrs, "href")
+                        .map(|url| sanitize_url(&url, UrlKind::Link))
+                        .unwrap_or_default();
+                    self.link_stack.push(href);
                 }
             }
             "img" if !closing => {
-                let src = attr_value(attrs, "src").unwrap_or_default();
+                let src = attr_value(attrs, "src")
+                    .map(|url| sanitize_url(&url, UrlKind::Image))
+                    .unwrap_or_default();
                 let alt = attr_value(attrs, "alt").unwrap_or_default();
                 if !src.is_empty() {
                     self.out.push_str("![");
@@ -278,6 +303,149 @@ impl Converter {
             }
         }
     }
+}
+
+fn is_hidden_element(attrs: &str) -> bool {
+    if let Some(style) = attr_value(attrs, "style") {
+        for declaration in style.split(';') {
+            if let Some((property, value)) = declaration.split_once(':')
+                && property.trim().eq_ignore_ascii_case("display")
+                && value.trim().eq_ignore_ascii_case("none")
+            {
+                return true;
+            }
+        }
+    }
+    attr_value(attrs, "aria-hidden").is_some_and(|value| value.trim().eq_ignore_ascii_case("true"))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UrlKind {
+    Link,
+    Image,
+}
+
+/// 过滤危险 URL：`javascript:`/`vbscript:` 一律拒绝；`data:` 仅允许图片场景下的
+/// `data:image/...`。危险 URL 返回空串（链接保留文本、图片降级为无输出）。
+fn sanitize_url(url: &str, kind: UrlKind) -> String {
+    let normalized: String = url
+        .chars()
+        .filter(|ch| !ch.is_ascii_control() && !ch.is_ascii_whitespace())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let dangerous = normalized.starts_with("javascript:")
+        || normalized.starts_with("vbscript:")
+        || (normalized.starts_with("data:")
+            && !(kind == UrlKind::Image && normalized.starts_with("data:image/")));
+    if dangerous {
+        String::new()
+    } else {
+        url.to_owned()
+    }
+}
+
+/// 保守判断一段文本是否应按 HTML 转换（而不是 Markdown 解析）。
+///
+/// 规则：
+/// - 去除前导空白后以块级 HTML 标签开头；或
+/// - 正文中出现至少 2 个不同的块级 HTML 标签。
+///
+/// 行内标签（如 `<span>`）、Markdown 引用 `>`、`a < b` 与 `<https://...>`
+/// 自动链接均不算 HTML，继续走 Markdown 路径。
+pub fn looks_like_html(body: &str) -> bool {
+    let trimmed = body.trim_start();
+    if let Some((name, closing, _)) = tag_at(trimmed, 0)
+        && !closing
+        && is_block_tag(&name)
+    {
+        return true;
+    }
+    let mut seen: Vec<String> = Vec::new();
+    let bytes = body.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        if body[i..].starts_with("<!--") {
+            let Some(end) = body[i + 4..].find("-->") else {
+                break;
+            };
+            i = i + 4 + end + 3;
+            continue;
+        }
+        if body[i..].starts_with("<!") || body[i..].starts_with("<?") {
+            let Some(end) = body[i..].find('>') else {
+                break;
+            };
+            i += end + 1;
+            continue;
+        }
+        if let Some((name, closing, end)) = tag_at(body, i) {
+            if !closing && is_block_tag(&name) && !seen.iter().any(|known| known == &name) {
+                seen.push(name);
+                if seen.len() >= 2 {
+                    return true;
+                }
+            }
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+fn is_block_tag(name: &str) -> bool {
+    matches!(
+        name,
+        "div"
+            | "p"
+            | "article"
+            | "section"
+            | "main"
+            | "header"
+            | "html"
+            | "body"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "table"
+            | "ul"
+            | "ol"
+            | "blockquote"
+            | "pre"
+    )
+}
+
+/// 解析 `<tag ...>` 起始标签名，返回 `(小写标签名, 是否闭合标签, 标签起点后的扫描位置)`。
+fn tag_at(html: &str, start: usize) -> Option<(String, bool, usize)> {
+    let bytes = html.as_bytes();
+    if bytes.get(start) != Some(&b'<') {
+        return None;
+    }
+    let mut i = start + 1;
+    let closing = bytes.get(i) == Some(&b'/');
+    if closing {
+        i += 1;
+    }
+    let name_start = i;
+    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'-') {
+        i += 1;
+    }
+    if i == name_start {
+        return None;
+    }
+    let next = bytes.get(i).copied().unwrap_or(b'>');
+    if !(next.is_ascii_whitespace() || next == b'>' || next == b'/') {
+        return None;
+    }
+    let name = html[name_start..i].to_ascii_lowercase();
+    Some((name, closing, i))
 }
 
 fn parse_tag(html: &str, start: usize) -> Option<(usize, &str)> {
@@ -435,6 +603,53 @@ mod tests {
         assert!(md.contains("keep me"), "md={md}");
         assert!(md.contains("![图](attachments/a.png)"), "md={md}");
         assert!(md.contains("3. third"), "md={md}");
+    }
+
+    #[test]
+    fn drops_noscript_and_hidden_elements() {
+        let html = r#"<p>visible</p><noscript>noscript-secret</noscript><div style="display: none"><span>hidden-secret</span><p>nested</p>tail</div><div aria-hidden="true">aria-secret</div><p>after</p>"#;
+        let md = html_to_markdown(html);
+        assert!(md.contains("visible"), "md={md}");
+        assert!(md.contains("after"), "md={md}");
+        assert!(!md.contains("noscript-secret"), "md={md}");
+        assert!(!md.contains("hidden-secret"), "md={md}");
+        assert!(!md.contains("nested"), "md={md}");
+        assert!(!md.contains("tail"), "md={md}");
+        assert!(!md.contains("aria-secret"), "md={md}");
+    }
+
+    #[test]
+    fn dangerous_urls_are_filtered_but_safe_links_and_images_survive() {
+        let html = r#"<a href="javascript:alert(1)" onclick="evil()">click</a><a href="java
+script:alert(2)">obfuscated</a><a href="data:text/html,<script>x</script>">data-link</a><a href="https://example.com/a?b=1">safe</a><img src="javascript:alert(3)" alt="bad"><img src="data:image/png;base64,AAAA" alt="good"><img src="attachments/a.png" alt="local">"#;
+        let md = html_to_markdown(html);
+        assert!(!md.contains("javascript:"), "md={md}");
+        assert!(!md.contains("alert(1)"), "md={md}");
+        assert!(!md.contains("alert(2)"), "md={md}");
+        assert!(!md.contains("data:text/html"), "md={md}");
+        assert!(!md.contains("onclick"), "md={md}");
+        assert!(!md.contains("evil()"), "md={md}");
+        assert!(md.contains("click"), "链接文本应保留: md={md}");
+        assert!(md.contains("[safe](https://example.com/a?b=1)"), "md={md}");
+        assert!(
+            md.contains("![good](data:image/png;base64,AAAA)"),
+            "md={md}"
+        );
+        assert!(md.contains("![local](attachments/a.png)"), "md={md}");
+        assert!(!md.contains("![bad]"), "危险图片 src 应降级: md={md}");
+    }
+
+    #[test]
+    fn looks_like_html_is_conservative() {
+        assert!(looks_like_html("<div>content</div>"));
+        assert!(looks_like_html("  <h1>Title</h1>"));
+        assert!(looks_like_html("# Title\n\n<section>x</section><p>y</p>"));
+        assert!(!looks_like_html("> a markdown quote"));
+        assert!(!looks_like_html("a < b > c"));
+        assert!(!looks_like_html("<https://example.com>"));
+        assert!(!looks_like_html("inline <span>html</span>"));
+        assert!(!looks_like_html("# plain markdown\n\n- item"));
+        assert!(!looks_like_html(""));
     }
 
     #[test]

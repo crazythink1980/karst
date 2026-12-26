@@ -15,7 +15,7 @@
 
 > **2026-12-25 复审**：新增 **M5.5 UI 补全与设计收口**（新建/删除/重命名笔记、标签与属性、设置等），并将“剪藏内容 AI 优化排版建议”纳入 M7 首个垂直场景。详见 [PROJECT-REVIEW-2026-12-25.md](PROJECT-REVIEW-2026-12-25.md) 与 [ROADMAP.md](ROADMAP.md)。
 
-> **当前状态（2026-12-26）**：M0–M2.5、M2.6 工程收敛、M3 前置整改、**M3a（任务列表 + Callout）**、**M3b（图片 + 附件）**、**M4 核心（高亮/上下标、脚注、引用式链接/自动链接、HTML 粘贴）** 与 **M5 编辑体验（数学降级、Wikilink 解析/跳转/补全、命令面板、导航与跨块选区/鼠标拖选/双击选词、孤儿附件清理、AiProposal 类型、表格单元格编辑、启动/滚动基准）** 已完成；9 个产品 crate 已实现（`karst-core`/`karst-markdown`/`karst-editor`/`karst-editor-egui`/`karst-vault`/`karst-index`/`karst-ui`/`karst-shell`/`karst-app`），`karst-clipper`/`karst-ai`/`karst-sync` 仍为空壳；另有基准工具 crate `karst-bench`。全工作区 **795 个测试**通过，`cargo fmt --all -- --check` 与 `cargo clippy --offline --workspace --all-targets -- -D warnings` 通过。
+> **当前状态（2026-12-26）**：M0–M2.5、M2.6 工程收敛、M3 前置整改、**M3a（任务列表 + Callout）**、**M3b（图片 + 附件）**、**M4 核心（高亮/上下标、脚注、引用式链接/自动链接、HTML 粘贴）** 与 **M5 编辑体验（数学降级、Wikilink 解析/跳转/补全、命令面板、导航与跨块选区/鼠标拖选/双击选词、孤儿附件清理、AiProposal 类型、表格单元格编辑、启动/滚动基准）** 已完成；9 个产品 crate 已实现（`karst-core`/`karst-markdown`/`karst-editor`/`karst-editor-egui`/`karst-vault`/`karst-index`/`karst-ui`/`karst-shell`/`karst-app`），`karst-clipper` 已完成 M6a（独立剪藏 HTTP 服务 + ClipSink/MockSink + HTML 清洗），`karst-ai`/`karst-sync` 仍为空壳；另有基准工具 crate `karst-bench`。全工作区 **814 个测试**通过，`cargo fmt --all -- --check` 与 `cargo clippy --offline --workspace --all-targets -- -D warnings` 通过。
 >
 > 工程收敛包含：Markdown 解析/序列化抽离为 `karst-markdown`；单写线程、缓冲 journal、异步打开/保存、最近文档 LRU、`StartupGate`；视口懒布局与 O(n) 布局缓存更新；测试与生产代码分离；超大模块目录化；Markdown 扩展结构闭环（块/行内能力、解析与序列化规则、渲染分发、扩展清单）。M3 前置整改已完成：Git 基线 + CI 门禁、`karst-app` 模块拆分、性能基准骨架与 [BENCH-BASELINE.md](BENCH-BASELINE.md)。渲染后端现默认且唯一发布为 `glutin + egui_glow`，`wgpu` 作为默认关闭的可选 Cargo feature。M3a 已实现任务列表（`ListItem.checked`、checkbox 渲染/点击、`SetListItemChecked`）与 Callout（`Quote.callout` 5 种类型）；M3b 已实现 `BlockKind::Image { url, alt }`、行内 `InlineImage` 元数据、内容寻址附件（`store_attachment`，SHA-256）、本地 PNG/JPEG 纹理渲染/占位、拖放与剪贴板图片粘贴（剪贴板走 egui-winit `Event::PasteImage`；Linux Wayland 文件拖放由 `karst-shell` 的 `wayland_dnd` 桥接补齐；行内图片当前渲染 alt 文本 + 灰色揭示）。M4 核心已实现高亮 `==text==`、上标/下标、脚注定义块 `BlockKind::FootnoteDef` 与引用后处理、引用式链接后处理与定义行保留、自动链接/多反引号渲染测试，以及 HTML→Markdown 粘贴转换；M5 已实现数学块/行内数学降级显示、Wikilink 解析/渲染/点击跳转/`[[` 补全、`Ctrl/Cmd+P` 命令面板、Home/End、Ctrl/Cmd+A、Shift+方向键、跨块鼠标拖选/双击选词与跨块复制/删除、块级选区高亮、孤儿附件确认清理、`AiProposal` 纯类型、轻量代码块语法高亮、脚注点击跳转/返回、表格单元格内联编辑（Enter/Tab 单元移动、Ctrl/Cmd+Enter 整表源码）与启动/滚动基准；M5.5a 已实现 `NoteStore`/`Annotations` 后端分组、writer 创建/删除/元数据更新、删除到 `.karst/trash/`（丢弃脏编辑、清 journal/.state、不删附件、空 vault 空状态 CTA）、新建/重命名/属性弹窗（title/tags chips 自动补全/source_url + 只读时间/extra）、侧栏键盘导航与 `Ctrl/Cmd+Shift+P`/`F2`/`Delete`（仅侧栏焦点）、设置弹窗冻结；M5.5b 已实现 SaveState + `BackendEvent::Saved` 顶栏保存状态、设置/帮助分页只读占位、上下文菜单视觉与 reveal API、Toast 队列、空/加载态与手工验收清单；远程图片 opt-in/本地缓存、脚注定义前缀编辑等仍待后续。文档索引见 [README.md](README.md)；最新评审见 [PROJECT-REVIEW-2026-12.md](PROJECT-REVIEW-2026-12.md)，后续里程碑见 [ROADMAP.md](ROADMAP.md)；历史 M2/M2.5 报告已归档到 `docs/archive/`。
 
@@ -120,6 +120,7 @@ karst-app
 | `karst-ui` 不依赖 vault/index/clipper/ai/sync | UI 通过 `karst_ui::Backend` trait 访问数据，由 `karst-app` 实现 |
 | `karst-editor-egui` 只依赖 `egui` + `karst-editor` + `karst-markdown` + `karst-core` | 渲染后端，不含业务 |
 | 业务 crate 之间互不依赖 | 需要协作（如 clipper 触发 AI）由 `karst-app` 编排 |
+| `karst-clipper` 只依赖 `karst-core`、`karst-markdown` 与 HTTP/日志基础设施（tokio/hyper/http/http-body-util/tracing） | 不依赖 vault/ui/editor/index/shell；写入通过自身 `ClipSink` trait 注入，由 `karst-app` 实现 |
 | 不出现 `eframe` | 任何 `Cargo.toml` |
 
 补充说明：
@@ -141,10 +142,10 @@ karst-app
 | `karst-shell` | winit `ApplicationHandler`、事件循环、窗口生命周期、托盘、渲染器选择与降级、`platform/{windows,linux}.rs`、`PlatformShell` | 不依赖业务模块 |
 | `karst-vault` | 文件读写、frontmatter 序列化、原子写入、notify 监听与去重、journal/session/config 读写 | 不依赖编辑器内核；Markdown 解析/序列化交给 `karst-markdown` |
 | `karst-index` | rusqlite(FTS5) schema、增量索引、embedding 存储、混合检索、重建 | 不是真相源 |
-| `karst-clipper` | axum 本地 HTTP 服务、token 校验、Joplin 剪藏子集、把请求翻译为 Command 批次 | 不直接写 `.md`（经 vault） |
+| `karst-clipper` | hyper 1.x 本地 HTTP/1.1 服务（127.0.0.1:41184–41194）、token 校验、Joplin 剪藏子集、确定性 HTML 清洗、`ClipSink` trait 与 M6a 内存 MockSink | 不依赖 vault/ui/editor/index/shell；不直接写 `.md`（M6b 经 `karst-app` 的 `ClipSinkImpl` 走 vault/writer） |
 | `karst-ai` | 确认层类型与流程、检索查询构造、模型适配（ONNX/Candle/Ollama/远程）、降级 | 没有任何绕过 Command 的写权限 |
 | `karst-sync` | git2 封装、时间线/提交浏览、合并产出 Command 批次 | 不自动后台 push 覆盖用户工作区 |
-| `karst-app` | 二进制入口、全局状态、tokio runtime、实现 `Backend`、日志与启动参数解析（如 `--vault`） | 不承载 UI 布局逻辑；无子命令 |
+| `karst-app` | 二进制入口、全局状态、tokio runtime、实现 `Backend`（M6b 另实现 `ClipSink`）、日志初始化（`--log-level`/`RUST_LOG`）与启动参数解析 | 不承载 UI 布局逻辑；无子命令 |
 | `karst-bench` | 仅用于性能基准的工具 crate：4 个基线场景（10k 块打开/首次布局、文档切换 LRU、Markdown 粘贴、索引重建/搜索） | 不参与产品二进制；结果记录在 `docs/BENCH-BASELINE.md` |
 
 ### 4.3 跨 crate 关键接口（设计草案）
@@ -216,7 +217,7 @@ impl EditorView {
 | 线程/执行器 | 拥有者 | 允许做的事 | 禁止 |
 | --- | --- | --- | --- |
 | 主线程（winit event loop） | `karst-shell` | 窗口事件、egui 帧、编辑 Command 应用到内存文档、journal 追加、命中测试、布局查询、当前笔记自动保存与 session 的原子写盘（同步，文件小）、关闭路径的同步 flush（仅当前窗口脏笔记） | 网络请求、索引查询、模型推理、长文件遍历、全库扫描 |
-| tokio runtime（多线程） | `karst-app` | 剪藏 HTTP（axum）、索引更新、搜索、AI 请求调度、notify 事件处理后的合并、git 操作 | 直接触碰 egui/编辑器状态 |
+| tokio runtime（多线程） | `karst-app` | 剪藏 HTTP（hyper）、索引更新、搜索、AI 请求调度、notify 事件处理后的合并、git 操作 | 直接触碰 egui/编辑器状态 |
 | 阻塞任务（`spawn_blocking`） | tokio | 全量重建索引、模型加载与推理（Candle/ONNX）、剪藏桥发起的写盘 | 持有 UI 引用 |
 | notify 监听线程 | `karst-vault`（由 tokio 侧启动） | 收文件事件、去重、防抖 | 直接改文档模型 |
 
@@ -1058,39 +1059,62 @@ query
 
 ### 12.1 监听与鉴权
 
-- 绑定 `127.0.0.1:41184..=41194`，依次尝试，首个成功者为准；全部占用 → 剪藏桥 disabled，`ClipperStatus { running:false, reason }` 发 UI，不报错退出。
-- token：32 位随机 hex（同 NoteId 生成方式），首次启用剪藏时生成并写 `config.json`（0600）。校验：query 参数 `?token=`，常量时间比较（自己实现字节比较，避免依赖）；缺失/错误 → `403` 与 Joplin 风格错误 JSON `{"error":"Invalid token"}`。
-- 仅支持 `POST/GET/PUT/DELETE` 与 `Content-Type: application/json`，请求体大小上限（如 2 MiB），超限 → `413`。
-- 服务在 `karst-app` 的 tokio runtime 里启动，生命周期跟随进程，不随窗口销毁停止。
+- **HTTP 实现（M6a）**：hyper `1.12.0`（`server`+`http1`）+ hyper-util `0.1.21`（`TokioIo`/`TokioTimer`）+ http `1.5.0` + http-body-util `0.1.5`，手写最小路由；**不引入 axum**（本地离线缓存无 axum，依赖链更重；按 M6 前置决策改用本地缓存 hyper）。
+- 绑定 `127.0.0.1:41184..=41194`，依次尝试，首个成功者为准；`ClipperConfig { port, token, enabled }` 中 `port=0` 表示测试用操作系统临时端口；全部占用 → `Err(ClipError::PortUnavailable)`，由调用方转为 `ClipperStatus::disabled(reason)`，不崩溃。
+- token：32 位随机 hex（可用 `NoteId::generate()`）；M6a 由 `ClipperConfig` 内存传入，M6b 写 `config.json`（0600）。query 参数 `?token=`，常量时间字节比较；`/ping` 不要求 token；其余端点缺失/错误 → `403` 与 `{"error":"Invalid token"}`。
+- 每个连接 `Connection: close`，不支持 pipelining/keep-alive 复用；仅支持 `GET/POST/PUT/DELETE` 与 JSON 请求体；请求体上限 2 MiB（`Content-Length` 预检 + `http_body_util::Limited` 双重限制），超限 → `413`；请求头读取超时 5s（hyper `header_read_timeout`，超时静默关闭连接），请求体读取超时 10s（超时返回 `408` 并关闭）。
+- 错误响应统一为 JSON `{"error":"..."}`；状态码集合：400（非法 JSON/参数）、403（鉴权）、404（未知路径/笔记不存在）、405（方法不允许）、408（读体超时）、413（超限）、409（冲突）、500（存储失败）、503（未启用/端口不可用）。
+- 服务在 `karst-app` 的 tokio runtime 里启动（M6b 接入 GUI 生命周期），生命周期跟随进程，不随窗口销毁停止。
 
-### 12.2 API 支持矩阵（只做剪藏子集）
+### 12.2 API 支持矩阵（M6a 已实现）
 
 | 端点 | 方法 | 状态 | 说明 |
 | --- | --- | --- | --- |
-| `/ping` | GET | 计划 | 返回 `"JoplinClipperServer"`（Joplin 客户端据此判断在线） |
-| `/notes` | GET | 计划 | 列表：`items`（`id,title,parent_id,updated_time,source_url` 等子集），`has_more` |
-| `/notes/:id` | GET | 计划 | 单篇：返回 `id,title,body,source_url,updated_time,user_created_time,user_updated_time` |
-| `/notes` | POST | 计划 | 创建笔记：`title`、`body`、`source_url`（可选 `parent_id` 忽略）→ 201 |
-| `/notes/:id` | PUT | 计划 | 更新 title/body/source_url（走命令批次） |
-| `/notes/:id` | DELETE | 计划 | 删除（移入 `.karst/trash/` 而非永久删除？见限制） |
-| `/folders` | GET | 计划（兼容空实现） | 返回 `{"items":[],"has_more":false}`；folders 首版不支持 |
-| `/tags` | GET | 计划 | 从所有笔记 frontmatter 聚合标签：`items:[{id,title}]` |
-| `/resources`、`/revisions`、分享、搜索、设置等 | 任意 | 不实现 | 返回 `404` + `{"error":"not supported"}` |
-| 其他未知路径 | 任意 | 不实现 | 404 |
+| `/ping` | GET | 已实现（M6a） | 无 token；200 `text/plain` 返回 `JoplinClipperServer` |
+| `/notes` | GET | 已实现（M6a） | query `limit`（默认 50，上限 100）：`{"items":[{id,parent_id,title,updated_time,source_url}],"has_more":bool}` |
+| `/notes/:id` | GET | 已实现（M6a） | **flat** note 对象：`{id,parent_id,title,body,source_url,tags,created_time,updated_time,user_created_time,user_updated_time}` |
+| `/notes` | POST | 已实现（M6a） | `{title,body,source_url?,tags?}`；HTML 先清洗转 Markdown，Markdown 直解析；201 `{"id":"<32hex>"}`；成功后调用 `notify_clip_imported` |
+| `/notes/:id` | PUT | 已实现（M6a） | `{title?,body?,source_url?,tags?}` → `SetMeta` + 块差异 `Command` 批次；204 |
+| `/notes/:id` | DELETE | 已实现（M6a） | 调用 `ClipSink::delete_clip`；204（M6b 进 `.karst/trash/`） |
+| `/folders` | GET | 已实现（空兼容） | `{"items":[],"has_more":false}`；folders 首版不支持 |
+| `/tags` | GET | 已实现（M6a） | 聚合所有笔记 frontmatter tags；`{"items":[{"id":"rust","title":"rust"}],"has_more":false}` |
+| `/resources`、`/revisions`、搜索、设置等 | 任意 | 不实现 | 带有效 token 时 404 `{"error":"not supported"}` |
 
-- 所有成功响应为 `{"item": ...}`？——注意 Joplin Data API 的 POST 返回 `{"id": "..."}`（创建），GET 列表返回 `{"items": [...], "has_more": false}`；实现时以 Joplin Clipper 客户端实际发送的请求为准（需要用真实 Web Clipper 扩展对照测试，`待验证`）。
-- 明确不实现完整 Joplin API。支持矩阵随文档版本维护，设置页也展示端口/token/矩阵摘要。
+- 时间字段 `created_time` / `updated_time` / `user_created_time` / `user_updated_time` 均为 **Unix 毫秒**（`i64`）。
+- `GET /notes/:id` 按 Joplin 实际行为返回 flat 对象（不是 `{"item":...}`）；列表才用 `{"items":...}` 包裹。
+- `/tags` 首版以标签名本身作为 `id`（与 `title` 相同）；后续如 Web Clipper 校验格式再改为稳定 32 位 hex。
+- 未知路径 404、已知路径方法不符 405；未知路径也需先通过 token 校验（`/ping` 除外）。
 
-### 12.3 写入路径
+### 12.3 写入路径与 `ClipSink`（M6a/M6b 分层）
 
-- **POST /notes**：构造新 `Document`（id 新生成；title、source_url 入 frontmatter；body 经解析器切成块）→ 在后台用 `karst-editor::DocHandler` 对空文档 apply `InsertBlock`/`SetBlockKind` 批次（或解析后逐块插入）→ `karst-vault::atomic_write` → 写索引（后台）→ 生成 201 响应 → **不阻塞地**入队 AI 整理建议（若 AI 可用）。
-- **PUT /notes/:id**：读取当前 `.md` → 解析 → 构造差异 Command 批次 → apply → 原子写 → 更新索引；若该笔记在 GUI 中打开，GUI 侧以 notify 事件发现磁盘变化并按 §10.5 矩阵处理。
-  - title/source_url 变化：`SetMeta`。
-  - body 变化（**块级 diff 策略，第一版**）：复用 §7.5 的“按序贪心匹配 + 内容哈希（`fnv1a64(kind || text)`）”把请求 body 解析出的新块与当前文档的块对齐——匹配上的块比较文本，不同则生成 `DeleteRange`（整块文本）+ `InsertText`（新文本），kind 不同则 `SetBlockKind`；仅新块有 → `InsertBlock { after, block }`；仅旧块有 → `DeleteBlock`；对齐不上或差异块数超过阈值（如超过旧块数的 50%）→ 退化为**整篇替换**批次（按序 `DeleteBlock` 全部旧块 + `InsertBlock` 全部新块，最终保留 1 个块的不变量），接受 BlockId 全部重新分配。
-  - 该策略与外部编辑重载（§7.5）区分：§7.5 用于“保留 BlockId 的整篇重载”，此处用于“生成可写入/可记录的 Command 批次”。
-- **DELETE /notes/:id**：按 §12.2 限制，建议移入 `.karst/trash/<id>.md`（待确认 D-6），并从索引移除。
-- 剪藏桥请求处理不接触主线程的编辑器状态；对已有笔记的写入若与 GUI 脏编辑冲突，GUI 会收到 notify 变化并按冲突规则提示（§10.5）。
-- “可撤销”：剪藏对已关闭笔记的撤销入口需定义（D-10）。建议：完整保留被替换/删除前的原文本于 `.karst/trash/<id>-<timestamp>.md`，UI Toast 给“恢复”按钮，走命令通道重新写回。
+**依赖边界**：`karst-clipper` 只定义协议/清洗/`ClipSink` trait；不依赖 `karst-editor`/`karst-vault`/`karst-index`/`karst-ui`/`karst-shell`。真实写入由 `karst-app` 在 M6b 实现 `ClipSink` 并注入（装配层允许依赖 clipper）。
+
+`karst-clipper::sink`：
+
+```rust
+pub trait ClipSink: Send + Sync {
+    fn list_clips(&self, limit: Option<usize>) -> Result<Vec<ClipSummary>, ClipError>;
+    fn load_clip(&self, note_id: &NoteId) -> Result<Option<ClipRecord>, ClipError>;
+    fn create_clip(&self, notebook: Option<&str>, frontmatter: Frontmatter, blocks: Vec<Block>) -> Result<NoteId, ClipError>;
+    fn update_clip(&self, note_id: &NoteId, commands: Vec<Command>) -> Result<(), ClipError>;
+    fn delete_clip(&self, note_id: &NoteId) -> Result<(), ClipError>;
+    fn note_exists(&self, note_id: &NoteId) -> Result<bool, ClipError>;
+    fn notify_clip_imported(&self, note_id: &NoteId);
+}
+```
+
+- `ClipRecord`/`ClipSummary`/`ClipError` 位于 `karst-clipper::sink`（Joplin 适配形状；`ClipRecord.blocks` 为 PUT 块差异所需的内部块模型，不输出到 Joplin 响应）。
+- **M6a**：`karst-clipper::mock::MockSink`（内存 `HashMap`）：`create_clip` 为解析器产出的 `BlockId(0)` 块分配唯一单调 ID；`update_clip` 应用 `SetMeta`/`SetRange`/`InsertText`/`SetBlockKind`/`InsertBlock`/`DeleteBlock`；`notify_clip_imported` 记录事件；供 HTTP 集成测试与 curl 验证。
+- **M6b（`karst-app` 的 `ClipSinkImpl`）**：
+  - `create_clip` → writer 新命令 `CreateNoteFromClip { notebook, frontmatter, blocks }`：校验 notebook → 分配 BlockId → 原子写 `.md` → 注册最近写入指纹 → 更新索引 → 写 journal state；失败回滚。
+  - `update_clip` → writer `ApplyClipUpdate { note_id, commands }`：读当前文档 → `DocHandler::apply_batch` → 写盘 → 更新索引；若该笔记在 GUI 有脏编辑，GUI 按 §10.5 冲突条处理。**注意**：clipper 的 PUT 块差异为新增块生成临时单调 BlockId（`max_existing+1`），M6b sink 必须在应用前把它们重映射为应用层 `BlockIdAllocator` 的新 ID，避免与既有索引高水位冲突。
+  - `delete_clip` → writer `DeleteNote`（移入 `.karst/trash/`，清 journal/.state，不删附件）。
+  - `list_clips`/`load_clip`/`note_exists` → vault/index 读取；`notify_clip_imported` → 事件队列（M6 仅 Toast/no-op，M7 作为 AI 排版建议钩子，不阻塞 201）。
+- **POST /notes**：`body` 若是 HTML（保守 `looks_like_html`：去空白后以块级 HTML 标签开头，或出现 ≥2 个不同块级标签；`<span>` 行内、`> 引用`、`a < b`、`<https://...>` 不误判）先用 `karst_markdown::html_to_markdown` 清洗转换，否则按 Markdown 解析；`Frontmatter::new()` 生成 id/时间，title 取请求 title（空则首个 Heading），写入 source_url/tags；`parse_fragment` 产块后调用 `create_clip`，成功后 `notify_clip_imported` 并返回 201。
+- **PUT /notes/:id**：`load_clip` 取当前记录；title/source_url/tags 变化生成 `SetMeta`；body 存在时清洗/解析后按块位置生成差异命令（同位置 kind 变 `SetBlockKind`、text 变 `DeleteRange`+`InsertText`；旧块多 `DeleteBlock`；新块多 `InsertBlock` 临时 ID）；无命令则 204 不调用 sink。
+- **DELETE /notes/:id**：直接 `delete_clip`（不借用 `update_clip`）。
+- **HTML 安全清洗（`karst-markdown::html_to_markdown`，M6a 补齐）**：丢弃 `<script>`/`<style>`/`<noscript>` 内容；跳过 `style="display:none"` / `aria-hidden="true"` 隐藏元素（含嵌套）；链接拒绝 `javascript:`/`vbscript:`/`data:`，图片拒绝 `javascript:`/`vbscript:` 与非 `data:image/` 的 `data:`；事件属性不会输出；实体解码；保留正文/正常链接/本地与 `data:image` 图片。
+- 剪藏桥请求处理不接触主线程编辑器状态。
 
 ### 12.4 与 notify 去重
 
@@ -1099,7 +1123,9 @@ query
 ### 12.5 限制
 
 - 不是完整 Joplin API：仅 `karst-app` 配置的 Vault 笔记映射到 notes；folders 空实现；resources（附件）不支持 → 剪藏带图片的页面时图片不会本地化（`待实现`）。
-- 单实例：端口被占用会禁用剪藏桥并提示，不自动重试更长端口范围。
+- 单实例：端口全部占用时 `ClipperServer::start` 返回 `Err(PortUnavailable)`，由调用方显示 disabled 状态，不自动重试更长端口范围。
+- URL/HTML 清洗为保守子集（不解析 CSS 选择器、不执行脚本、不解析 SVG 内嵌资源）。
+- M6a 仅独立服务 + MockSink + curl/集成测试；GUI 设置页端口/状态展示、真实 writer 写入与 AI 建议入队在 M6b/M7。
 
 ---
 
@@ -1326,10 +1352,11 @@ pub struct DiffHunk {
 | `egui_glow` + `glow` + `glutin`/`glutin-winit` | 默认/唯一发布渲染后端 | 0.37.0 / 0.17.0 / 0.32.3 / 0.5.0 | 无 | 已接入 `karst-shell::renderer`；OpenGL 3.3/ES 3.0，UOS/X11 验证 |
 | `winit` | 窗口/事件循环 | 0.30.13 | 无 | 由 shell 直接持有 ApplicationHandler |
 | `serde` + `serde_json` | 配置/会话/命令日志序列化 | 已锁定 1.0.230 / 1.0.154 | 无 | `SetMeta` 值用 `serde_json::Value` |
-| `tokio` | 后台运行时（剪藏桥/索引/同步/AI 调度） | 已锁定 1.54.2 | async-std（不推荐） | 仅业务/后台；特性最小化（rt-multi-thread, sync, time, macros；按需开启） |
+| `tokio` | 后台运行时（剪藏桥/索引/同步/AI 调度） | 已锁定 1.54.2 | async-std（不推荐） | 仅业务/后台；特性最小化（rt-multi-thread, sync, time, macros；clipper 局部追加 net/io-util） |
 | `pulldown-cmark` | Markdown 块解析（源范围）与行内/表格解析 | 已锁定 0.13.6 | `comrak` | 实际用于 `karst-markdown`（`block`/`serialize`/`inline`/`frontmatter`/`options` 模块）；默认特性关闭，解析开关由 `ParseOptions` 统一映射到 pulldown-cmark `Options` |
 | `rusqlite` | SQLite/FTS5（bundled） | 已锁定 0.37.0 | 无 | 已确认 bundled 含 FTS5、trigram 并接入 `karst-index` |
-| `axum` | 剪藏桥 HTTP（依赖 tokio） | ✗ | 手写 hyper / tiny_http | 确认版本与 tokio 1.54 兼容 |
+| `hyper` + `hyper-util` + `http` + `http-body-util` | 剪藏桥本地 HTTP/1.1 | 1.12.0 / 0.1.21 / 1.5.0 / 0.1.5 | axum（离线缓存无，不引入） | 已接入 `karst-clipper`（M6a）：hyper `server`+`http1`、hyper-util `tokio`（`TokioIo`/`TokioTimer`） |
+| `tracing` + `tracing-subscriber` | 结构化日志 | 0.1.44 / 0.3.23 | `log` | 0.1.45 需要未缓存的 `tracing-attributes 0.1.32`，锁定已缓存 0.1.44；M6a 仅 clipper + `karst-app::logging::init` |
 | `notify` | 文件监听 | 已锁定 8.2.0 | `notify-debouncer-full` 或用其底层自建防抖 | 已接入 `karst-vault`；防抖由自身实现 |
 | `git2` | Git 同步 | ✗ | `gix` | libgit2 编译依赖待确认 |
 | `ort` | ONNX embedding | ✗ | `tract` / `candle` 自带 ONNX 不支持 | 动态库/特性（`download-binaries`?）待确认 |
@@ -1362,7 +1389,7 @@ pub struct DiffHunk {
 | 单元 - editor | `karst-editor` | 每条命令的前置条件/效果/逆；随机命令序列往返 `apply → undo* → 原文档相等`（可用固定种子的自写生成器，无需 proptest）；IME 状态机迁移表逐行测试；快捷键拦截批次；Markdown 解析→序列化往返；BlockId 匹配（重复空段、移动、删改混合） |
 | 单元 - vault | `karst-vault` | 原子写（失败注入：rename 前失败留原文件）、notify 去重矩阵、journal 回放（含尾部半行、state 跳过） |
 | 单元 - index | `karst-index` | 能力探测（FTS5/trigram）、重建幂等、增量更新、混合检索排序基本用例 |
-| 集成 - clipper | `karst-clipper` | 用 axum 自带测试或本地端口：token 403、ping、notes CRUD 子集、未知路径 404；POST 后文件落盘 + 索引可见 |
+| 集成 - clipper | `karst-clipper` | 真实 TcpListener + 模拟客户端（`tests/http.rs`）与 MockSink：ping 免 token、token 403、notes CRUD 子集、flat 单篇、分页、tags/folders、未知路径 404、超限 413、超时；M6a curl 记录见 `M6a-REPORT-2026-12-26.md`；M6b 再验真实落盘/索引 |
 | 集成 - AI | `karst-ai` | 无模型降级、提案解析（坏输出不产生命令）、接受后经 handler 落 journal |
 | 手工验收 | 全应用 | 中文 IME；无托盘环境关闭即退出、重新运行恢复 session；有托盘环境（M8）关闭到托盘进程存活、托盘点击重建 session；Wayland 销毁重建 + token（真机）；Windows 托盘 |
 
@@ -1434,8 +1461,8 @@ pub struct DiffHunk {
 
 | 分类 | 内容 |
 | --- | --- |
-| 已实现 | **M0 + M1 + M2 + M2.5 + M2.6 工程收敛 + M3 前置整改 + M3a（任务列表 + Callout）+ M3b（图片 + 附件）+ M4 核心（高亮/上下标、脚注、链接增强、HTML 粘贴）+ M5 编辑体验（数学/Wikilink/命令面板/导航与跨块选区/鼠标拖选/孤儿清理/AiProposal 类型/轻量语法高亮/脚注跳转）完成**：9 个产品 crate 已实现（`karst-clipper`/`karst-ai`/`karst-sync` 为空壳），另有 `karst-bench` 工具 crate。`karst-core`（类型/命令/frontmatter/哈希/BlockId 匹配/session/BlockKind 能力）；`karst-markdown`（块/行内/表格解析、序列化、`ParseOptions`、`block/rules`/`serialize/rules`、InlineStyle/InlineRunKind/MarkerInfo）；`karst-editor`（`DocumentSession`、`DocHandler`、撤销、布局缓存、输入拦截、IME、块行为策略 `block_policy`）；`karst-editor-egui`（视图/渲染/命中/输入/行编辑模式/渲染分发、图片纹理缓存与占位）；`karst-vault`（原子写、缓冲 journal/.state、notify 去重、SHA-256 附件存储）；`karst-index`（FTS5/trigram/LIKE、重建与对账、BlockId 高水位）；`karst-ui`（Backend、状态机、设计系统/组件/图标、主题、侧边栏、冲突条、自动保存重试、LRU）；`karst-shell`（winit 单窗口、字体、渲染后端、自动保存驱动）；`karst-app`（启动/对账/回放、单写线程、异步打开/保存、notify 消费）。测试 **795 个全绿**（core 52；markdown 54+47；editor 183+5；editor-egui 153；vault 70；index 26；ui 122；shell 28；app 55）；fmt/clippy/test 通过；Git 基线 + `scripts/ci.sh`/GitHub Actions 已建立；基准基线见 `BENCH-BASELINE.md` |
-| 未实现 / 后续 | `karst-clipper`、`karst-ai`、`karst-sync` 为空壳（计划 M6/M7/M9）。任务列表与 Callout 已在 M3a 实现；图片/附件已在 M3b 实现（行内图片位图渲染、GIF/WebP、后台解码留待后续）；高亮/上下标、脚注、引用式链接/自动链接、HTML 粘贴已在 M4 核心实现（脚注点击跳转/`Alt+Left` 返回已补齐）；数学降级、Wikilink 解析/渲染/跳转/补全、命令面板、Home/End/Ctrl+A/Shift+方向键/跨块鼠标拖选/双击选词/跨块复制删除、块级选区高亮、孤儿附件清理、AiProposal 纯类型、轻量代码语法高亮已在 M5 实现；远端图片 opt-in、脚注定义前缀编辑等待后续。编辑器边界：块拖拽、三击选块等未实现（跨块鼠标拖选、双击选词、跨块键盘选区/复制/删除、Shift+方向键、Home/End、Ctrl+A 已实现）；渲染回退（UOS/Deepin 默认 glow + display_handle 注入）已在 M3 前置完成；平台收口（托盘/Wayland token/Windows）在 M8；同步在 M9 |
+| 已实现 | **M0 + M1 + M2 + M2.5 + M2.6 工程收敛 + M3 前置整改 + M3a（任务列表 + Callout）+ M3b（图片 + 附件）+ M4 核心（高亮/上下标、脚注、链接增强、HTML 粘贴）+ M5 编辑体验（数学/Wikilink/命令面板/导航与跨块选区/鼠标拖选/孤儿清理/AiProposal 类型/轻量语法高亮/脚注跳转）完成**：9 个产品 crate 已实现（`karst-clipper`/`karst-ai`/`karst-sync` 为空壳），另有 `karst-bench` 工具 crate。`karst-core`（类型/命令/frontmatter/哈希/BlockId 匹配/session/BlockKind 能力）；`karst-markdown`（块/行内/表格解析、序列化、`ParseOptions`、`block/rules`/`serialize/rules`、InlineStyle/InlineRunKind/MarkerInfo）；`karst-editor`（`DocumentSession`、`DocHandler`、撤销、布局缓存、输入拦截、IME、块行为策略 `block_policy`）；`karst-editor-egui`（视图/渲染/命中/输入/行编辑模式/渲染分发、图片纹理缓存与占位）；`karst-vault`（原子写、缓冲 journal/.state、notify 去重、SHA-256 附件存储）；`karst-index`（FTS5/trigram/LIKE、重建与对账、BlockId 高水位）；`karst-ui`（Backend、状态机、设计系统/组件/图标、主题、侧边栏、冲突条、自动保存重试、LRU）；`karst-shell`（winit 单窗口、字体、渲染后端、自动保存驱动）；`karst-app`（启动/对账/回放、单写线程、异步打开/保存、notify 消费）。测试 **814 个全绿**（core 52；markdown 57+47；editor 183+5；editor-egui 153；vault 70；index 26；ui 122；shell 28；app 58；clipper 7+6）；fmt/clippy/test 通过；Git 基线 + `scripts/ci.sh`/GitHub Actions 已建立；基准基线见 `BENCH-BASELINE.md` |
+| 未实现 / 后续 | `karst-clipper` 已完成 M6a（独立 HTTP 服务/ClipSink/MockSink/HTML 清洗），M6b 接入 app writer 待做；`karst-ai`、`karst-sync` 为空壳（计划 M7/M9）。任务列表与 Callout 已在 M3a 实现；图片/附件已在 M3b 实现（行内图片位图渲染、GIF/WebP、后台解码留待后续）；高亮/上下标、脚注、引用式链接/自动链接、HTML 粘贴已在 M4 核心实现（脚注点击跳转/`Alt+Left` 返回已补齐）；数学降级、Wikilink 解析/渲染/跳转/补全、命令面板、Home/End/Ctrl+A/Shift+方向键/跨块鼠标拖选/双击选词/跨块复制删除、块级选区高亮、孤儿附件清理、AiProposal 纯类型、轻量代码语法高亮已在 M5 实现；远端图片 opt-in、脚注定义前缀编辑等待后续。编辑器边界：块拖拽、三击选块等未实现（跨块鼠标拖选、双击选词、跨块键盘选区/复制/删除、Shift+方向键、Home/End、Ctrl+A 已实现）；渲染回退（UOS/Deepin 默认 glow + display_handle 注入）已在 M3 前置完成；平台收口（托盘/Wayland token/Windows）在 M8；同步在 M9 |
 | 待验证 | 真实窗口/真实 inotify/IME 回归/Wayland/Windows 手工验收（含 UOS/Deepin 上 glow 默认与 Fedora 上 wgpu 路径的真机验证）；剪贴板图片粘贴在 X11/Wayland 真机上的回归；结构化日志待补；`Backend` 方法分组待整理；行内图片位图渲染与远程图片 opt-in 在 M4/后续完成 |
 ---
 

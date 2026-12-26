@@ -23,7 +23,7 @@ pub use block::{
     parse_fragment_with, parse_with,
 };
 pub use frontmatter::split_frontmatter;
-pub use html::html_to_markdown;
+pub use html::{html_to_markdown, looks_like_html};
 pub use inline::{
     InlineImage, InlineRun, InlineRunKind, InlineStyle, MarkerInfo, MarkerSpan, TableAlign,
     TableCell, TableData, inline_display, insert_reveal_markers, parse_inline,

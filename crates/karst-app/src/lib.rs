@@ -7,7 +7,8 @@
 //! - [`App`]：tokio runtime、SQLite 索引、`VaultWatcher` 消费、`open_note`（索引恢复 BlockId）、
 //!   `first_or_create_note_path`、`load_session`/`save_session`、`record_applied`（journal 追加）、
 //!   `save_note_now`（当前路径 + `.state` + 清 journal + 更新索引）、`submit`/`poll_events`；
-//! - 无子命令（`karst show` 已取消，DESIGN §6.5）；日志暂用 `eprintln!`（前缀 `karst-app:`）。
+//! - 无子命令（`karst show` 已取消，DESIGN §6.5）；M6a 起 `--log-level`/`RUST_LOG` 初始化
+//!   `tracing`（关键路径 clipper 启用，其余 `eprintln!` 保留兜底）。
 //!
 //! 依赖：`karst-core`、`karst-editor`、`karst-vault`、`karst-index`、`karst-ui`、`karst-shell`、`tokio`；
 //! 不依赖 `egui`/`winit`/`eframe`；不依赖 `clipper`/`ai`/`sync`（M3+）。
@@ -19,6 +20,7 @@ mod backend;
 pub mod error;
 mod events;
 mod gate;
+pub mod logging;
 pub mod startup;
 mod writer;
 
@@ -32,8 +34,11 @@ pub use error::AppError;
 
 /// 应用入口逻辑（`main.rs` 调用）。
 pub fn run() -> Result<(), AppError> {
-    // 1. 解析 --vault（手写；无子命令）
-    let cli_vault = args::parse_vault_arg(std::env::args())?;
+    // 1. 解析 --vault / --log-level（手写；无子命令），并尽早初始化结构化日志
+    let raw_args: Vec<String> = std::env::args().collect();
+    let cli_vault = args::parse_vault_arg(raw_args.clone())?;
+    let log_level = args::parse_log_level_arg(raw_args)?;
+    logging::init(log_level.as_deref());
     // 2. 定位 Vault（--vault > KARST_VAULT > XDG_DATA_HOME > HOME > 报错）
     let vault_path = karst_vault::resolve_vault_path(cli_vault.as_deref())?;
     // 3. 打开（必要时创建目录结构）

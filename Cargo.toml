@@ -47,6 +47,14 @@ fontdb = { version = "=0.24.0", default-features = false, features = ["std", "fs
 # M2：vault 外部变更监听（M2-D3）、index/app 的异步运行时（M2-D4）
 notify = "=8.2.0"
 tokio = { version = "=1.54.2", default-features = false, features = ["rt-multi-thread", "sync", "time", "macros"] }
+# M6a 剪藏桥 HTTP 服务（本地离线缓存；不引入 axum）
+hyper = "=1.12.0"
+hyper-util = "=0.1.21"
+http = "=1.5.0"
+http-body-util = "=0.1.5"
+# M6a 结构化日志（仅 clipper + logging::init）
+tracing = "=0.1.44"
+tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["fmt", "env-filter", "std"] }
 
 # Release 体积优化：剥离符号、薄 LTO、单 codegen unit、abort 去掉 unwind 表。
 # 仅影响 release 构建；测试/profile 调试可使用单独的 release-with-debug。

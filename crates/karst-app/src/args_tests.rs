@@ -56,3 +56,36 @@ fn other_args_ignored_and_last_vault_wins() {
     .unwrap();
     assert_eq!(parsed, Some(PathBuf::from("/b")));
 }
+
+#[test]
+fn parses_log_level_space_and_equals_forms() {
+    assert_eq!(
+        parse_log_level_arg(args(&["karst", "--log-level", "debug"])).unwrap(),
+        Some("debug".to_owned())
+    );
+    assert_eq!(
+        parse_log_level_arg(args(&["karst", "--log-level=warn"])).unwrap(),
+        Some("warn".to_owned())
+    );
+    assert_eq!(parse_log_level_arg(args(&["karst"])).unwrap(), None);
+    assert_eq!(
+        parse_log_level_arg(args(&["karst", "--log-level", "info", "--log-level=debug"])).unwrap(),
+        Some("debug".to_owned())
+    );
+}
+
+#[test]
+fn missing_or_empty_log_level_is_error() {
+    assert!(matches!(
+        parse_log_level_arg(args(&["karst", "--log-level"])),
+        Err(AppError::Args(_))
+    ));
+    assert!(matches!(
+        parse_log_level_arg(args(&["karst", "--log-level="])),
+        Err(AppError::Args(_))
+    ));
+    assert!(matches!(
+        parse_log_level_arg(args(&["karst", "--log-level", "  "])),
+        Err(AppError::Args(_))
+    ));
+}
