@@ -31,6 +31,10 @@ pub(crate) const CJK_CANDIDATES: &[&str] = &[
     "PingFang SC",
 ];
 
+/// CJK 粗体 fallback 候选（可变字重或自带 Bold 的字体）；用于 strong family。
+pub(crate) const BOLD_CJK_CANDIDATES: &[&str] =
+    &["Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC"];
+
 /// 拉丁比例主字体优先候选（按存在性）；不使用 CJK 字体作为拉丁主字体。
 pub(crate) const PREFERRED_LATIN_CANDIDATES: &[&str] = &[
     "Inter",
@@ -99,6 +103,7 @@ const SANS_KEY: &str = "karst-system-sans";
 const SANS_STRONG_KEY: &str = "karst-system-sans-semibold";
 const MONO_KEY: &str = "karst-system-mono";
 const CJK_KEY: &str = "karst-cjk-fallback";
+const CJK_BOLD_KEY: &str = "karst-cjk-fallback-bold";
 const EMOJI_KEY: &str = "karst-emoji-fallback";
 
 /// 找到一个字体：族名、字体文件字节、TTC 内的 face 索引。
@@ -281,6 +286,8 @@ struct SelectedFonts {
     sans: Option<FoundFont>,
     mono: Option<FoundFont>,
     cjk_fallback: Option<FoundFont>,
+    /// strong family 用的粗体 CJK 回退；没有粗体候选时与 `cjk_fallback` 同 face。
+    cjk_bold: Option<FoundFont>,
     emoji_fallback: Option<FoundFont>,
 }
 
@@ -349,6 +356,12 @@ fn select_fonts_from(
     let cjk_fallback = cjk_override
         .and_then(|value| source.by_override(value))
         .or_else(|| find_font_by_source(source, CJK_CANDIDATES));
+    let cjk_bold = cjk_fallback
+        .as_ref()
+        .filter(|font| BOLD_CJK_CANDIDATES.contains(&font.family.as_str()))
+        .cloned()
+        .or_else(|| find_font_by_source(source, BOLD_CJK_CANDIDATES))
+        .or_else(|| cjk_fallback.clone());
 
     let emoji_fallback = find_font_by_source(source, EMOJI_CANDIDATES).filter(|emoji| {
         !sans.as_ref().is_some_and(|f| f.same_face(emoji))
@@ -360,6 +373,7 @@ fn select_fonts_from(
         sans,
         mono,
         cjk_fallback,
+        cjk_bold,
         emoji_fallback,
     }
 }
@@ -400,14 +414,19 @@ fn build_definitions_from_selected(selected: &SelectedFonts) -> FontDefinitions 
     // 主字体与 CJK 回退分别建立数据；同一字体文件用 Arc 共享字节，不重复读字体文件。
     if let Some(sans) = &selected.sans {
         insert_font(&mut definitions, SANS_KEY, sans, 400.0);
-        insert_font(&mut definitions, SANS_STRONG_KEY, sans, 600.0);
+        insert_font(&mut definitions, SANS_STRONG_KEY, sans, 700.0);
     }
     if let Some(mono) = &selected.mono {
         insert_font(&mut definitions, MONO_KEY, mono, 400.0);
     }
     if let Some(cjk) = &selected.cjk_fallback {
-        // 只插入一份 CJK FontData：Proportional / Monospace / Strong 共享同一个 key 与字节。
+        // 常规 CJK fallback：Proportional / Monospace / strong 回退链共享同一份字节。
         insert_font(&mut definitions, CJK_KEY, cjk, 400.0);
+    }
+    if let Some(cjk_bold) = &selected.cjk_bold {
+        // 独立粗体 CJK fallback：仅 strong family 使用；无粗体候选时与常规字体同 face，
+        // 两个 FontData 共享同一 Arc<Vec<u8>>，不会重复读取文件。
+        insert_font(&mut definitions, CJK_BOLD_KEY, cjk_bold, 700.0);
     }
     if let Some(emoji) = &selected.emoji_fallback {
         insert_font(&mut definitions, EMOJI_KEY, emoji, 400.0);
@@ -434,7 +453,9 @@ fn build_definitions_from_selected(selected: &SelectedFonts) -> FontDefinitions 
     if selected.emoji_fallback.is_some() {
         strong.push(EMOJI_KEY);
     }
-    if selected.cjk_fallback.is_some() {
+    if selected.cjk_bold.is_some() {
+        strong.push(CJK_BOLD_KEY);
+    } else if selected.cjk_fallback.is_some() {
         strong.push(CJK_KEY);
     }
     let proportional_fallback = definitions
@@ -503,6 +524,7 @@ fn describe_fonts(selected: &SelectedFonts) -> String {
         part("proportional", &selected.sans),
         part("monospace", &selected.mono),
         part("cjk_fallback", &selected.cjk_fallback),
+        part("cjk_bold", &selected.cjk_bold),
         part("emoji", &selected.emoji_fallback),
     ]
     .join(", ")

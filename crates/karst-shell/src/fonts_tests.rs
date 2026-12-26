@@ -212,7 +212,7 @@ fn strong_family_uses_semibold_and_cjk_before_defaults() {
                 .coords
                 .as_ref()
                 .iter()
-                .any(|(_, w)| *w == 600.0)
+                .any(|(_, w)| *w == 700.0)
         );
     }
 
@@ -238,7 +238,12 @@ fn strong_family_uses_semibold_and_cjk_before_defaults() {
         }
         let strong = &definitions.families[&FontFamily::Name(STRONG_FONT_FAMILY.into())];
         assert_eq!(strong.first().map(String::as_str), Some(SANS_STRONG_KEY));
-        assert!(strong.iter().any(|key| key == CJK_KEY));
+        assert!(
+            strong
+                .iter()
+                .any(|key| key == CJK_BOLD_KEY || key == CJK_KEY),
+            "strong family 应包含粗体 CJK fallback: {strong:?}"
+        );
     }
 }
 
@@ -317,8 +322,13 @@ fn cjk_fallback_is_inserted_once_and_reused_by_both_families() {
         .keys()
         .filter(|key| key.starts_with("karst-cjk"))
         .collect();
-    assert_eq!(cjk_keys.len(), 1, "CJK 字体只应插入一份: {cjk_keys:?}");
+    assert_eq!(
+        cjk_keys.len(),
+        2,
+        "CJK 常规与粗体各一份 FontData: {cjk_keys:?}"
+    );
     assert!(definitions.font_data.contains_key(CJK_KEY));
+    assert!(definitions.font_data.contains_key(CJK_BOLD_KEY));
     for family in [
         FontFamily::Proportional,
         FontFamily::Monospace,
@@ -326,7 +336,7 @@ fn cjk_fallback_is_inserted_once_and_reused_by_both_families() {
     ] {
         let keys = &definitions.families[&family];
         assert!(
-            keys.iter().any(|key| key == CJK_KEY),
+            keys.iter().any(|key| key == CJK_KEY || key == CJK_BOLD_KEY),
             "{family:?} 应复用同一 CJK fallback: {keys:?}"
         );
     }
@@ -352,6 +362,7 @@ fn font_summary_includes_selected_families_and_sizes() {
         sans: Some(mock_font("Noto Sans", 700 * 1024)),
         mono: Some(mock_font("Noto Sans Mono", 600 * 1024)),
         cjk_fallback: Some(mock_font("WenQuanYi Micro Hei", 4 * 1024 * 1024)),
+        cjk_bold: Some(mock_font("Noto Sans CJK SC", 32 * 1024 * 1024)),
         emoji_fallback: None,
     };
     let summary = describe_fonts(&selected);
@@ -377,5 +388,39 @@ fn mono_pairs_with_matching_proportional_family_for_baseline_alignment() {
         selected.mono.as_ref().unwrap().family,
         "Noto Sans Mono",
         "应优先使用与正文同族的等宽字体以对齐行内代码基线"
+    );
+}
+
+#[test]
+fn bold_cjk_fallback_uses_bold_capable_candidate_only_in_strong_family() {
+    let source = MockSource::new(&[
+        ("Noto Sans", 700),
+        ("Noto Sans Mono", 600),
+        ("WenQuanYi Micro Hei", 4_900_000),
+        ("Noto Sans CJK SC", 32_000_000),
+    ]);
+    let selected = select_fonts_from(&source, &DefaultFamilies::default(), None);
+    assert_eq!(
+        selected.cjk_fallback.as_ref().unwrap().family,
+        "WenQuanYi Micro Hei"
+    );
+    assert_eq!(
+        selected.cjk_bold.as_ref().unwrap().family,
+        "Noto Sans CJK SC",
+        "strong family 应使用可变字重 CJK 字体作为粗体回退"
+    );
+    let definitions = build_definitions_from_selected(&selected);
+    assert!(definitions.font_data.contains_key(CJK_KEY));
+    assert!(definitions.font_data.contains_key(CJK_BOLD_KEY));
+    let proportional = &definitions.families[&FontFamily::Proportional];
+    assert!(proportional.iter().any(|key| key == CJK_KEY));
+    assert!(
+        !proportional.iter().any(|key| key == CJK_BOLD_KEY),
+        "常规正文不应加载粗体 CJK fallback"
+    );
+    let strong = &definitions.families[&FontFamily::Name(STRONG_FONT_FAMILY.into())];
+    assert!(
+        strong.iter().any(|key| key == CJK_BOLD_KEY),
+        "strong family 应优先粗体 CJK fallback: {strong:?}"
     );
 }
