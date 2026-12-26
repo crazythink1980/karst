@@ -53,5 +53,6 @@ cargo bench --offline -p karst-bench --bench baseline
 - [Markdown 编辑器规范](docs/MARKDOWN-EDITOR-SPEC.md)
 - [Markdown 扩展清单](docs/MARKDOWN-EXTENSIONS.md)
 - [性能基线](docs/BENCH-BASELINE.md)
+- [内存、CPU 与空闲开销工程规约](docs/PERFORMANCE-GUIDELINES.md)
 
 历史 M2/M2.5 评审与验收报告保存在 [docs/archive/](docs/archive/)。

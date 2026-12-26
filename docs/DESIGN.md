@@ -1256,6 +1256,8 @@ pub struct DiffHunk {
 
 ### 14.7 缓存与内存边界（2026-12-26）
 
+> 性能/内存/事件循环的强制规则、测量方法与评审清单见 [PERFORMANCE-GUIDELINES.md](PERFORMANCE-GUIDELINES.md)。
+
 - `NOTE_CACHE_CAPACITY = 2`：最近文档缓存保留 `EditorView` 的文档/undo/滚动位置，移入缓存前调用 `clear_visual_caches()` 释放 `MemoryLayoutCache` 行盒、`rendered_paints`、`image_cache` 与布局宽度环境键。
 - `UndoStack` 默认深度 256，并设 8MB 命令文本粗估预算（`DEFAULT_UNDO_BYTES`）；超限从最旧记录淘汰，始终保留最新一条。
 - 图片纹理：`ImageCache` 默认最多 32 项、约 64MB RGBA8 像素预算（16M 像素），按最近使用时间做 LRU；被驱逐后滚回重新加载，缺失/远程占位也计入条目上限。

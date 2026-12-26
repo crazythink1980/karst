@@ -11,6 +11,7 @@
 | [PROJECT-REVIEW-2026-12.md](PROJECT-REVIEW-2026-12.md) | 2026-12 初次整体评审（历史基线，保留发现与整改记录） | 已归档性质，不再更新 |
 | [ROADMAP.md](ROADMAP.md) | 当前里程碑计划与验收标准（2026-12-25 复审版：新增 M5.5 UI 补全，M6/M7 含剪藏与 AI 排版建议；取代旧文档中的 M3–M6 排期） | 里程碑调整时 |
 | [BENCH-BASELINE.md](BENCH-BASELINE.md) | 性能基线（4 个场景）与回归对比方法 | 每次基准运行后 |
+| [PERFORMANCE-GUIDELINES.md](PERFORMANCE-GUIDELINES.md) | 内存、CPU、字体、缓存、重绘/IME 与 notify 的工程规约、测量方法和评审清单 | 性能/缓存/事件循环约定变更时 |
 | [DESIGN-UI.md](DESIGN-UI.md) | UI 设计规范：token、组件、主题、行内揭示 | UI 规范变更时 |
 | [MARKDOWN-EDITOR-SPEC.md](MARKDOWN-EDITOR-SPEC.md) | Markdown 语法矩阵、交互与渲染规范 | 接入新语法前 |
 | [MARKDOWN-EXTENSIONS.md](MARKDOWN-EXTENSIONS.md) | Markdown 扩展结构清单与 `ParseOptions` 支持矩阵 | 新增/调整扩展时 |
@@ -44,5 +45,5 @@
 
 1. 架构/契约变化更新 `DESIGN.md`；产品阶段变化更新 `ROADMAP.md`。
 2. 新 Markdown 语法按 `MARKDOWN-EXTENSIONS.md` 的清单实现，并同步更新支持矩阵与 `MARKDOWN-EDITOR-SPEC.md` 的语法矩阵。
-3. 每次大阶段结束更新 `PROJECT-REVIEW-2026-12.md`（或新建对应日期评审），避免结论漂移；每接入一个语法后重跑基准并更新 `BENCH-BASELINE.md`。
+3. 每次大阶段结束更新 `PROJECT-REVIEW-2026-12.md`（或新建对应日期评审），避免结论漂移；每接入一个语法后重跑基准并更新 `BENCH-BASELINE.md`；内存/CPU/事件循环规则变更时更新 `PERFORMANCE-GUIDELINES.md`。
 4. 历史报告归档到 `archive/`，不在活跃文档中累计过期状态；归档文件顶部标注“历史归档”提示。
