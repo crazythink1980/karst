@@ -15,6 +15,7 @@ pub mod frontmatter;
 pub mod html;
 pub mod inline;
 pub mod options;
+pub mod paste;
 pub mod serialize;
 
 pub use block::{
@@ -30,4 +31,7 @@ pub use inline::{
     parse_table_with, reveal_marker_runs, reveal_run_at,
 };
 pub use options::ParseOptions;
+pub use paste::{
+    is_single_fenced_block, looks_like_markdown_document, unwrap_outer_markdown_fence,
+};
 pub use serialize::{list_item_numbers, serialize as serialize_markdown, serialize_body};

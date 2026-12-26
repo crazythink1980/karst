@@ -4445,3 +4445,23 @@ fn offscreen_blocks_release_render_paints_but_keep_total_height() {
         "视口内块应保留布局"
     );
 }
+
+#[test]
+fn paste_guidelines_document_into_empty_paragraph_keeps_markdown_blocks() {
+    let doc = include_str!("../../../../docs/PERFORMANCE-GUIDELINES.md");
+    let mut v = view(vec![para(1, "")]);
+    assert!(v.paste_text(doc));
+    let kinds: Vec<String> = v
+        .document()
+        .blocks
+        .iter()
+        .take(12)
+        .map(|b| format!("{:?}", b.kind))
+        .collect();
+    eprintln!("first blocks: {kinds:?}");
+    assert!(
+        matches!(v.document().blocks[0].kind, BlockKind::Heading(1)),
+        "first={:?}",
+        v.document().blocks[0]
+    );
+}

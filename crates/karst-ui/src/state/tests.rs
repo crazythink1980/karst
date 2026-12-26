@@ -2643,6 +2643,53 @@ fn clipboard_image_paste_event_stores_attachment_and_inserts_image_block() {
 }
 
 #[test]
+fn html_paste_prefers_plain_markdown_over_code_wrapper() {
+    let backend = Arc::new(MockBackend::new());
+    {
+        let mut inner = backend.lock();
+        inner.vault_root = Some(PathBuf::from("/vault"));
+        inner.session = Some(SessionState {
+            active_note_path: Some(PathBuf::from("/vault/notes/a.md")),
+            ..SessionState::default()
+        });
+        inner.open = Some(Box::new(|_path: &Path| {
+            Ok((sample_doc(""), BlockIdAllocator::new(5)))
+        }));
+    }
+    let backend_trait: Arc<dyn Backend> = backend.clone();
+    let mut state = init(&backend_trait, host());
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        render(ctx, &backend_trait, &mut state);
+    });
+    out.drop_without_applying_deltas();
+    let plain = "# 标题\n\n## 小节\n\n- 项\n";
+    let html = "<pre><code># 标题<br><br>## 小节<br><br>- 项</code></pre>";
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![egui::Event::Paste(plain.to_owned())],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| {
+            state.apply_html_paste(ctx, html);
+            let text = ctx.input(|input| {
+                input.events.iter().find_map(|event| match event {
+                    egui::Event::Paste(text) => Some(text.clone()),
+                    _ => None,
+                })
+            });
+            assert_eq!(
+                text.as_deref(),
+                Some(plain),
+                "HTML 仅用代码块包裹 Markdown 文档时，应保留纯文本 Markdown"
+            );
+        },
+    );
+    out.drop_without_applying_deltas();
+}
+
+#[test]
 fn html_paste_replaces_paste_event_with_markdown() {
     let backend = Arc::new(MockBackend::new());
     {

@@ -371,15 +371,36 @@ impl UiState {
     }
 
     /// 把当前帧的 `Event::Paste` 文本替换为 HTML 转换后的 Markdown（供测试直接调用）。
+    ///
+    /// 文件预览/代码查看器的 HTML 剪贴板常把整篇内容包在 `<pre><code>` 中；若转换结果
+    /// 只是一个代码围栏，而纯文本本身已经是 Markdown 文档，则保留纯文本，避免整篇被
+    /// 粘贴成一个代码块。
     pub(crate) fn apply_html_paste(&mut self, ctx: &Context, html: &str) {
         let converted = karst_markdown::html_to_markdown(html);
         if converted.trim().is_empty() {
             return;
         }
+        let plain = ctx.input(|input| {
+            input.events.iter().find_map(|event| match event {
+                egui::Event::Paste(text) => Some(text.clone()),
+                _ => None,
+            })
+        });
+        let replacement = match plain.as_deref() {
+            // 只要 HTML 转换结果以代码围栏开头（整篇或首段被文件预览/代码查看器包成
+            // <pre><code>），而纯文本已经是 Markdown 文档，就优先使用纯文本。
+            Some(plain)
+                if converted.trim_start().starts_with("```")
+                    && karst_markdown::looks_like_markdown_document(plain) =>
+            {
+                plain.to_owned()
+            }
+            _ => converted,
+        };
         ctx.input_mut(|input| {
             for event in &mut input.events {
                 if let egui::Event::Paste(text) = event {
-                    *text = converted.clone();
+                    *text = replacement.clone();
                 }
             }
         });
