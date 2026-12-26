@@ -8,6 +8,14 @@ use std::fmt;
 
 use karst_core::{Block, Frontmatter, NoteId};
 
+/// 剪藏文件夹（笔记本）项（`GET /folders`）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClipFolder {
+    pub id: String,
+    pub title: String,
+    pub parent_id: Option<String>,
+}
+
 /// `GET /notes` 列表项。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClipSummary {
@@ -84,6 +92,9 @@ impl std::error::Error for ClipError {}
 /// 所有方法同步（与 `karst-ui::Backend` 一致）；HTTP handler 直接调用或可用
 /// `tokio::task::spawn_blocking` 包装。
 pub trait ClipSink: Send + Sync {
+    /// 列出可用剪藏文件夹（Karst 笔记本）；首版为扁平列表（parent_id 恒为 None）。
+    fn list_folders(&self) -> Result<Vec<ClipFolder>, ClipError>;
+
     /// 按 `updated_time` 降序列出笔记；`limit=Some(n)` 最多返回 n 项。
     fn list_clips(&self, limit: Option<usize>) -> Result<Vec<ClipSummary>, ClipError>;
 

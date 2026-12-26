@@ -32,6 +32,8 @@ pub const MAX_PORT: u16 = 41194;
 pub const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 const DEFAULT_LIMIT: usize = 50;
 const MAX_LIMIT: usize = 100;
+/// 虚拟“未分类”文件夹 id：对应 Karst 根目录笔记（`notebook=None`）。
+pub const UNFILED_FOLDER_ID: &str = "__karst_unfiled__";
 
 #[derive(Clone, Copy)]
 struct Timeouts {
@@ -404,7 +406,7 @@ async fn route(
     }
     if path == "/folders" {
         return if *method == Method::GET {
-            json_response(StatusCode::OK, json!({"items": [], "has_more": false}))
+            handle_folders(sink.as_ref())
         } else {
             method_not_allowed()
         };
@@ -426,6 +428,8 @@ struct CreateRequest {
     body_is_html: bool,
     source_url: Option<String>,
     tags: Vec<String>,
+    /// 目标笔记本名；`None` 表示根目录“未分类”。
+    parent_id: Option<String>,
 }
 
 fn normalize_tag_string(raw: &str) -> Vec<String> {
@@ -488,12 +492,27 @@ fn parse_create_request(value: &Value) -> Result<CreateRequest, String> {
         Some(_) => return Err("source_url must be a string".to_owned()),
     };
     let tags = parse_tags_value(object.get("tags"))?;
+    let parent_id = match object.get("parent_id") {
+        Some(Value::String(raw)) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || trimmed == UNFILED_FOLDER_ID {
+                None
+            } else {
+                Some(trimmed.to_owned())
+            }
+        }
+        Some(Value::Null) | None => None,
+        Some(_) => {
+            return Err("parent_id must be a string or null".to_owned());
+        }
+    };
     Ok(CreateRequest {
         title,
         body,
         body_is_html,
         source_url,
         tags,
+        parent_id,
     })
 }
 
@@ -540,7 +559,7 @@ async fn handle_create(
         .and_then(source_host)
         .map(str::to_owned)
         .unwrap_or_else(|| "-".to_owned());
-    let note_id = match sink.create_clip(None, frontmatter, blocks) {
+    let note_id = match sink.create_clip(request.parent_id.as_deref(), frontmatter, blocks) {
         Ok(note_id) => note_id,
         Err(err) => return clip_error_response(err),
     };
@@ -720,6 +739,24 @@ fn handle_delete(raw_id: &str, sink: &dyn ClipSink) -> Response<Full<Bytes>> {
         Ok(()) => empty_response(StatusCode::NO_CONTENT),
         Err(err) => clip_error_response(err),
     }
+}
+
+fn handle_folders(sink: &dyn ClipSink) -> Response<Full<Bytes>> {
+    let folders = match sink.list_folders() {
+        Ok(folders) => folders,
+        Err(err) => return clip_error_response(err),
+    };
+    let items: Vec<Value> = folders
+        .iter()
+        .map(|folder| {
+            json!({
+                "id": folder.id,
+                "title": folder.title,
+                "parent_id": folder.parent_id.clone().unwrap_or_default(),
+            })
+        })
+        .collect();
+    json_response(StatusCode::OK, json!({"items": items, "has_more": false}))
 }
 
 fn handle_tags(sink: &dyn ClipSink) -> Response<Full<Bytes>> {

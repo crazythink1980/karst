@@ -18,6 +18,6 @@ pub mod sink;
 pub use mock::MockSink;
 pub use server::{
     ClipperConfig, ClipperHandle, ClipperServer, ClipperStatus, DEFAULT_PORT, MAX_BODY_BYTES,
-    MAX_PORT,
+    MAX_PORT, UNFILED_FOLDER_ID,
 };
-pub use sink::{ClipError, ClipRecord, ClipSink, ClipSummary};
+pub use sink::{ClipError, ClipFolder, ClipRecord, ClipSink, ClipSummary};

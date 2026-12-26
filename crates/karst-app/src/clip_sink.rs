@@ -5,7 +5,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use karst_clipper::{ClipError, ClipRecord, ClipSink, ClipSummary};
+use karst_clipper::{ClipError, ClipFolder, ClipRecord, ClipSink, ClipSummary, UNFILED_FOLDER_ID};
 use karst_core::{Block, Frontmatter, NoteId, unix_millis_from_datetime};
 use karst_index::IndexDb;
 use karst_ui::BackendEvent;
@@ -41,6 +41,13 @@ impl ClipSinkImpl {
         }
     }
 
+    fn notebook_for_path(&self, path: &std::path::Path) -> Option<String> {
+        let relative = path.strip_prefix(self.vault.notes_dir()).ok()?;
+        let mut components = relative.components();
+        let first = components.next()?.as_os_str().to_str()?;
+        components.next().is_some().then(|| first.to_owned())
+    }
+
     fn push_event(&self, event: BackendEvent) {
         self.events.lock().expect("events 锁可用").push(event);
         if let Ok(waker) = self.waker.lock()
@@ -54,6 +61,8 @@ impl ClipSinkImpl {
 fn map_writer_error(err: String) -> ClipError {
     if err == CLIP_CONFLICT_ERROR {
         ClipError::Conflict("note has unsaved edits".to_owned())
+    } else if err.contains("找不到笔记本") || err.contains("笔记本名称") {
+        ClipError::InvalidInput(err)
     } else if err.contains("找不到笔记：") || err.contains("找不到笔记:") {
         ClipError::NotFound
     } else if err.contains("笔记文件已存在") || err.contains("笔记") && err.contains("已存在")
@@ -65,6 +74,24 @@ fn map_writer_error(err: String) -> ClipError {
 }
 
 impl ClipSink for ClipSinkImpl {
+    fn list_folders(&self) -> Result<Vec<ClipFolder>, ClipError> {
+        let mut folders = vec![ClipFolder {
+            id: UNFILED_FOLDER_ID.to_owned(),
+            title: "未分类".to_owned(),
+            parent_id: None,
+        }];
+        let notebooks = self
+            .vault
+            .list_notebooks()
+            .map_err(|e| ClipError::Storage(e.to_string()))?;
+        folders.extend(notebooks.into_iter().map(|notebook| ClipFolder {
+            id: notebook.name.clone(),
+            title: notebook.name,
+            parent_id: None,
+        }));
+        Ok(folders)
+    }
+
     fn list_clips(&self, limit: Option<usize>) -> Result<Vec<ClipSummary>, ClipError> {
         let mut notes = self
             .vault
@@ -83,7 +110,7 @@ impl ClipSink for ClipSinkImpl {
             out.push(ClipSummary {
                 id: note.id,
                 title: note.title,
-                parent_id: None,
+                parent_id: note.notebook,
                 updated_time: unix_millis_from_datetime(&note.updated),
                 source_url,
             });
@@ -119,7 +146,7 @@ impl ClipSink for ClipSinkImpl {
             updated_time: updated,
             user_created_time: created,
             user_updated_time: updated,
-            parent_id: None,
+            parent_id: self.notebook_for_path(&path),
         }))
     }
 

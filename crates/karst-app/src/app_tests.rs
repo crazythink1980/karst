@@ -1203,7 +1203,7 @@ fn clip_sink_create_validates_notebook_and_empty_blocks() {
     let err = sink
         .create_clip(Some("不存在的笔记本"), fm.clone(), blocks.clone())
         .unwrap_err();
-    assert!(matches!(err, ClipError::Storage(_)), "err={err:?}");
+    assert!(matches!(err, ClipError::InvalidInput(_)), "err={err:?}");
     assert!(app.vault().note_path_for_id(&id).unwrap().is_none());
 
     let id2 = sink.create_clip(None, fm.clone(), Vec::new()).unwrap();
@@ -1496,6 +1496,7 @@ fn http_request(port: u16, method: &str, path: &str, body: &str) -> (u16, String
 fn clip_http_end_to_end_with_app_auto_start() {
     let tmp = TempDir::new("app-clip-e2e");
     let vault = Vault::open(tmp.path().join("vault")).unwrap();
+    vault.create_notebook("工作", "folder").unwrap();
     let mut config = karst_vault::AppConfig::default();
     config.clipper.enabled = true;
     config.clipper.token = "test-token".to_owned();
@@ -1509,12 +1510,33 @@ fn clip_http_end_to_end_with_app_auto_start() {
     let port = status.port.unwrap();
     let token = app.clipper_token().unwrap();
 
-    // POST /notes（HTML 清洗 + 落盘 + 索引 + ClipImported）
+    // GET /folders：包含根目录“未分类”和真实笔记本
+    let (code, body) = http_request(
+        port,
+        "GET",
+        &format!("/folders?as_tree=1&token={token}"),
+        "",
+    );
+    assert_eq!(code, 200, "body={body}");
+    let value: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let items = value["items"].as_array().unwrap();
+    assert!(
+        items
+            .iter()
+            .any(|item| item["id"] == "__karst_unfiled__" && item["title"] == "未分类")
+    );
+    assert!(
+        items
+            .iter()
+            .any(|item| item["id"] == "工作" && item["title"] == "工作")
+    );
+
+    // POST /notes（HTML 清洗 + 落盘到指定笔记本 + 索引 + ClipImported）
     let (code, body) = http_request(
         port,
         "POST",
         &format!("/notes?token={token}"),
-        r##"{"title":"Web Clip","body":"<h1>Clip Heading</h1><p>Hello <strong>bold</strong></p><script>alert(1)</script><div style=\"display:none\">hidden</div>","source_url":"https://example.com/page","tags":["clip"]}"##,
+        r##"{"title":"Web Clip","body":"<h1>Clip Heading</h1><p>Hello <strong>bold</strong></p><script>alert(1)</script><div style=\"display:none\">hidden</div>","source_url":"https://example.com/page","tags":["clip"],"parent_id":"工作"}"##,
     );
     assert_eq!(code, 201, "body={body}");
     let created: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -1526,8 +1548,17 @@ fn clip_http_end_to_end_with_app_auto_start() {
         .find(|note| note.id == id)
         .expect("剪藏笔记应出现在笔记列表");
     assert_eq!(summary.title, "Web Clip");
+    assert_eq!(summary.notebook.as_deref(), Some("工作"));
     let path = app.vault().note_path_for_id(&id).unwrap().unwrap();
     assert!(path.is_file(), "剪藏应落盘");
+    assert_eq!(
+        path.parent()
+            .and_then(|parent| parent.file_name())
+            .and_then(|name| name.to_str()),
+        Some("工作"),
+        "剪藏笔记应落在 notes/工作/ 下: {}",
+        path.display()
+    );
     let (fm, blocks) = app.vault().read_note(&path).unwrap();
     assert_eq!(fm.title, "Web Clip");
     assert_eq!(fm.source_url.as_deref(), Some("https://example.com/page"));
@@ -1567,6 +1598,7 @@ fn clip_http_end_to_end_with_app_auto_start() {
     assert_eq!(note["id"], id.as_str());
     assert_eq!(note["title"], "Web Clip");
     assert_eq!(note["source_url"], "https://example.com/page");
+    assert_eq!(note["parent_id"], "工作");
     assert!(note["created_time"].as_i64().unwrap() > 0);
 
     // PUT 更新：BlockId 复用 + 主动通知 UI

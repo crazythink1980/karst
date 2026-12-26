@@ -8,17 +8,19 @@ use karst_core::{
     unix_millis_from_datetime,
 };
 
-use crate::sink::{ClipError, ClipRecord, ClipSink, ClipSummary};
+use crate::sink::{ClipError, ClipFolder, ClipRecord, ClipSink, ClipSummary};
 
 struct StoredClip {
     frontmatter: Frontmatter,
     blocks: Vec<Block>,
+    notebook: Option<String>,
 }
 
 #[derive(Default)]
 struct MockState {
     clips: HashMap<NoteId, StoredClip>,
     imported: Vec<NoteId>,
+    folders: Vec<ClipFolder>,
 }
 
 /// 内存剪藏 sink（线程安全）。`Arc<MockSink>` 可交给 `ClipperServer` 并同时供测试检查。
@@ -51,6 +53,11 @@ impl MockSink {
             .map(|clip| (clip.frontmatter.clone(), clip.blocks.clone()))
     }
 
+    /// 配置 mock 的文件夹列表（供测试 `/folders` 与 `parent_id` 路由）。
+    pub fn set_folders(&self, folders: Vec<ClipFolder>) {
+        self.inner.lock().expect("mock sink 锁可用").folders = folders;
+    }
+
     pub fn len(&self) -> usize {
         self.inner.lock().expect("mock sink 锁可用").clips.len()
     }
@@ -63,7 +70,7 @@ impl MockSink {
         ClipSummary {
             id: clip.frontmatter.id.clone(),
             title: clip.frontmatter.title.clone(),
-            parent_id: None,
+            parent_id: clip.notebook.clone(),
             updated_time: unix_millis_from_datetime(&clip.frontmatter.updated),
             source_url: clip.frontmatter.source_url.clone(),
         }
@@ -82,12 +89,16 @@ impl MockSink {
             updated_time: updated_ms,
             user_created_time: created_ms,
             user_updated_time: updated_ms,
-            parent_id: None,
+            parent_id: clip.notebook.clone(),
         }
     }
 }
 
 impl ClipSink for MockSink {
+    fn list_folders(&self) -> Result<Vec<ClipFolder>, ClipError> {
+        Ok(self.inner.lock().expect("mock sink 锁可用").folders.clone())
+    }
+
     fn list_clips(&self, limit: Option<usize>) -> Result<Vec<ClipSummary>, ClipError> {
         let state = self.inner.lock().expect("mock sink 锁可用");
         let mut summaries: Vec<ClipSummary> = state.clips.values().map(Self::summary).collect();
@@ -109,7 +120,7 @@ impl ClipSink for MockSink {
 
     fn create_clip(
         &self,
-        _notebook: Option<&str>,
+        notebook: Option<&str>,
         frontmatter: Frontmatter,
         blocks: Vec<Block>,
     ) -> Result<NoteId, ClipError> {
@@ -125,6 +136,7 @@ impl ClipSink for MockSink {
             StoredClip {
                 frontmatter,
                 blocks,
+                notebook: notebook.map(str::to_owned),
             },
         );
         Ok(id)

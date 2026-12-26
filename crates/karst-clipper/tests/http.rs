@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use karst_core::serde_json;
 
-use karst_clipper::{ClipperConfig, ClipperHandle, ClipperServer, MockSink};
+use karst_clipper::{
+    ClipFolder, ClipSink, ClipperConfig, ClipperHandle, ClipperServer, MockSink, UNFILED_FOLDER_ID,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
@@ -403,5 +405,72 @@ async fn web_clipper_extension_auth_handshake_and_body_html_payload() {
         "body={body}"
     );
     assert!(!body.contains("alert"), "脚本应清洗: {body}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn folders_list_and_parent_id_routes_to_notebook() {
+    let server = TestServer::start().await;
+    let port = server.handle.port;
+    server.sink.set_folders(vec![
+        ClipFolder {
+            id: UNFILED_FOLDER_ID.to_owned(),
+            title: "未分类".to_owned(),
+            parent_id: None,
+        },
+        ClipFolder {
+            id: "Work".to_owned(),
+            title: "Work".to_owned(),
+            parent_id: None,
+        },
+    ]);
+
+    let folders = request(
+        port,
+        "GET",
+        &format!("/folders?as_tree=1&token={TOKEN}"),
+        None,
+    )
+    .await;
+    assert_eq!(folders.status, 200, "body={}", folders.body);
+    let value: serde_json::Value = serde_json::from_str(&folders.body).unwrap();
+    assert_eq!(
+        value["items"],
+        serde_json::json!([
+            {"id": UNFILED_FOLDER_ID, "title": "未分类", "parent_id": ""},
+            {"id": "Work", "title": "Work", "parent_id": ""}
+        ])
+    );
+    assert_eq!(value["has_more"], false);
+
+    let created = request(
+        port,
+        "POST",
+        &format!("/notes?token={TOKEN}"),
+        Some(r#"{"title":"In Work","body_html":"<p>hi</p>","parent_id":"Work","tags":""}"#),
+    )
+    .await;
+    assert_eq!(created.status, 201, "body={}", created.body);
+    let value: serde_json::Value = serde_json::from_str(&created.body).unwrap();
+    let id = karst_core::NoteId::parse(value["id"].as_str().unwrap()).unwrap();
+    let record = server.sink.load_clip(&id).unwrap().unwrap();
+    assert_eq!(record.parent_id.as_deref(), Some("Work"));
+
+    let root = request(
+        port,
+        "POST",
+        &format!("/notes?token={TOKEN}"),
+        Some(&format!(
+            r#"{{"title":"Root note","body":"root","parent_id":"{UNFILED_FOLDER_ID}"}}"#
+        )),
+    )
+    .await;
+    assert_eq!(root.status, 201, "body={}", root.body);
+    let value: serde_json::Value = serde_json::from_str(&root.body).unwrap();
+    let root_id = karst_core::NoteId::parse(value["id"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        server.sink.load_clip(&root_id).unwrap().unwrap().parent_id,
+        None
+    );
     server.stop().await;
 }
