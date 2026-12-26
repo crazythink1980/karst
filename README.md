@@ -54,6 +54,7 @@ cargo bench --offline -p karst-bench --bench baseline
 从 [docs/README.md](docs/README.md) 开始阅读：
 
 - [设计文档](docs/DESIGN.md) — 架构、数据模型、命令模型、持久化与里程碑契约
+- [M5.5 与近期优化报告（2026-12-26）](docs/M5.5-REPORT-2026-12-26.md) — M5.5 完成项、性能/体积/字体/粘贴修复、验证结果与 M6 前置事项
 - [项目复审（2026-12-25）](docs/PROJECT-REVIEW-2026-12-25.md) — 最新整体评审：UI 补全、剪藏+AI 排版建议与里程碑调整
 - [项目评审（2026-12）](docs/PROJECT-REVIEW-2026-12.md) — 初次评审与历史整改记录
 - [路线图](docs/ROADMAP.md) — 新的里程碑计划
