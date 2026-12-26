@@ -8,6 +8,7 @@ use karst_core::serde_json::{self, json};
 use crate::backend::{Backend, UiError};
 
 use super::UiState;
+use super::format::derive_document_title;
 use super::persistence::save_current_note;
 
 impl UiState {
@@ -135,7 +136,20 @@ impl UiState {
         }
         self.close_all_modals();
         let meta = self.editor.document().meta.clone();
-        self.properties_title = meta.title;
+        self.properties_title = if meta.title.trim().is_empty() {
+            let derived = derive_document_title(self.editor.document());
+            if derived.is_empty() {
+                self.note_list
+                    .iter()
+                    .find(|note| Some(&note.path) == self.current_note_path.as_ref())
+                    .map(|note| note.title.clone())
+                    .unwrap_or_default()
+            } else {
+                derived
+            }
+        } else {
+            meta.title
+        };
         self.properties_tags = meta.tags;
         self.properties_tag_input.clear();
         self.properties_source_url = meta.source_url.unwrap_or_default();

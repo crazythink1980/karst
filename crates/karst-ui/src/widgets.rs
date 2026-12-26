@@ -577,43 +577,84 @@ pub fn section_separator(ui: &mut Ui, tokens: &DesignTokens) {
     ui.add_space(12.0);
 }
 
-/// 设置行：左侧固定 label 列，右侧控件。
+/// 模态表单统一列宽：标签列 120px，列间距 16px。
+pub const FORM_LABEL_WIDTH: f32 = 120.0;
+pub const FORM_LABEL_GAP: f32 = 16.0;
+const FORM_ROW_HEIGHT: f32 = 24.0;
+
+fn setting_row_inner<R>(
+    ui: &mut Ui,
+    tokens: &DesignTokens,
+    label: &str,
+    top_aligned: bool,
+    add_control: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let add = |ui: &mut Ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.allocate_ui_with_layout(
+            vec2(FORM_LABEL_WIDTH, FORM_ROW_HEIGHT),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.set_min_width(FORM_LABEL_WIDTH);
+                ui.label(
+                    RichText::new(label)
+                        .size(13.0)
+                        .color(tokens.colors.text_secondary),
+                );
+            },
+        );
+        ui.add_space(FORM_LABEL_GAP);
+        add_control(ui)
+    };
+    let result = if top_aligned {
+        ui.horizontal_top(add).inner
+    } else {
+        ui.horizontal(add).inner
+    };
+    ui.add_space(4.0);
+    result
+}
+
+/// 只读值/文本控件：按 TextEdit 的左右内边距缩进，使文本与输入框内文字左对齐。
+pub fn form_value<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let indent = ui.spacing().button_padding.x;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(indent);
+        add(ui)
+    })
+    .inner
+}
+
+/// 设置行：左侧固定 120px 标签列、右侧控件，默认按行高垂直居中。
 pub fn setting_row<R>(
     ui: &mut Ui,
     tokens: &DesignTokens,
     label: &str,
     add_control: impl FnOnce(&mut Ui) -> R,
 ) -> R {
-    let result = ui
-        .horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(
-                vec2(120.0, 28.0),
-                Layout::left_to_right(Align::Center),
-                |ui| {
-                    ui.set_min_width(120.0);
-                    ui.label(
-                        RichText::new(label)
-                            .size(13.0)
-                            .color(tokens.colors.text_secondary),
-                    );
-                },
-            );
-            ui.add_space(16.0);
-            add_control(ui)
-        })
-        .inner;
-    ui.add_space(4.0);
-    result
+    setting_row_inner(ui, tokens, label, false, add_control)
+}
+
+/// 多行控件（标签 chips 等）使用顶对齐，标签与控件首行对齐。
+pub fn setting_row_top<R>(
+    ui: &mut Ui,
+    tokens: &DesignTokens,
+    label: &str,
+    add_control: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    setting_row_inner(ui, tokens, label, true, add_control)
 }
 
 /// 快捷键行：左列固定 120px 键帽，右列说明。
 pub fn kbd_row(ui: &mut Ui, tokens: &DesignTokens, key: &str, description: &str) {
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
         ui.allocate_ui_with_layout(
-            vec2(120.0, 24.0),
+            vec2(FORM_LABEL_WIDTH, 24.0),
             Layout::left_to_right(Align::Center),
             |ui| {
-                ui.set_min_width(120.0);
+                ui.set_min_width(FORM_LABEL_WIDTH);
                 Frame::NONE
                     .fill(tokens.colors.bg_hover)
                     .stroke(Stroke::new(1.0, tokens.colors.border))
@@ -629,7 +670,7 @@ pub fn kbd_row(ui: &mut Ui, tokens: &DesignTokens, key: &str, description: &str)
                     });
             },
         );
-        ui.add_space(16.0);
+        ui.add_space(FORM_LABEL_GAP);
         ui.label(
             RichText::new(description)
                 .size(13.0)

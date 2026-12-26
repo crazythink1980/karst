@@ -4589,3 +4589,160 @@ fn modal_close_button_still_closes_settings() {
     }
     assert!(!state.settings_open, "点击标题栏关闭按钮应关闭设置窗口");
 }
+
+#[test]
+fn properties_dialog_uses_derived_title_and_aligns_form_values() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    assert_eq!(state.editor.document().meta.title, "");
+    state.open_note_properties();
+    assert_eq!(
+        state.properties_title, "a.md",
+        "frontmatter title 为空时应显示与侧栏一致的正文派生标题"
+    );
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+    for _ in 0..3 {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, &mut state),
+        );
+        out.drop_without_applying_deltas();
+    }
+    let out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    fn collect_text(shape: &egui::Shape, out: &mut Vec<(String, Pos2)>) {
+        match shape {
+            egui::Shape::Text(text) => out.push((text.galley.text().to_owned(), text.pos)),
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    collect_text(shape, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut texts = Vec::new();
+    for clipped in &out.shapes {
+        collect_text(&clipped.shape, &mut texts);
+    }
+    out.drop_without_applying_deltas();
+    let x_of = |target: &str| {
+        texts
+            .iter()
+            .find(|(text, _)| text == target)
+            .map(|(_, pos)| pos.x)
+            .unwrap_or_else(|| panic!("应渲染 {target}"))
+    };
+    let label_x = x_of("标题");
+    for label in ["来源 URL", "创建时间", "更新时间"] {
+        assert!(
+            (x_of(label) - label_x).abs() < 0.5,
+            "标签列应统一左对齐: {label} x={} title_x={label_x}",
+            x_of(label)
+        );
+    }
+    let value_x = x_of("https://...");
+    let readonly_x = texts
+        .iter()
+        .find(|(text, _)| text.starts_with("2026-"))
+        .map(|(_, pos)| pos.x)
+        .expect("应渲染创建/更新时间");
+    assert!(
+        (value_x - readonly_x).abs() < 0.5,
+        "输入框文字与只读值应左对齐: input_x={value_x} readonly_x={readonly_x}"
+    );
+}
+
+#[test]
+fn properties_modal_can_edit_title_and_save_via_ui() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.open_note_properties();
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+    for _ in 0..3 {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, &mut state),
+        );
+        out.drop_without_applying_deltas();
+    }
+    assert!(!state.properties_needs_focus);
+    let out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            events: vec![egui::Event::Text(" 新标题".to_owned())],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert!(
+        state.properties_title.contains("新标题"),
+        "属性弹窗标题输入框应可编辑: {:?}",
+        state.properties_title
+    );
+    let out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    fn walk(shape: &egui::Shape) -> Option<Pos2> {
+        match shape {
+            egui::Shape::Text(text) if text.galley.text() == "保存属性" => Some(text.pos),
+            egui::Shape::Vec(shapes) => shapes.iter().find_map(walk),
+            _ => None,
+        }
+    }
+    let save_pos = out
+        .shapes
+        .iter()
+        .find_map(|clipped| walk(&clipped.shape))
+        .expect("应渲染保存属性按钮");
+    out.drop_without_applying_deltas();
+    let click = save_pos + Vec2::new(10.0, 8.0);
+    for pressed in [true, false] {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![
+                    egui::Event::PointerMoved(click),
+                    egui::Event::PointerButton {
+                        pos: click,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                focused: true,
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, &mut state),
+        );
+        out.drop_without_applying_deltas();
+    }
+    let meta = &state.editor.document().meta;
+    assert!(
+        meta.title.contains("新标题"),
+        "点击保存属性应写回 frontmatter title: {:?}",
+        meta.title
+    );
+    assert!(!state.properties_open, "保存后应关闭属性弹窗");
+}

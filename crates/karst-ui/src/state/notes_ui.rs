@@ -60,7 +60,7 @@ pub(crate) fn render_note_properties(ctx: &Context, state: &mut UiState) {
                 }
             });
             ui.add_space(12.0);
-            widgets::setting_row(ui, &tokens, "标签", |ui| {
+            widgets::setting_row_top(ui, &tokens, "标签", |ui| {
                 ui.vertical(|ui| {
                     widgets::tag_chips_editor(
                         ui,
@@ -84,29 +84,35 @@ pub(crate) fn render_note_properties(ctx: &Context, state: &mut UiState) {
             widgets::section_title(ui, &tokens, "只读信息");
             ui.add_space(6.0);
             widgets::setting_row(ui, &tokens, "创建时间", |ui| {
-                ui.label(
-                    egui::RichText::new(&created)
-                        .size(13.0)
-                        .color(tokens.colors.text_tertiary),
-                )
-                .on_hover_text(created_iso);
-            });
-            widgets::setting_row(ui, &tokens, "更新时间", |ui| {
-                ui.label(
-                    egui::RichText::new(&updated)
-                        .size(13.0)
-                        .color(tokens.colors.text_tertiary),
-                )
-                .on_hover_text(updated_iso);
-            });
-            for (key, value) in &extra {
-                widgets::setting_row(ui, &tokens, key, |ui| {
+                widgets::form_value(ui, |ui| {
                     ui.label(
-                        egui::RichText::new(value)
+                        egui::RichText::new(&created)
                             .size(13.0)
                             .color(tokens.colors.text_tertiary),
                     )
-                    .on_hover_text(value);
+                    .on_hover_text(created_iso);
+                });
+            });
+            widgets::setting_row(ui, &tokens, "更新时间", |ui| {
+                widgets::form_value(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new(&updated)
+                            .size(13.0)
+                            .color(tokens.colors.text_tertiary),
+                    )
+                    .on_hover_text(updated_iso);
+                });
+            });
+            for (key, value) in &extra {
+                widgets::setting_row(ui, &tokens, key, |ui| {
+                    widgets::form_value(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(value)
+                                .size(13.0)
+                                .color(tokens.colors.text_tertiary),
+                        )
+                        .on_hover_text(value);
+                    });
                 });
             }
         },
@@ -264,26 +270,7 @@ fn settings_field<R>(
     label: &str,
     add_control: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
-    let result = ui
-        .horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(
-                egui::vec2(96.0, 30.0),
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    ui.set_min_width(96.0);
-                    ui.label(
-                        egui::RichText::new(label)
-                            .size(13.0)
-                            .color(tokens.colors.text_secondary),
-                    );
-                },
-            );
-            ui.add_space(12.0);
-            add_control(ui)
-        })
-        .inner;
-    ui.add_space(8.0);
-    result
+    widgets::setting_row(ui, tokens, label, add_control)
 }
 
 fn theme_segment(
@@ -470,14 +457,16 @@ pub(crate) fn render_settings(ctx: &Context, backend: &Arc<dyn Backend>, state: 
                                             SettingsSection::General => {
                                                 settings_card(ui, &tokens, "笔记与存储", None, |ui| {
                                                     settings_field(ui, &tokens, "笔记数量", |ui| {
-                                                        ui.label(
-                                                            egui::RichText::new(format!(
-                                                                "{} 篇",
-                                                                state.note_list.len()
-                                                            ))
-                                                            .size(13.0)
-                                                            .color(tokens.colors.text_primary),
-                                                        );
+                                                        widgets::form_value(ui, |ui| {
+                                                            ui.label(
+                                                                egui::RichText::new(format!(
+                                                                    "{} 篇",
+                                                                    state.note_list.len()
+                                                                ))
+                                                                .size(13.0)
+                                                                .color(tokens.colors.text_primary),
+                                                            );
+                                                        });
                                                     });
                                                     if let Some(root) = state.vault_root.as_ref() {
                                                         settings_field(ui, &tokens, "存储目录", |ui| {
@@ -488,13 +477,15 @@ pub(crate) fn render_settings(ctx: &Context, backend: &Arc<dyn Backend>, state: 
                                                                 egui::FontId::proportional(12.5),
                                                                 320.0,
                                                             );
-                                                            ui.label(
-                                                                egui::RichText::new(shown)
-                                                                    .monospace()
-                                                                    .size(12.5)
-                                                                    .color(tokens.colors.text_primary),
-                                                            )
-                                                            .on_hover_text(full);
+                                                            widgets::form_value(ui, |ui| {
+                                                                ui.label(
+                                                                    egui::RichText::new(shown)
+                                                                        .monospace()
+                                                                        .size(12.5)
+                                                                        .color(tokens.colors.text_primary),
+                                                                )
+                                                                .on_hover_text(full);
+                                                            });
                                                         });
                                                     }
                                                     settings_field(ui, &tokens, "垃圾箱", |ui| {
@@ -541,32 +532,36 @@ pub(crate) fn render_settings(ctx: &Context, backend: &Arc<dyn Backend>, state: 
                                                     Some("M6 即将支持"),
                                                     |ui| {
                                                         settings_field(ui, &tokens, "端口", |ui| {
-                                                            ui.label(
-                                                                egui::RichText::new("尚未配置")
-                                                                    .size(13.0)
-                                                                    .color(tokens.colors.text_tertiary),
-                                                            );
-                                                        });
-                                                        settings_field(ui, &tokens, "Token", |ui| {
-                                                            ui.horizontal(|ui| {
+                                                            widgets::form_value(ui, |ui| {
                                                                 ui.label(
                                                                     egui::RichText::new("尚未配置")
                                                                         .size(13.0)
                                                                         .color(tokens.colors.text_tertiary),
                                                                 );
-                                                                ui.add_enabled(
-                                                                    false,
-                                                                    egui::Button::new(
-                                                                        egui::RichText::new("复制")
+                                                            });
+                                                        });
+                                                        settings_field(ui, &tokens, "Token", |ui| {
+                                                            widgets::form_value(ui, |ui| {
+                                                                ui.horizontal(|ui| {
+                                                                    ui.label(
+                                                                        egui::RichText::new("尚未配置")
+                                                                            .size(13.0)
                                                                             .color(tokens.colors.text_tertiary),
-                                                                    )
-                                                                    .fill(egui::Color32::TRANSPARENT)
-                                                                    .stroke(egui::Stroke::new(
-                                                                        1.0,
-                                                                        tokens.colors.border,
-                                                                    ))
-                                                                    .corner_radius(tokens.radius.sm),
-                                                                );
+                                                                    );
+                                                                    ui.add_enabled(
+                                                                        false,
+                                                                        egui::Button::new(
+                                                                            egui::RichText::new("复制")
+                                                                                .color(tokens.colors.text_tertiary),
+                                                                        )
+                                                                        .fill(egui::Color32::TRANSPARENT)
+                                                                        .stroke(egui::Stroke::new(
+                                                                            1.0,
+                                                                            tokens.colors.border,
+                                                                        ))
+                                                                        .corner_radius(tokens.radius.sm),
+                                                                    );
+                                                                });
                                                             });
                                                         });
                                                     },
