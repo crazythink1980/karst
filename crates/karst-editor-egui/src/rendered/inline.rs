@@ -53,7 +53,8 @@ pub(crate) fn format_for(
         format.italics = true;
     }
     if run.has_style(InlineStyle::CODE) {
-        format.font_id = FontId::monospace(base_size * 0.95);
+        // 行内代码与正文使用同一字号，避免与相邻英文文本的字高/基线视觉不齐。
+        format.font_id = FontId::monospace(base_size);
     }
     if run.has_style(InlineStyle::LINK) {
         // 下划线由渲染层按行统一自绘（避免中英文 fallback 字形底线高度不一致）。

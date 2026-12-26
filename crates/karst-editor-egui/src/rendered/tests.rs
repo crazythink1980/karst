@@ -377,6 +377,14 @@ mod palette_tests {
         assert_eq!(bold_format.font_id.family, strong_family);
         assert_eq!(heading_format.font_id.family, strong_family);
         assert_eq!(code_format.font_id.family, FontFamily::Monospace);
+        assert_eq!(
+            code_format.font_id.size, 15.0,
+            "行内代码应与正文使用同一字号，避免英文高度不齐"
+        );
+        assert_eq!(
+            code_format.line_height, normal_format.line_height,
+            "行内代码与正文应共享行高"
+        );
     }
 }
 

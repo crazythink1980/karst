@@ -17,6 +17,8 @@
 ### 1.1 字体
 
 - 比例主字体和等宽主字体必须优先选择小体积拉丁字体，**不得**把 CJK 字体作为 proportional/monospace 主字体。
+- 等宽主字体优先与比例主字体同族的 mono 配对（`Noto Sans` ↔ `Noto Sans Mono`、`Adwaita Sans` ↔ `Adwaita Mono`、`Liberation Sans` ↔ `Liberation Mono`、`DejaVu Sans` ↔ `DejaVu Sans Mono`）；同族字体的 ascent/descent 一致，行内代码与正文基线才能对齐。无配对时再按拉丁等宽候选（JetBrains Mono、DejaVu Sans Mono、Liberation Mono、Noto Sans Mono）查找。
+- 行内代码使用与正文相同的字号与 `line_height`，仅切换等宽 family；不得通过缩小字号（如 0.95×）导致英文高度/基线与正文不齐。
 - CJK 字体只作为 fallback 加载**一份**；同一个 `FontData`（同一个 `Arc<Vec<u8>>`/key）同时注入 Proportional、Monospace 和 strong family。
 - CJK fallback 选择顺序必须小体积优先：
   `WenQuanYi Micro Hei` → `WenQuanYi Zen Hei` → `Droid Sans Fallback` → `Noto Sans CJK SC` → `Noto Sans SC` → `Source Han Sans SC` → `Microsoft YaHei` → `PingFang SC`。
@@ -25,7 +27,7 @@
 - 启动时必须输出实际选中的字体日志，至少包含：`proportional`、`monospace`、`cjk_fallback`、`emoji` 的族名与文件大小。格式参考：
 
 ```text
-karst-shell: proportional=Noto Sans (0.68MB, index=0), monospace=Liberation Mono (0.30MB, index=0), cjk_fallback=WenQuanYi Micro Hei (4.94MB, index=0), emoji=Noto Emoji (0.85MB, index=0)
+karst-shell: proportional=Noto Sans (0.68MB, index=0), monospace=Noto Sans Mono (0.54MB, index=0), cjk_fallback=WenQuanYi Micro Hei (4.94MB, index=0), emoji=Noto Emoji (0.85MB, index=0)
 ```
 
 - 字体选择逻辑必须与真实 `fontdb` 解耦，允许通过 mock `FontSource` 测试候选顺序、覆盖、复用与去重，不依赖机器上实际安装了哪些字体。
@@ -225,7 +227,7 @@ default_depth_is_bounded_and_undo_respects_byte_budget
 ### 7.1 当前默认值（2026-12-26）
 
 - 字体：拉丁 proportional 优先 `Inter / Noto Sans / DejaVu Sans / Liberation Sans / Cantarell / Adwaita Sans`；拉丁 monospace 优先 `JetBrains Mono / DejaVu Sans Mono / Liberation Mono / Noto Sans Mono / Adwaita Mono`；CJK fallback 文泉驿优先，其次 Droid，再次 Noto。
-- 本机实测日志：`proportional=Noto Sans (0.68MB)`、`monospace=Liberation Mono (0.30MB)`、`cjk_fallback=WenQuanYi Micro Hei (4.94MB)`、`emoji=Noto Emoji (0.85MB)`。
+- 本机实测日志：`proportional=Noto Sans (0.68MB)`、`monospace=Noto Sans Mono (0.54MB)`（与正文同族配对，行内代码/正文基线一致）、`cjk_fallback=WenQuanYi Micro Hei (4.94MB)`、`emoji=Noto Emoji (0.85MB)`。
 - note cache：2；undo：256 条 / 8MB；图片缓存：32 项 / 约 64MB RGBA8 像素预算；离屏渲染缓存：视口 ±2 块。
 
 ### 7.2 2026-12-26 空闲 CPU 事件复盘

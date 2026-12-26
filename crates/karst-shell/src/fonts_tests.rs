@@ -361,3 +361,21 @@ fn font_summary_includes_selected_families_and_sizes() {
     assert!(summary.contains("MB"));
     assert!(summary.contains("emoji=egui-default"));
 }
+
+#[test]
+fn mono_pairs_with_matching_proportional_family_for_baseline_alignment() {
+    let source = MockSource::new(&[
+        ("Noto Sans", 700),
+        ("Noto Sans Mono", 600),
+        ("Liberation Mono", 500),
+        ("Liberation Sans", 500),
+    ]);
+    let preferred = DefaultFamilies::default();
+    let selected = select_fonts_from(&source, &preferred, None);
+    assert_eq!(selected.sans.as_ref().unwrap().family, "Noto Sans");
+    assert_eq!(
+        selected.mono.as_ref().unwrap().family,
+        "Noto Sans Mono",
+        "应优先使用与正文同族的等宽字体以对齐行内代码基线"
+    );
+}

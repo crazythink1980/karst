@@ -574,7 +574,8 @@ impl EditorView {
         // 多行 Markdown 粘贴：解析成块，用一次批次替换当前块前后文并插入这些块。
         // 这样大段粘贴只克隆一次 DocHandler / 写一条 journal，且标题/列表/代码块
         // 等会按 Markdown 结构出现，而不是成为一大段纯文本。
-        let parsed = parse_fragment(text);
+        let normalized = normalize_pasted_markdown(text);
+        let parsed = parse_fragment(&normalized);
         if parsed.is_empty() {
             changed |= self.apply_text_at_cursor(text);
             return changed;
@@ -706,6 +707,61 @@ impl EditorView {
         changed |= self.apply_and_report(commands);
         changed
     }
+}
+
+/// 从文件查看器复制 Markdown 文档时，剪贴板可能被额外包了一层无语言/`language`
+/// 占位信息的代码围栏；如果围栏内部明显是一篇 Markdown 文档，粘贴时拆掉外层围栏，
+/// 让标题/列表/表格等按 Markdown 结构解析，而不是整篇变成一个代码块。
+fn unwrap_pasted_outer_markdown_fence(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    let mut lines = trimmed.lines();
+    let first = lines.next()?;
+    let info = first.strip_prefix("```")?.trim();
+    if !matches!(info, "" | "language") {
+        return None;
+    }
+    let lines: Vec<&str> = trimmed.lines().collect();
+    let last_nonempty = lines.iter().rposition(|line| !line.trim().is_empty())?;
+    if last_nonempty == 0 || lines[last_nonempty].trim() != "```" {
+        return None;
+    }
+    let body = lines[1..last_nonempty].join("\n");
+    if !looks_like_markdown_document(&body) {
+        return None;
+    }
+    Some(body)
+}
+
+fn looks_like_markdown_document(body: &str) -> bool {
+    let mut has_h1 = false;
+    let mut has_structure = false;
+    let mut has_blank_line = false;
+    for line in body.lines() {
+        let line = line.trim_start();
+        if line.is_empty() {
+            has_blank_line = true;
+            continue;
+        }
+        if line.starts_with("# ") {
+            has_h1 = true;
+        }
+        if line.starts_with("## ")
+            || line.starts_with("- ")
+            || line.starts_with("* ")
+            || line.starts_with("> ")
+            || line.starts_with('|')
+            || line.starts_with("1. ")
+            || line.contains("**")
+            || line.contains('`')
+        {
+            has_structure = true;
+        }
+    }
+    has_h1 && has_blank_line && has_structure
+}
+
+fn normalize_pasted_markdown(text: &str) -> String {
+    unwrap_pasted_outer_markdown_fence(text).unwrap_or_else(|| text.to_owned())
 }
 
 fn block_needs_trailing_paragraph(kind: &BlockKind) -> bool {

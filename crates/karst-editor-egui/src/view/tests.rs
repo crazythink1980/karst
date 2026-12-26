@@ -965,6 +965,47 @@ fn caret_x_uses_galley_positions() {
 }
 
 #[test]
+fn markdown_paste_unwraps_outer_placeholder_fence_for_markdown_document() {
+    let mut v = view(vec![para(1, "")]);
+    let pasted = "```\n# 内存\n\n## 1. 强制规则\n\n- a\n- b\n```";
+    assert!(v.paste_text(pasted));
+    let kinds: Vec<BlockKind> = v
+        .document()
+        .blocks
+        .iter()
+        .map(|block| block.kind.clone())
+        .collect();
+    assert_eq!(
+        kinds[0],
+        BlockKind::Heading(1),
+        "应拆掉外层占位围栏: {kinds:?}"
+    );
+    assert!(kinds.contains(&BlockKind::Heading(2)));
+    assert!(
+        !kinds
+            .iter()
+            .any(|kind| matches!(kind, BlockKind::CodeBlock { .. }))
+    );
+    assert_eq!(v.document().blocks[0].text, "内存");
+}
+
+#[test]
+fn markdown_paste_keeps_real_code_fence() {
+    let mut v = view(vec![para(1, "")]);
+    let pasted = "```rust\n# comment\n\nfn x() {}\n```";
+    assert!(v.paste_text(pasted));
+    // 代码块位于文件末尾时按既有策略追加一个可编辑空段落。
+    assert_eq!(v.document().blocks.len(), 2);
+    assert_eq!(
+        v.document().blocks[0].kind,
+        BlockKind::CodeBlock {
+            lang: Some("rust".to_owned())
+        }
+    );
+    assert_eq!(v.document().blocks[1].kind, BlockKind::Paragraph);
+}
+
+#[test]
 fn markdown_paste_parses_blocks_in_one_journal_batch() {
     let mut v = view(vec![para(1, "")]);
     let changed = v.paste_text("# Title\n\n- a\n- b\n\n```rust\nfn x() {}\n```");

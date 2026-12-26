@@ -230,3 +230,21 @@ fn display_math_parses_as_math_block() {
     let blocks = parse_fragment_with("$$\nx\n$$\n", &options);
     assert_eq!(blocks[0].kind, BlockKind::Paragraph);
 }
+
+#[test]
+fn performance_guidelines_markdown_starts_with_heading_not_code() {
+    let doc = include_str!("../../../../docs/PERFORMANCE-GUIDELINES.md");
+    let blocks = parse_fragment(doc);
+    assert!(
+        matches!(blocks[0].kind, BlockKind::Heading(1)),
+        "规约文档首块应为 H1，而不是代码块: {:?}",
+        blocks[0]
+    );
+    assert_eq!(blocks[0].text, "内存、CPU 与空闲开销工程规约");
+    assert!(
+        !blocks
+            .iter()
+            .any(|block| matches!(&block.kind, BlockKind::CodeBlock { lang } if lang.as_deref() == Some("language"))),
+        "文档中不应出现 language 代码块"
+    );
+}

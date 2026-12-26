@@ -305,6 +305,19 @@ fn find_latin_font(source: &impl FontSource, candidates: &[&str]) -> Option<Foun
     })
 }
 
+/// 比例主字体的同族等宽配对：相同字体设计通常有相同 ascent/descent，
+/// 行内代码与正文混排时基线不会错位（例如 Noto Sans ↔ Noto Sans Mono）。
+fn mono_counterpart(family: &str) -> Option<&'static str> {
+    match family {
+        "Noto Sans" => Some("Noto Sans Mono"),
+        "Noto Sans CJK SC" => Some("Noto Sans Mono CJK SC"),
+        "DejaVu Sans" => Some("DejaVu Sans Mono"),
+        "Liberation Sans" => Some("Liberation Mono"),
+        "Adwaita Sans" => Some("Adwaita Mono"),
+        _ => None,
+    }
+}
+
 fn select_fonts_from(
     source: &impl FontSource,
     preferred: &DefaultFamilies,
@@ -319,7 +332,11 @@ fn select_fonts_from(
                 .and_then(|family| source.by_family(family))
         })
         .or_else(|| find_latin_font(source, SYSTEM_SANS_CANDIDATES));
-    let mono = find_latin_font(source, PREFERRED_MONO_CANDIDATES)
+    let mono = sans
+        .as_ref()
+        .and_then(|sans| mono_counterpart(&sans.family))
+        .and_then(|family| find_latin_font(source, &[family]))
+        .or_else(|| find_latin_font(source, PREFERRED_MONO_CANDIDATES))
         .or_else(|| {
             preferred
                 .monospace

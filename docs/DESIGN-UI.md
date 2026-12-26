@@ -75,7 +75,7 @@
 
 ### 3.3 字体
 
-- **UI 字体**：proportional 优先 `Inter` / `Noto Sans` / `DejaVu Sans` / `Liberation Sans` / `Cantarell` / `Adwaita Sans`；monospace 优先 `JetBrains Mono` / `DejaVu Sans Mono` / `Liberation Mono` / `Noto Sans Mono` / `Adwaita Mono`。proportional/monospace 均不使用 CJK 字体作为主字体。
+- **UI 字体**：proportional 优先 `Inter` / `Noto Sans` / `DejaVu Sans` / `Liberation Sans` / `Cantarell` / `Adwaita Sans`；monospace 优先与比例主字体同族配对（`Noto Sans` ↔ `Noto Sans Mono` 等），无配对时再按 `JetBrains Mono` / `DejaVu Sans Mono` / `Liberation Mono` / `Noto Sans Mono` / `Adwaita Mono`。proportional/monospace 均不使用 CJK 字体作为主字体。行内代码与正文同字号、同行高，仅切换等宽 family，避免英文高度/基线不齐。
 - **CJK fallback**：`WenQuanYi Micro Hei` → `WenQuanYi Zen Hei` → `Droid Sans Fallback` → `Noto Sans CJK SC` → …；`KARST_CJK_FONT` 可指定 family 或字体路径；只加载一份 CJK `FontData`，供 proportional/monospace/strong 共用。
 - **正文大小**：`15px`；行高 `1.65`。
 - **标题缩放**：H1 `1.9×`（28.5px）、H2 `1.4×`（21px）、H3 `1.17×`（17.55px）、H4 `1.07×`、H5/H6 `1.0×`；标题上留白 12px（叠加前块 12px 段间距 ≈ 24px），段间距 12px，列表项间距 4px，列表 marker 列宽 24px。
