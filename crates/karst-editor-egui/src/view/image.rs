@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use egui::{
     Color32, ColorImage, Context, Painter, Pos2, Rect, TextureHandle, TextureOptions, Vec2,
 };
+use image::GenericImageView;
 use karst_core::{Block, BlockKind};
 use karst_editor::{BlockLayout, Style};
 use karst_markdown::{InlineRunKind, parse_inline};
@@ -216,6 +217,43 @@ fn fit_texture_dimensions(width: u32, height: u32) -> (u32, u32) {
     (target_width, target_height)
 }
 
+fn resize_to_rgba(
+    decoded: image::DynamicImage,
+    target_width: u32,
+    target_height: u32,
+) -> image::RgbaImage {
+    let (width, height) = decoded.dimensions();
+    if target_width == width && target_height == height {
+        return decoded.into_rgba8();
+    }
+    match decoded {
+        image::DynamicImage::ImageRgb8(rgb) => {
+            let resized = image::imageops::resize(
+                &rgb,
+                target_width,
+                target_height,
+                image::imageops::FilterType::Triangle,
+            );
+            image::DynamicImage::ImageRgb8(resized).into_rgba8()
+        }
+        image::DynamicImage::ImageRgba8(rgba) => image::imageops::resize(
+            &rgba,
+            target_width,
+            target_height,
+            image::imageops::FilterType::Triangle,
+        ),
+        other => {
+            let rgba = other.into_rgba8();
+            image::imageops::resize(
+                &rgba,
+                target_width,
+                target_height,
+                image::imageops::FilterType::Triangle,
+            )
+        }
+    }
+}
+
 fn load_image(path: &Path, url: &str, ctx: &Context) -> ImageState {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
@@ -227,25 +265,13 @@ fn load_image(path: &Path, url: &str, ctx: &Context) -> ImageState {
     };
     // 压缩字节不再需要；提前释放，避免和高分辨率 RGBA 同时驻留。
     drop(bytes);
-    // into_rgba8 在源已是 RGBA8 时直接移动；比 to_rgba8 少一次整图克隆。
-    let rgba = decoded.into_rgba8();
-    let (width, height) = rgba.dimensions();
+    let (width, height) = decoded.dimensions();
     if width == 0 || height == 0 {
         return ImageState::Failed;
     }
     let (target_width, target_height) = fit_texture_dimensions(width, height);
-    let rgba = if target_width != width || target_height != height {
-        let resized = image::imageops::resize(
-            &rgba,
-            target_width,
-            target_height,
-            image::imageops::FilterType::Triangle,
-        );
-        drop(rgba);
-        resized
-    } else {
-        rgba
-    };
+    // 降采样前先按源通道格式缩放，避免常见 RGB PNG 先扩成整张 RGBA 再缩小。
+    let rgba = resize_to_rgba(decoded, target_width, target_height);
     let color_image = ColorImage::from_rgba_unmultiplied(
         [target_width as usize, target_height as usize],
         rgba.as_raw(),

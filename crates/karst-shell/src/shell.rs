@@ -63,6 +63,21 @@ pub(crate) fn should_request_redraw_for_event(event: &WindowEvent, response_repa
     response_repaint && !matches!(event, WindowEvent::RedrawRequested)
 }
 
+/// Linux glibc 会保留已释放的中等大小堆块，导致图片解码后 VmRSS 长期偏高。
+/// 大纹理上传完成后把空闲堆页归还给系统；其它平台/分配器为空操作。
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn trim_allocator_after_large_upload() {
+    unsafe extern "C" {
+        fn malloc_trim(pad: usize) -> i32;
+    }
+    unsafe {
+        let _ = malloc_trim(0);
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn trim_allocator_after_large_upload() {}
+
 /// 事件循环持有者。
 pub struct Shell {
     egui_ctx: egui::Context,
@@ -141,6 +156,11 @@ impl Shell {
         // 否则 TexturesDelta 在 Drop 时 debug panic）
         let primitives = egui_ctx.tessellate(full_output.shapes, pixels_per_point);
         let mut textures_delta = full_output.textures_delta;
+        let large_texture_upload = textures_delta
+            .set
+            .values()
+            .flatten()
+            .any(|delta| delta.image.width() * delta.image.height() * 4 >= 256 * 1024);
         let clear_color = [0.0, 0.0, 0.0, 0.0];
         rt.renderer.paint_and_update_textures(
             ROOT_VIEWPORT,
@@ -151,6 +171,9 @@ impl Shell {
             Vec::new(),
             &rt.window,
         );
+        if large_texture_upload {
+            trim_allocator_after_large_upload();
+        }
 
         let request_now = should_request_redraw(repaint_delay);
         let next_repaint_deadline = delayed_repaint_deadline(repaint_delay, Instant::now());

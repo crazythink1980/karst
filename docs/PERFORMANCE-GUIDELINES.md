@@ -61,7 +61,8 @@ karst-shell: proportional=Noto Sans (0.68MB, index=0), monospace=Noto Sans Mono 
 
 - **不得**把 `MemoryLayoutCache` 的高度/前缀和简单丢弃：滚动条依赖总高，离屏只能释放“行盒细节/渲染 galley”，不能释放高度。
 - 图片纹理缓存淘汰后不能导致“图永远变占位”：被绘制时通过 `get()` 刷新 LRU；可见图片不能因为一次插入被驱逐到消失。
-- 图片解码禁止同时保留 `DynamicImage` + `to_rgba8()` 副本 + `ColorImage` 三份完整 RGBA；使用 `into_rgba8()`，上传前释放中间缓冲，并在超过 2048 最大边长时先等比降采样再生成纹理。布局/显示使用原图尺寸比例，纹理像素预算按实际上传纹理统计。
+- 图片解码禁止同时保留 `DynamicImage` + `to_rgba8()` 副本 + `ColorImage` 三份完整 RGBA；先按源通道格式（RGB/RGBA）降采样，再在超过 2048 最大边长时生成小尺寸 `ColorImage`；上传前释放中间缓冲，布局/显示使用原图尺寸比例，纹理像素预算按实际上传纹理统计。
+- Linux glibc 会在堆中保留已释放的中等大小块；大纹理（≥256KB）上传完成后在 shell 调用一次 `malloc_trim(0)` 归还空闲堆页，避免图片解码峰值把 VmRSS 长期抬高。其它平台/分配器为空操作，不随每帧调用。
 - 撤销栈不得无限增长；不得在每次 push 时做完整序列化，只做命令文本/结构的粗估字节数。
 - 缓存容量或预算变更必须更新本文件、相关测试和 README/DESIGN 的基线说明。
 
