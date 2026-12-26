@@ -367,20 +367,6 @@ async fn web_clipper_extension_auth_handshake_and_body_html_payload() {
     assert_eq!(value["status"], "accepted");
     assert_eq!(value["token"], TOKEN);
 
-    // 扩展复用本地缓存的 auth_token（不是本进程 POST /auth 签发，例如曾连接 Joplin Desktop）
-    // 在自动批准模式下也应直接 accepted 并返回配置 token。
-    let cached = request(
-        port,
-        "GET",
-        "/auth/check?auth_token=cached-from-previous-session&token=null",
-        None,
-    )
-    .await;
-    assert_eq!(cached.status, 200, "body={}", cached.body);
-    let value: serde_json::Value = serde_json::from_str(&cached.body).unwrap();
-    assert_eq!(value["status"], "accepted");
-    assert_eq!(value["token"], TOKEN);
-
     // 扩展之后用 token 验证
     let valid = request(port, "GET", &format!("/auth/check?token={TOKEN}"), None).await;
     assert_eq!(valid.status, 200);

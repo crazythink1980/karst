@@ -1088,7 +1088,7 @@ query
 | 端点 | 方法 | 状态 | 说明 |
 | --- | --- | --- | --- |
 | `/ping` | GET | 已实现（M6a） | 无 token；200 `text/plain` 返回 `JoplinClipperServer` |
-| `/auth/check` | GET | 已实现（M6b 扩展兼容） | 无 token；`?token=<配置token>` 有效 → `{"valid":true}`，无效/缺失（含 `undefined`/`null`）→ 200 `{"valid":false}`；`?auth_token=<任意非空值>` → `{"status":"accepted","token":"<配置token>"}`（自动批准模式也接受扩展缓存的旧/外部 auth_token；优先于同请求里的 `token=null`） |
+| `/auth/check` | GET | 已实现（M6b 扩展兼容） | 无 token；`?token=<配置token>` 有效 → `{"valid":true}`，无效/缺失（含 `undefined`/`null`）→ 200 `{"valid":false}`；`?auth_token=<已签发>` → `{"status":"accepted","token":"<配置token>"}`，未知 → `{"status":"rejected"}`（优先于同请求里的 `token=null`） |
 | `/auth` | POST | 已实现（M6b 扩展兼容） | 无 token；Joplin Web Clipper 扩展首次连接时调用，返回 `{"auth_token":"<32hex>"}`；Karst 在剪藏服务已启用时自动批准该本地请求（无需用户在 Karst 弹窗确认） |
 | `/notes` | GET | 已实现（M6a） | query `limit`（默认 50，上限 100）：`{"items":[{id,parent_id,title,updated_time,source_url}],"has_more":bool}` |
 | `/notes/:id` | GET | 已实现（M6a） | **flat** note 对象：`{id,parent_id,title,body,source_url,tags,created_time,updated_time,user_created_time,user_updated_time}` |
