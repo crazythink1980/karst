@@ -263,6 +263,23 @@ impl Vault {
         Ok((parsed.frontmatter, parsed.blocks))
     }
 
+    /// 读取 `.md` 并返回去掉 frontmatter 后的原始正文文本（不做往返序列化）。
+    pub fn read_note_body(&self, path: &Path) -> Result<String, VaultError> {
+        let text = fs::read_to_string(path).map_err(|e| io_err(path, e))?;
+        let (_frontmatter, body) =
+            karst_markdown::split_frontmatter(&text).map_err(VaultError::Markdown)?;
+        Ok(body.to_owned())
+    }
+
+    /// 按 `NoteId` 查找笔记路径（扫描 `list_notes()`；不存在返回 `Ok(None)`）。
+    pub fn note_path_for_id(&self, note_id: &NoteId) -> Result<Option<PathBuf>, VaultError> {
+        Ok(self
+            .list_notes()?
+            .into_iter()
+            .find(|note| &note.id == note_id)
+            .map(|note| note.path))
+    }
+
     /// 读取笔记并同时返回文件字节哈希（一次读盘，供打开/对账/索引写回共用）。
     pub fn read_note_with_hash(
         &self,

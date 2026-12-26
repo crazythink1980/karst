@@ -206,6 +206,11 @@ pub struct UiState {
     /// M5.5：设置弹窗（M5.5b 范围，已提前落地，冻结不扩展）。
     pub(crate) settings_open: bool,
     pub(crate) settings_section: SettingsSection,
+    /// 剪藏设置页：起始端口输入、token（仅在设置页打开/操作后读取）与重新生成确认状态。
+    pub(crate) clipper_port_input: String,
+    pub(crate) clipper_token: String,
+    pub(crate) clipper_token_loaded: bool,
+    pub(crate) clipper_regenerate_confirm: bool,
     /// 快捷键与帮助独立弹窗。
     pub(crate) help_open: bool,
     /// 上一帧是否已有模态打开（用于打开瞬间清除背景焦点）。
@@ -261,6 +266,9 @@ impl UiState {
         self.close_all_modals();
         self.settings_open = true;
         self.settings_section = SettingsSection::default();
+        self.clipper_port_input.clear();
+        self.clipper_token_loaded = false;
+        self.clipper_regenerate_confirm = false;
     }
 
     /// 打开快捷键与帮助独立弹窗（先关闭其它弹窗）。

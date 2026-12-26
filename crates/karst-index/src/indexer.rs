@@ -6,6 +6,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use tracing::debug;
+
 use karst_core::{Block, BlockId, NoteId, ParsedNote, format_rfc3339, serde_json};
 use rusqlite::{OptionalExtension, Transaction};
 
@@ -44,6 +46,7 @@ impl IndexDb {
         let tx = self.conn.transaction()?;
         let result = upsert_inner(&tx, note_id, path, parsed, content_hash, caps)?;
         tx.commit()?;
+        debug!(note_id = %note_id, result = ?result, "karst-index: note upserted");
         Ok(result)
     }
 
@@ -53,6 +56,7 @@ impl IndexDb {
         let tx = self.conn.transaction()?;
         remove_inner(&tx, note_id, caps)?;
         tx.commit()?;
+        debug!(note_id = %note_id, "karst-index: note removed");
         Ok(())
     }
 

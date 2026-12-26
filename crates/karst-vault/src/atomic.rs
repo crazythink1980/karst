@@ -21,6 +21,17 @@ static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// 4. Unix：父目录 `File::open(dir)?.sync_all()`（目录 fsync）；Windows 跳过；
 /// 5. 任一步失败：尽力删除临时文件，返回错误（不覆盖原文件）。
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), VaultError> {
+    atomic_write_impl(path, bytes, false)
+}
+
+/// 原子写入并确保目标文件权限为 0600（Unix；用于含 token 的 `config.json`）。
+///
+/// 权限在临时文件阶段设置后再 rename，避免目标文件出现短暂的 0644 可读窗口。
+pub fn atomic_write_private(path: &Path, bytes: &[u8]) -> Result<(), VaultError> {
+    atomic_write_impl(path, bytes, true)
+}
+
+fn atomic_write_impl(path: &Path, bytes: &[u8], private: bool) -> Result<(), VaultError> {
     let parent: PathBuf = match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
         _ => PathBuf::from("."),
@@ -42,10 +53,21 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), VaultError> {
 
     // 1) 创建并写入临时文件（create_new 避免覆盖任何已有文件）
     let write_result = (|| -> std::io::Result<()> {
-        let mut f = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp_path)?;
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        if private {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        #[cfg(not(unix))]
+        let _ = private;
+        let mut f = options.open(&tmp_path)?;
+        #[cfg(unix)]
+        if private {
+            use std::os::unix::fs::PermissionsExt;
+            f.set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
         f.write_all(bytes)?;
         f.sync_all()?;
         Ok(())

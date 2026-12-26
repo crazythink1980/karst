@@ -116,6 +116,18 @@ impl Vault {
         Ok(entries)
     }
 
+    /// journal 是否为空：文件不存在或字节长度为 0 视为空；有内容（包括残缺行）视为非空。
+    ///
+    /// 用于剪藏 PUT 前检查目标笔记是否有未落盘的编辑，宁可保守拒绝也不静默覆盖。
+    pub fn journal_is_empty(&self, note_id: &NoteId) -> Result<bool, VaultError> {
+        let path = self.journal_path(note_id);
+        match fs::metadata(&path) {
+            Ok(meta) => Ok(meta.len() == 0),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(true),
+            Err(err) => Err(io_err(&path, err)),
+        }
+    }
+
     /// 清空 journal（删除文件；不存在视为成功）。
     pub fn journal_clear(&self, note_id: &NoteId) -> Result<(), VaultError> {
         let path = self.journal_path(note_id);

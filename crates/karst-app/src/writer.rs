@@ -11,13 +11,20 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use karst_core::{Block, Command, CommandHandler, Frontmatter, NoteId, ParsedNote, fnv1a64};
+use karst_core::{
+    Block, BlockId, BlockKind, Command, CommandHandler, Frontmatter, NoteId, ParsedNote,
+    content_hash, fnv1a64, now_utc,
+};
 use karst_index::IndexDb;
 use karst_ui::BackendEvent;
 use karst_ui::backend::Waker;
 use karst_vault::{BufferedJournal, JournalState, Vault, VaultWatcher};
+use tracing::{debug, info, warn};
 
 use crate::gate::StartupGate;
+
+/// `ReplaceNoteFromClip` 检测到未落盘 journal 时的错误前缀；`ClipSinkImpl` 映射为 409。
+pub(crate) const CLIP_CONFLICT_ERROR: &str = "conflict: unsaved edits";
 
 /// 写入命令。
 pub(crate) enum WriteCmd {
@@ -54,10 +61,110 @@ pub(crate) enum WriteCmd {
         value: karst_core::serde_json::Value,
         reply: SyncSender<Result<(), String>>,
     },
+    CreateNoteFromClip {
+        notebook: Option<String>,
+        frontmatter: Frontmatter,
+        blocks: Vec<Block>,
+        reply: SyncSender<Result<NoteId, String>>,
+    },
+    ReplaceNoteFromClip {
+        note_id: NoteId,
+        frontmatter: Frontmatter,
+        blocks: Vec<Block>,
+        reply: SyncSender<Result<bool, String>>,
+    },
     Barrier {
         reply: SyncSender<Result<(), String>>,
     },
     Shutdown,
+}
+
+/// 可克隆的写线程客户端（仅持 sender；供 `ClipSinkImpl` 等共享，不参与 join/Drop）。
+#[derive(Clone)]
+pub(crate) struct WriterClient {
+    tx: Sender<WriteCmd>,
+}
+
+impl WriterClient {
+    pub(crate) fn send(&self, cmd: WriteCmd) -> Result<(), String> {
+        self.tx.send(cmd).map_err(|_| "写线程已停止".to_owned())
+    }
+
+    pub(crate) fn call(
+        &self,
+        cmd: WriteCmd,
+        reply: Receiver<Result<(), String>>,
+    ) -> Result<(), String> {
+        self.send(cmd)?;
+        reply
+            .recv_timeout(Duration::from_secs(30))
+            .map_err(|_| "等待写线程完成超时".to_owned())?
+    }
+
+    /// 剪藏新建：同步等待写线程完成，返回新 NoteId。
+    pub(crate) fn create_note_from_clip(
+        &self,
+        notebook: Option<String>,
+        frontmatter: Frontmatter,
+        blocks: Vec<Block>,
+    ) -> Result<NoteId, String> {
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        self.send(WriteCmd::CreateNoteFromClip {
+            notebook,
+            frontmatter,
+            blocks,
+            reply: reply_tx,
+        })?;
+        reply_rx
+            .recv_timeout(Duration::from_secs(30))
+            .map_err(|_| "等待剪藏新建完成超时".to_owned())?
+    }
+
+    /// 剪藏更新：同步等待写线程完成，返回是否实际变更（false=no-op）。
+    pub(crate) fn replace_note_from_clip(
+        &self,
+        note_id: NoteId,
+        frontmatter: Frontmatter,
+        blocks: Vec<Block>,
+    ) -> Result<bool, String> {
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        self.send(WriteCmd::ReplaceNoteFromClip {
+            note_id,
+            frontmatter,
+            blocks,
+            reply: reply_tx,
+        })?;
+        reply_rx
+            .recv_timeout(Duration::from_secs(30))
+            .map_err(|_| "等待剪藏更新完成超时".to_owned())?
+    }
+
+    pub(crate) fn create_note_in(
+        &self,
+        meta: Frontmatter,
+        notebook: Option<String>,
+    ) -> Result<(), String> {
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        self.send(WriteCmd::CreateNote {
+            meta,
+            notebook,
+            reply: reply_tx,
+        })?;
+        reply_rx
+            .recv_timeout(Duration::from_secs(30))
+            .map_err(|_| "等待新建笔记超时".to_owned())?
+    }
+
+    pub(crate) fn delete_note(&self, note_id: &NoteId) -> Result<(), String> {
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        self.send(WriteCmd::DeleteNote {
+            note_id: note_id.clone(),
+            reply: reply_tx,
+        })?;
+        reply_rx
+            .recv_timeout(Duration::from_secs(30))
+            .map_err(|_| "等待删除笔记超时".to_owned())?
+    }
 }
 
 /// 单写线程句柄。
@@ -101,35 +208,10 @@ impl WriterHandle {
         })
     }
 
-    pub(crate) fn send(&self, cmd: WriteCmd) -> Result<(), String> {
-        self.tx.send(cmd).map_err(|_| "写线程已停止".to_owned())
-    }
-
-    pub(crate) fn call(
-        &self,
-        cmd: WriteCmd,
-        reply: Receiver<Result<(), String>>,
-    ) -> Result<(), String> {
-        self.send(cmd)?;
-        reply
-            .recv_timeout(Duration::from_secs(30))
-            .map_err(|_| "等待写线程完成超时".to_owned())?
-    }
-
-    pub(crate) fn create_note_in(
-        &self,
-        meta: Frontmatter,
-        notebook: Option<String>,
-    ) -> Result<(), String> {
-        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        self.send(WriteCmd::CreateNote {
-            meta,
-            notebook,
-            reply: reply_tx,
-        })?;
-        reply_rx
-            .recv_timeout(Duration::from_secs(30))
-            .map_err(|_| "等待新建笔记超时".to_owned())?
+    pub(crate) fn client(&self) -> WriterClient {
+        WriterClient {
+            tx: self.tx.clone(),
+        }
     }
 }
 
@@ -171,6 +253,12 @@ impl WriterWorker {
                     WriteCmd::CreateNote { reply, .. }
                     | WriteCmd::DeleteNote { reply, .. }
                     | WriteCmd::UpdateMeta { reply, .. } => {
+                        let _ = reply.send(Err(error));
+                    }
+                    WriteCmd::CreateNoteFromClip { reply, .. } => {
+                        let _ = reply.send(Err(error));
+                    }
+                    WriteCmd::ReplaceNoteFromClip { reply, .. } => {
                         let _ = reply.send(Err(error));
                     }
                     _ => {}
@@ -248,6 +336,24 @@ impl WriterWorker {
                     let result = self.update_meta(&note_id, &key, value);
                     let _ = reply.send(result);
                 }
+                WriteCmd::CreateNoteFromClip {
+                    notebook,
+                    frontmatter,
+                    blocks,
+                    reply,
+                } => {
+                    let result = self.create_note_from_clip(notebook, frontmatter, blocks);
+                    let _ = reply.send(result);
+                }
+                WriteCmd::ReplaceNoteFromClip {
+                    note_id,
+                    frontmatter,
+                    blocks,
+                    reply,
+                } => {
+                    let result = self.replace_note_from_clip(&note_id, frontmatter, blocks);
+                    let _ = reply.send(result);
+                }
                 WriteCmd::Barrier { reply } => {
                     let sync = self
                         .journal
@@ -299,6 +405,160 @@ impl WriterWorker {
         )
         .map(|_| ())
         .map_err(|e| e.to_string())
+    }
+
+    fn create_note_from_clip(
+        &mut self,
+        notebook: Option<String>,
+        frontmatter: Frontmatter,
+        blocks: Vec<Block>,
+    ) -> Result<NoteId, String> {
+        let note_id = frontmatter.id.clone();
+        let result = crate::backend::create_note_with_blocks_in(
+            &self.vault,
+            &self.index,
+            &self.watcher,
+            &self.known_hashes,
+            frontmatter,
+            blocks,
+            notebook.as_deref(),
+        );
+        match result {
+            Ok((_path, document, _alloc)) => {
+                info!(
+                    note_id = %document.meta.id,
+                    notebook = notebook.as_deref().unwrap_or(""),
+                    "karst-app: clip note created"
+                );
+                Ok(document.meta.id)
+            }
+            Err(err) => {
+                warn!(note_id = %note_id, error = %err, "karst-app: clip note create failed");
+                Err(err.to_string())
+            }
+        }
+    }
+
+    fn replace_note_from_clip(
+        &mut self,
+        note_id: &NoteId,
+        frontmatter: Frontmatter,
+        mut blocks: Vec<Block>,
+    ) -> Result<bool, String> {
+        let path = self.note_path_for_id(note_id)?;
+        let old_hash =
+            karst_core::fnv1a64(&std::fs::read(&path).map_err(|e| format!("读取笔记失败：{e}"))?);
+        let (old_doc, _old_alloc) =
+            crate::backend::load_note(&self.vault, &self.index, &self.known_hashes, &path)
+                .map_err(|e| format!("读取笔记失败：{e}"))?;
+        let old_fm = old_doc.meta;
+        let old_blocks = old_doc.blocks;
+        if !self
+            .vault
+            .journal_is_empty(note_id)
+            .map_err(|e| format!("读取 journal 失败：{e}"))?
+        {
+            info!(note_id = %note_id, "karst-app: clip update rejected: unsaved journal edits");
+            return Err(CLIP_CONFLICT_ERROR.to_owned());
+        }
+        if blocks.is_empty() {
+            blocks.push(Block {
+                id: BlockId(0),
+                kind: BlockKind::Paragraph,
+                text: String::new(),
+            });
+        }
+        let mut new_fm = frontmatter;
+        new_fm.id = old_fm.id.clone();
+        new_fm.created = old_fm.created;
+        new_fm.extra = old_fm.extra.clone();
+        let same_meta = old_fm.title == new_fm.title
+            && old_fm.tags == new_fm.tags
+            && old_fm.source_url == new_fm.source_url;
+        let same_blocks = old_blocks.len() == blocks.len()
+            && old_blocks
+                .iter()
+                .zip(blocks.iter())
+                .all(|(old, new)| content_hash(old) == content_hash(new));
+        if same_meta && same_blocks {
+            debug!(note_id = %note_id, "karst-app: clip update no-op");
+            return Ok(false);
+        }
+        let new_blocks = {
+            let mut db = self.index.lock().expect("index 锁可用");
+            crate::backend::restore_blocks_with_index(&mut db, note_id, &old_blocks, &blocks)
+                .map_err(|e| format!("分配 BlockId 失败：{e}"))?
+        };
+        new_fm.updated = now_utc();
+        let hash = self
+            .vault
+            .write_note(&path, &new_fm, &new_blocks)
+            .map_err(|e| {
+                warn!(note_id = %note_id, error = %e, "karst-app: clip update write failed");
+                format!("写入笔记失败：{e}")
+            })?;
+        let apply_result = (|| -> Result<(), String> {
+            self.watcher.register_recent_write(&path, hash);
+            self.known_hashes
+                .lock()
+                .expect("known_hashes 锁可用")
+                .insert(note_id.clone(), hash);
+            let parsed = ParsedNote {
+                frontmatter: new_fm.clone(),
+                blocks: new_blocks.clone(),
+            };
+            let journal_hash = self
+                .vault
+                .journal_fingerprint(note_id)
+                .map_err(|e| format!("计算 journal 指纹失败：{e}"))?;
+            let saved_journal_seq = self
+                .vault
+                .journal_state_read(note_id)
+                .map_err(|e| format!("读取 journal state 失败：{e}"))?
+                .map(|state| state.saved_journal_seq)
+                .unwrap_or(0);
+            let next_block_id = {
+                let mut db = self.index.lock().expect("index 锁可用");
+                db.upsert_from_parsed(note_id, &path, &parsed, hash)
+                    .map_err(|e| format!("更新索引失败：{e}"))?;
+                db.next_block_id()
+                    .map_err(|e| format!("读取 BlockId 高水位失败：{e}"))?
+            };
+            let state = JournalState {
+                saved_md_hash: hash,
+                saved_journal_seq,
+                saved_journal_hash: journal_hash,
+                block_ids: new_blocks.iter().map(|block| block.id.0).collect(),
+                next_block_id: Some(next_block_id),
+            };
+            self.vault
+                .journal_state_write(note_id, &state)
+                .map_err(|e| format!("写入 journal state 失败：{e}"))?;
+            self.vault
+                .journal_clear(note_id)
+                .map_err(|e| format!("清理 journal 失败：{e}"))?;
+            Ok(())
+        })();
+        if let Err(err) = apply_result {
+            // 尽力恢复旧文件/索引/已知哈希，避免“失败但磁盘已变”。
+            let _ = self.vault.write_note(&path, &old_fm, &old_blocks);
+            self.watcher.register_recent_write(&path, old_hash);
+            self.known_hashes
+                .lock()
+                .expect("known_hashes 锁可用")
+                .insert(note_id.clone(), old_hash);
+            if let Ok(mut db) = self.index.lock() {
+                let old_parsed = ParsedNote {
+                    frontmatter: old_fm.clone(),
+                    blocks: old_blocks.clone(),
+                };
+                let _ = db.upsert_from_parsed(note_id, &path, &old_parsed, old_hash);
+            }
+            warn!(note_id = %note_id, error = %err, "karst-app: clip update failed; restored old note");
+            return Err(err);
+        }
+        info!(note_id = %note_id, changed = true, "karst-app: clip note updated");
+        Ok(true)
     }
 
     fn note_path_for_id(&self, note_id: &NoteId) -> Result<PathBuf, String> {

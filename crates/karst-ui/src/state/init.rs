@@ -166,6 +166,10 @@ pub fn init(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) -> UiS
         sidebar_selected: None,
         settings_open: false,
         settings_section: super::SettingsSection::default(),
+        clipper_port_input: String::new(),
+        clipper_token: String::new(),
+        clipper_token_loaded: false,
+        clipper_regenerate_confirm: false,
         help_open: false,
         modal_was_open: false,
     }
@@ -294,6 +298,10 @@ pub fn init_async(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) 
         sidebar_selected: None,
         settings_open: false,
         settings_section: super::SettingsSection::default(),
+        clipper_port_input: String::new(),
+        clipper_token: String::new(),
+        clipper_token_loaded: false,
+        clipper_regenerate_confirm: false,
         help_open: false,
         modal_was_open: false,
     };

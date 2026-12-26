@@ -17,6 +17,7 @@
 pub mod app;
 pub mod args;
 mod backend;
+mod clip_sink;
 pub mod error;
 mod events;
 mod gate;

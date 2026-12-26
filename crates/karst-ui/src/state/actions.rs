@@ -642,6 +642,10 @@ impl UiState {
                     }
                     self.error_message = Some(format!("保存失败（{}）：{error}", path.display()));
                 }
+                BackendEvent::ClipImported { note_id: _ } => {
+                    self.push_toast("已剪藏", super::ToastLevel::Info);
+                    self.submit_intent(backend, Intent::RefreshNoteList);
+                }
             }
         }
     }

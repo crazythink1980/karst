@@ -1278,6 +1278,7 @@ version = "0.1.0"
 name = "karst-app"
 version = "0.1.0"
 dependencies = [
+ "karst-clipper",
  "karst-core",
  "karst-editor",
  "karst-index",
@@ -1353,6 +1354,7 @@ version = "0.1.0"
 dependencies = [
  "karst-core",
  "rusqlite",
+ "tracing",
 ]
 
 [[package]]
@@ -1411,6 +1413,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tracing",
 ]
 
 [[package]]

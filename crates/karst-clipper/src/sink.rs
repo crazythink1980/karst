@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use karst_core::{Block, Command, Frontmatter, NoteId};
+use karst_core::{Block, Frontmatter, NoteId};
 
 /// `GET /notes` 列表项。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,9 +33,6 @@ pub struct ClipRecord {
     pub user_created_time: i64,
     pub user_updated_time: i64,
     pub parent_id: Option<String>,
-    /// 当前文档的块模型；仅供 PUT 生成命令批次使用，不输出到 Joplin 响应。
-    /// M6b 的 `ClipSinkImpl` 从 vault 读取时填充。
-    pub blocks: Vec<Block>,
 }
 
 /// 剪藏桥错误；按类型映射 HTTP 状态码。
@@ -101,8 +98,16 @@ pub trait ClipSink: Send + Sync {
         blocks: Vec<Block>,
     ) -> Result<NoteId, ClipError>;
 
-    /// 对已有笔记应用命令批次（PUT 更新）；冲突/不存在返回错误。
-    fn update_clip(&self, note_id: &NoteId, commands: Vec<Command>) -> Result<(), ClipError>;
+    /// 用目标 frontmatter + blocks 替换笔记内容（PUT 更新）。
+    ///
+    /// sink 内部负责 BlockId 复用、元数据比较与无变化 no-op、journal/冲突检查；
+    /// 存在未落盘编辑等冲突时返回 `ClipError::Conflict`。
+    fn update_clip(
+        &self,
+        note_id: &NoteId,
+        frontmatter: Frontmatter,
+        blocks: Vec<Block>,
+    ) -> Result<(), ClipError>;
 
     /// 删除剪藏笔记（M6b 走 `.karst/trash/`；MockSink 直接移除）。
     fn delete_clip(&self, note_id: &NoteId) -> Result<(), ClipError>;

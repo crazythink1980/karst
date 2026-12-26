@@ -233,7 +233,6 @@ async fn list_get_update_delete_flow() {
     )
     .await;
     assert_eq!(put.status, 204, "body={}", put.body);
-    assert!(!server.sink.last_update_commands().is_empty());
 
     let single = request(
         port,

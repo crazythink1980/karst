@@ -17,3 +17,22 @@ fn now_utc_is_later_than_fixed_past_time() {
     let past = parse_rfc3339_utc("2020-01-01T00:00:00Z").unwrap();
     assert!(now_utc() > past);
 }
+
+#[test]
+fn unix_millis_helpers_handle_zero_negative_and_large_values() {
+    assert_eq!(
+        unix_millis_from_datetime(&datetime_from_unix_millis(0).unwrap()),
+        0
+    );
+    let negative = datetime_from_unix_millis(-1_000).unwrap();
+    assert_eq!(unix_millis_from_datetime(&negative), -1_000);
+    let dt = parse_rfc3339_utc("2026-12-26T14:51:04.054Z").unwrap();
+    let ms = unix_millis_from_datetime(&dt);
+    assert_eq!(ms, 1_798_296_664_054);
+    assert_eq!(
+        unix_millis_from_datetime(&datetime_from_unix_millis(ms).unwrap()),
+        ms
+    );
+    assert!(datetime_from_unix_millis(i64::MAX).is_none());
+    assert!(datetime_from_unix_millis(i64::MIN).is_none());
+}

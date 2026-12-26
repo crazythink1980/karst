@@ -11,7 +11,9 @@ use karst_core::{
 use karst_editor::BlockIdAllocator;
 use karst_editor_egui::{EditorViewOutput, WindowHost};
 
-use crate::backend::{Backend, BackendEvent, ChangeKind, Intent, UiError};
+use crate::backend::{
+    Backend, BackendEvent, ChangeKind, ClipperControl, ClipperStatus, Intent, UiError,
+};
 use crate::design::{self};
 
 type OpenFn = Box<dyn Fn(&Path) -> Result<(Document, BlockIdAllocator), UiError> + Send + Sync>;
@@ -45,6 +47,8 @@ struct MockInner {
     property_updates: Vec<(NoteId, String, serde_json::Value)>,
     notebooks: Vec<karst_core::NotebookInfo>,
     created_notebooks: Vec<(String, String)>,
+    clipper_status: ClipperStatus,
+    clipper_token: String,
 }
 
 struct MockBackend {
@@ -320,6 +324,58 @@ fn sample_doc(text: &str) -> Document {
             kind: BlockKind::Paragraph,
             text: text.to_owned(),
         }],
+    }
+}
+
+impl ClipperControl for MockBackend {
+    fn start_clipper(&self) -> Result<ClipperStatus, UiError> {
+        let mut guard = self.lock();
+        guard.calls.push("start_clipper");
+        if guard.clipper_token.is_empty() {
+            guard.clipper_token = "0123456789abcdef0123456789abcdef".to_owned();
+        }
+        guard.clipper_status = ClipperStatus {
+            running: true,
+            port: Some(41184),
+            reason: None,
+        };
+        Ok(guard.clipper_status.clone())
+    }
+
+    fn stop_clipper(&self) -> Result<ClipperStatus, UiError> {
+        let mut guard = self.lock();
+        guard.calls.push("stop_clipper");
+        guard.clipper_status = ClipperStatus::stopped();
+        Ok(guard.clipper_status.clone())
+    }
+
+    fn clipper_status(&self) -> ClipperStatus {
+        self.lock().clipper_status.clone()
+    }
+
+    fn clipper_token(&self) -> Result<String, UiError> {
+        Ok(self.lock().clipper_token.clone())
+    }
+
+    fn regenerate_clipper_token(&self) -> Result<String, UiError> {
+        let mut guard = self.lock();
+        guard.calls.push("regenerate_clipper_token");
+        guard.clipper_token = "fedcba9876543210fedcba9876543210".to_owned();
+        Ok(guard.clipper_token.clone())
+    }
+
+    fn set_clipper_port(&self, port: Option<u16>) -> Result<ClipperStatus, UiError> {
+        let mut guard = self.lock();
+        guard.calls.push("set_clipper_port");
+        if let Some(port) = port
+            && !(41184..=41194).contains(&port)
+        {
+            return Err(UiError::new("剪藏端口必须在 41184–41194 之间"));
+        }
+        if guard.clipper_status.running {
+            guard.clipper_status.port = Some(port.unwrap_or(41184));
+        }
+        Ok(guard.clipper_status.clone())
     }
 }
 
@@ -4745,4 +4801,167 @@ fn properties_modal_can_edit_title_and_save_via_ui() {
         meta.title
     );
     assert!(!state.properties_open, "保存后应关闭属性弹窗");
+}
+
+#[test]
+fn clip_imported_event_shows_toast_and_refreshes_list() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let id = NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap();
+    state.handle_backend_events(&backend, vec![BackendEvent::ClipImported { note_id: id }]);
+    assert!(
+        state.toasts.iter().any(|toast| toast.message == "已剪藏"),
+        "剪藏成功应显示 Toast: {:?}",
+        state.toasts
+    );
+    assert!(
+        state
+            .submitted
+            .iter()
+            .any(|intent| matches!(intent, Intent::RefreshNoteList)),
+        "剪藏成功应刷新笔记列表"
+    );
+}
+
+#[test]
+fn settings_clipper_card_controls_start_stop_and_regenerate() {
+    let mock = mock_with_two_notes();
+    {
+        let mut inner = mock.lock();
+        inner.clipper_token = "0123456789abcdef0123456789abcdef".to_owned();
+        inner.clipper_status = ClipperStatus::stopped();
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.open_settings();
+    state.settings_section = SettingsSection::Features;
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+
+    fn collect_texts(shape: &egui::Shape, out: &mut Vec<(String, Pos2)>) {
+        match shape {
+            egui::Shape::Text(text) => out.push((text.galley.text().to_owned(), text.pos)),
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    collect_texts(shape, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    fn run(
+        ctx: &egui::Context,
+        backend: &Arc<dyn Backend>,
+        state: &mut UiState,
+        screen: egui::Rect,
+    ) -> Vec<(String, Pos2)> {
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let out = ctx.run_pass(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ctx| render(ctx, backend, state),
+            );
+            out.drop_without_applying_deltas();
+        }
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| render(ctx, backend, state),
+        );
+        for clipped in &out.shapes {
+            collect_texts(&clipped.shape, &mut texts);
+        }
+        out.drop_without_applying_deltas();
+        texts
+    }
+    fn click(
+        ctx: &egui::Context,
+        backend: &Arc<dyn Backend>,
+        state: &mut UiState,
+        screen: egui::Rect,
+        target: &str,
+    ) {
+        let texts = run(ctx, backend, state, screen);
+        let pos = texts
+            .iter()
+            .find(|(text, _)| text == target)
+            .map(|(_, pos)| *pos)
+            .unwrap_or_else(|| {
+                panic!(
+                    "找不到按钮文本 {target}: {:?}",
+                    texts.iter().map(|(t, _)| t).collect::<Vec<_>>()
+                )
+            });
+        let click = pos + Vec2::new(4.0, 6.0);
+        for pressed in [true, false] {
+            let out = ctx.run_pass(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events: vec![
+                        egui::Event::PointerMoved(click),
+                        egui::Event::PointerButton {
+                            pos: click,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    focused: true,
+                    ..Default::default()
+                },
+                |ctx| render(ctx, backend, state),
+            );
+            out.drop_without_applying_deltas();
+        }
+    }
+
+    let texts = run(&ctx, &backend, &mut state, screen);
+    let has = |target: &str| texts.iter().any(|(text, _)| text == target);
+    assert!(
+        has("已停止"),
+        "初始应显示已停止: {:?}",
+        texts.iter().map(|(t, _)| t).collect::<Vec<_>>()
+    );
+    assert!(
+        texts.iter().any(|(text, _)| text.starts_with("01234567")),
+        "应显示 token 前 8 位"
+    );
+
+    click(&ctx, &backend, &mut state, screen, "启用剪藏服务");
+    assert!(
+        mock.lock().calls.contains(&"start_clipper"),
+        "点击启用应调用 start_clipper"
+    );
+    let texts = run(&ctx, &backend, &mut state, screen);
+    assert!(
+        texts.iter().any(|(text, _)| text.starts_with("运行中")),
+        "启动后应显示运行中: {:?}",
+        texts.iter().map(|(t, _)| t).collect::<Vec<_>>()
+    );
+    assert!(texts.iter().any(|(text, _)| text == "停用剪藏服务"));
+
+    click(&ctx, &backend, &mut state, screen, "停用剪藏服务");
+    assert!(
+        mock.lock().calls.contains(&"stop_clipper"),
+        "点击停用应调用 stop_clipper"
+    );
+
+    // 重新生成 token：先点“重新生成”出现确认文案，再点“确认重新生成”。
+    click(&ctx, &backend, &mut state, screen, "重新生成");
+    let texts = run(&ctx, &backend, &mut state, screen);
+    assert!(
+        texts
+            .iter()
+            .any(|(text, _)| text.contains("旧 Token 立即失效")),
+        "应显示重新生成确认提示"
+    );
+    click(&ctx, &backend, &mut state, screen, "确认重新生成");
+    assert!(mock.lock().calls.contains(&"regenerate_clipper_token"));
+    assert_eq!(state.clipper_token, "fedcba9876543210fedcba9876543210");
 }

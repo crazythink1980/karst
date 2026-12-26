@@ -16,15 +16,16 @@ use std::sync::{Arc, Mutex};
 
 use karst_core::NoteId;
 use karst_index::IndexDb;
-use karst_ui::BackendEvent;
 use karst_ui::backend::Waker;
-use karst_vault::{FileEvent, Vault, VaultWatcher};
+use karst_ui::{BackendEvent, ClipperControl, ClipperStatus, UiError};
+use karst_vault::{AppConfig, FileEvent, Vault, VaultWatcher};
 
+use crate::clip_sink::ClipSinkImpl;
 use crate::error::AppError;
 use crate::events::consume_file_events;
 use crate::gate::StartupGate;
 use crate::startup;
-use crate::writer::WriterHandle;
+use crate::writer::{WriterClient, WriterHandle};
 
 /// 应用层后端：拥有 `Vault`、`IndexDb`、`VaultWatcher` 与 tokio runtime。
 pub struct App {
@@ -38,8 +39,16 @@ pub struct App {
     pub(crate) watcher: Arc<VaultWatcher>,
     /// Waker（`Shell::run` 注入；后台任务完成后唤醒 UI）
     pub(crate) waker: Arc<Mutex<Option<Waker>>>,
-    /// 单写线程：journal/保存/索引写入全部串行化，UI 线程不再直接落盘
-    pub(crate) writer: WriterHandle,
+    /// 单写线程句柄（持有 join；实际调用经 `writer_client`，避免与 `ClipSinkImpl` 形成 Arc 循环）
+    _writer: WriterHandle,
+    /// 可克隆的写线程客户端（供 `ClipSinkImpl` 使用，不参与 join/Drop）
+    pub(crate) writer_client: WriterClient,
+    /// 剪藏 sink（持有共享 vault/index/writer/events/waker，不持有 App）
+    pub(crate) clip_sink: Arc<ClipSinkImpl>,
+    /// 运行中的剪藏服务句柄（start/stop 时替换）
+    pub(crate) clipper_handle: Mutex<Option<karst_clipper::ClipperHandle>>,
+    /// UI 面向的剪藏服务状态
+    pub(crate) clipper_status: Mutex<ClipperStatus>,
     /// 每篇笔记最近一次打开/保存时的磁盘内容哈希，用于后台保存前的外部修改检测
     pub(crate) known_hashes: Arc<Mutex<HashMap<NoteId, u64>>>,
     /// 后台启动任务完成 gate
@@ -90,6 +99,15 @@ impl App {
         )
         .map_err(AppError::Writer)?;
 
+        let writer_client = writer.client();
+        let clip_sink = Arc::new(ClipSinkImpl::new(
+            vault.clone(),
+            index.clone(),
+            writer_client.clone(),
+            events.clone(),
+            waker.clone(),
+        ));
+
         // 6. 后台启动：索引重建/对账 + journal 回放（窗口先显示，读取/写入路径在 gate 上等待）。
         {
             let startup_c = startup.clone();
@@ -121,7 +139,7 @@ impl App {
             consume_file_events(rx, vault_c, index_c, events_c, waker_c, watcher_c).await;
         });
 
-        Ok(Self {
+        let app = Self {
             vault,
             index,
             events,
@@ -129,12 +147,230 @@ impl App {
             rt_handle,
             watcher,
             waker,
-            writer,
+            _writer: writer,
+            writer_client,
+            clip_sink,
+            clipper_handle: Mutex::new(None),
+            clipper_status: Mutex::new(ClipperStatus::stopped()),
             known_hashes,
             startup,
-        })
+        };
+        app.auto_start_clipper();
+        Ok(app)
     }
 
+    /// 测试辅助：共享的剪藏 sink。
+    #[cfg(test)]
+    pub(crate) fn clip_sink(&self) -> Arc<ClipSinkImpl> {
+        self.clip_sink.clone()
+    }
+
+    fn read_clipper_config(&self) -> Result<AppConfig, UiError> {
+        self.vault
+            .config_read()
+            .map(|config| config.unwrap_or_default())
+            .map_err(|err| UiError::new(err.to_string()))
+    }
+
+    fn write_clipper_config(&self, config: &AppConfig) -> Result<(), UiError> {
+        self.vault
+            .config_write(config)
+            .map_err(|err| UiError::new(err.to_string()))
+    }
+
+    fn set_clipper_status(&self, status: ClipperStatus) {
+        *self.clipper_status.lock().expect("clipper_status 锁可用") = status;
+    }
+
+    fn start_clipper_with(&self, port: Option<u16>, token: &str) -> Result<ClipperStatus, UiError> {
+        if token.trim().is_empty() {
+            return Err(UiError::new("剪藏 token 为空"));
+        }
+        let mut handle_guard = self.clipper_handle.lock().expect("clipper_handle 锁可用");
+        if handle_guard.is_some() {
+            return Ok(self
+                .clipper_status
+                .lock()
+                .expect("clipper_status 锁可用")
+                .clone());
+        }
+        let server_config = karst_clipper::ClipperConfig {
+            port: port.unwrap_or(karst_clipper::DEFAULT_PORT),
+            token: token.to_owned(),
+            enabled: true,
+        };
+        let result = self.rt_handle.block_on(karst_clipper::ClipperServer::start(
+            server_config,
+            self.clip_sink.clone(),
+        ));
+        let status = match result {
+            Ok(handle) => {
+                let actual_port = handle.port;
+                *handle_guard = Some(handle);
+                ClipperStatus {
+                    running: true,
+                    port: Some(actual_port),
+                    reason: None,
+                }
+            }
+            Err(err) => ClipperStatus::disabled(err.to_string()),
+        };
+        drop(handle_guard);
+        self.set_clipper_status(status.clone());
+        Ok(status)
+    }
+
+    fn stop_clipper_internal(&self) -> ClipperStatus {
+        let handle = self
+            .clipper_handle
+            .lock()
+            .expect("clipper_handle 锁可用")
+            .take();
+        if let Some(handle) = handle {
+            self.rt_handle.block_on(handle.shutdown());
+        }
+        let status = ClipperStatus::stopped();
+        self.set_clipper_status(status.clone());
+        status
+    }
+
+    fn auto_start_clipper(&self) {
+        let config = match self.vault.config_read() {
+            Ok(Some(config)) => config,
+            Ok(None) => return,
+            Err(err) => {
+                tracing::warn!(error = %err, "karst-app: 读取 config.json 失败，剪藏服务不自动启动");
+                self.set_clipper_status(ClipperStatus::disabled(format!("读取配置失败：{err}")));
+                return;
+            }
+        };
+        if !config.clipper.enabled {
+            return;
+        }
+        let mut config = config;
+        if config.clipper.token.trim().is_empty() {
+            match NoteId::generate() {
+                Ok(id) => {
+                    config.clipper.token = id.to_string();
+                    if let Err(err) = self.write_clipper_config(&config) {
+                        self.set_clipper_status(ClipperStatus::disabled(format!(
+                            "写入剪藏 token 失败：{err}"
+                        )));
+                        return;
+                    }
+                }
+                Err(err) => {
+                    self.set_clipper_status(ClipperStatus::disabled(format!(
+                        "生成剪藏 token 失败：{err}"
+                    )));
+                    return;
+                }
+            }
+        }
+        if let Err(err) = validate_clipper_port(config.clipper.port) {
+            self.set_clipper_status(ClipperStatus::disabled(err.to_string()));
+            return;
+        }
+        let _ = self.start_clipper_with(config.clipper.port, &config.clipper.token);
+    }
+}
+
+fn validate_clipper_port(port: Option<u16>) -> Result<(), UiError> {
+    if let Some(port) = port
+        && !(karst_clipper::DEFAULT_PORT..=karst_clipper::MAX_PORT).contains(&port)
+    {
+        return Err(UiError::new(format!(
+            "剪藏端口必须在 {}–{} 之间（收到 {port}）",
+            karst_clipper::DEFAULT_PORT,
+            karst_clipper::MAX_PORT
+        )));
+    }
+    Ok(())
+}
+
+impl ClipperControl for App {
+    fn start_clipper(&self) -> Result<ClipperStatus, UiError> {
+        let mut config = self.read_clipper_config()?;
+        if config.clipper.token.trim().is_empty() {
+            let token = NoteId::generate()
+                .map_err(|err| UiError::new(format!("生成剪藏 token 失败：{err}")))?
+                .to_string();
+            config.clipper.token = token;
+        }
+        validate_clipper_port(config.clipper.port)?;
+        config.clipper.enabled = true;
+        self.write_clipper_config(&config)?;
+        self.start_clipper_with(config.clipper.port, &config.clipper.token)
+    }
+
+    fn stop_clipper(&self) -> Result<ClipperStatus, UiError> {
+        let status = self.stop_clipper_internal();
+        let mut config = self.read_clipper_config()?;
+        config.clipper.enabled = false;
+        self.write_clipper_config(&config)?;
+        Ok(status)
+    }
+
+    fn clipper_status(&self) -> ClipperStatus {
+        self.clipper_status
+            .lock()
+            .expect("clipper_status 锁可用")
+            .clone()
+    }
+
+    fn clipper_token(&self) -> Result<String, UiError> {
+        Ok(self.read_clipper_config()?.clipper.token)
+    }
+
+    fn regenerate_clipper_token(&self) -> Result<String, UiError> {
+        let token = NoteId::generate()
+            .map_err(|err| UiError::new(format!("生成剪藏 token 失败：{err}")))?
+            .to_string();
+        let mut config = self.read_clipper_config()?;
+        config.clipper.token = token.clone();
+        let was_running = self
+            .clipper_handle
+            .lock()
+            .expect("clipper_handle 锁可用")
+            .is_some();
+        self.write_clipper_config(&config)?;
+        if was_running {
+            self.stop_clipper_internal();
+            let _ = self.start_clipper_with(config.clipper.port, &token)?;
+        }
+        Ok(token)
+    }
+
+    fn set_clipper_port(&self, port: Option<u16>) -> Result<ClipperStatus, UiError> {
+        validate_clipper_port(port)?;
+        let mut config = self.read_clipper_config()?;
+        config.clipper.port = port;
+        let was_running = self
+            .clipper_handle
+            .lock()
+            .expect("clipper_handle 锁可用")
+            .is_some();
+        self.write_clipper_config(&config)?;
+        if was_running {
+            self.stop_clipper_internal();
+            self.start_clipper_with(port, &config.clipper.token)
+        } else {
+            Ok(self.clipper_status())
+        }
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.clipper_handle.lock()
+            && let Some(handle) = guard.take()
+        {
+            drop(handle);
+        }
+    }
+}
+
+impl App {
     /// 借出 Vault（测试/诊断用）。
     pub fn vault(&self) -> &Vault {
         &self.vault

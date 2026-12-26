@@ -18,7 +18,7 @@ use karst_editor::{BlockIdAllocator, Style, parse_fragment};
 use karst_editor_egui::{EditorView, WindowHost};
 use karst_index::IndexDb;
 use karst_ui::backend::{Annotations, Backend, BackendEvent, Intent, NoteStore, UiError, Waker};
-use karst_ui::{init, render};
+use karst_ui::{ClipperControl, init, render};
 
 fn fmt_duration(d: Duration) -> String {
     let us = d.as_secs_f64() * 1_000_000.0;
@@ -259,6 +259,7 @@ impl BenchBackend {
 
 impl NoteStore for BenchBackend {}
 impl Annotations for BenchBackend {}
+impl ClipperControl for BenchBackend {}
 
 impl Backend for BenchBackend {
     fn open_note(&self, path: &Path) -> Result<(Document, BlockIdAllocator), UiError> {

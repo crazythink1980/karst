@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use karst_core::fnv1a64;
 use notify::Watcher;
 use notify::event::ModifyKind;
+use tracing::debug;
 
 use crate::{Vault, VaultError};
 
@@ -116,6 +117,7 @@ pub(crate) fn translate_event(
 
     // 2) 路径过滤：与 list_notes 共用同一规则（扁平两层、忽略隐藏组件/临时文件）。
     if !crate::vault::is_valid_note_path(notes_dir, path) {
+        debug!(path = %path.display(), "karst-vault: notify 丢弃非笔记路径");
         return None;
     }
 
@@ -126,11 +128,15 @@ pub(crate) fn translate_event(
     // 100% CPU）。Access/元数据/未知事件必须在任何文件读取之前返回 None。
     let is_change = match &event.kind {
         notify::EventKind::Create(_) => true,
-        notify::EventKind::Modify(ModifyKind::Metadata(_)) => return None,
+        notify::EventKind::Modify(ModifyKind::Metadata(_)) => {
+            debug!(path = %path.display(), "karst-vault: notify 丢弃 metadata 事件");
+            return None;
+        }
         notify::EventKind::Modify(_) => true,
         notify::EventKind::Remove(_) => false,
         // Access / Any / Other：非变更或不确定的事件不发
         notify::EventKind::Access(_) | notify::EventKind::Any | notify::EventKind::Other => {
+            debug!(kind = ?event.kind, path = %path.display(), "karst-vault: notify 丢弃非变更事件");
             return None;
         }
     };
@@ -146,6 +152,7 @@ pub(crate) fn translate_event(
                 .get(path)
                 .is_some_and(|entries| entries.iter().any(|(saved, _)| *saved == hash))
             {
+                debug!(path = %path.display(), "karst-vault: notify 自身写入去重命中");
                 return None;
             }
         }

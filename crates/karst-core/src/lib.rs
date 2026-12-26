@@ -34,7 +34,10 @@ pub use command::{Command, CommandEffect, InlineKind};
 pub use cursor::{Cursor, EditorSelectionSnapshot, Selection};
 pub use document::Document;
 pub use error::KarstError;
-pub use frontmatter::{Frontmatter, format_rfc3339, now_utc, parse_rfc3339_utc};
+pub use frontmatter::{
+    Frontmatter, datetime_from_unix_millis, format_rfc3339, now_utc, parse_rfc3339_utc,
+    unix_millis_from_datetime,
+};
 pub use handler::{AppliedRecord, CommandHandler};
 pub use hash::fnv1a64;
 pub use ids::{BlockId, NoteId};

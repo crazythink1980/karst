@@ -321,6 +321,16 @@ pub(crate) fn render_settings(ctx: &Context, backend: &Arc<dyn Backend>, state: 
     let mut open_trash = false;
     let mut open_help = false;
     let mut pick_theme: Option<Theme> = None;
+    let mut clipper_toggle: Option<bool> = None;
+    let mut apply_clipper_port = false;
+    let mut regenerate_clipper_token = false;
+    let mut copy_clipper_token = false;
+
+    let clipper_status = backend.clipper_status();
+    if !state.clipper_token_loaded {
+        state.clipper_token = backend.clipper_token().unwrap_or_default();
+        state.clipper_token_loaded = true;
+    }
 
     let screen = ctx.content_rect();
     let modal_width = 760.0_f32.min((screen.width() - 32.0).max(320.0));
@@ -525,47 +535,168 @@ pub(crate) fn render_settings(ctx: &Context, backend: &Arc<dyn Backend>, state: 
                                                 });
                                             }
                                             SettingsSection::Features => {
-                                                settings_card(
-                                                    ui,
-                                                    &tokens,
-                                                    "剪藏服务",
-                                                    Some("M6 即将支持"),
-                                                    |ui| {
-                                                        settings_field(ui, &tokens, "端口", |ui| {
-                                                            widgets::form_value(ui, |ui| {
-                                                                ui.label(
-                                                                    egui::RichText::new("尚未配置")
-                                                                        .size(13.0)
-                                                                        .color(tokens.colors.text_tertiary),
-                                                                );
-                                                            });
+                                                settings_card(ui, &tokens, "剪藏服务", None, |ui| {
+                                                    settings_field(ui, &tokens, "状态", |ui| {
+                                                        widgets::form_value(ui, |ui| {
+                                                            let (text, color) = if clipper_status.running {
+                                                                (
+                                                                    format!(
+                                                                        "运行中（端口 {}）",
+                                                                        clipper_status.port.unwrap_or(0)
+                                                                    ),
+                                                                    tokens.colors.text_primary,
+                                                                )
+                                                            } else if let Some(reason) = &clipper_status.reason {
+                                                                (
+                                                                    format!("启动失败：{reason}"),
+                                                                    tokens.colors.error,
+                                                                )
+                                                            } else {
+                                                                (
+                                                                    "已停止".to_owned(),
+                                                                    tokens.colors.text_tertiary,
+                                                                )
+                                                            };
+                                                            ui.label(
+                                                                egui::RichText::new(text)
+                                                                    .size(13.0)
+                                                                    .color(color),
+                                                            );
                                                         });
-                                                        settings_field(ui, &tokens, "Token", |ui| {
-                                                            widgets::form_value(ui, |ui| {
-                                                                ui.horizontal(|ui| {
-                                                                    ui.label(
-                                                                        egui::RichText::new("尚未配置")
-                                                                            .size(13.0)
-                                                                            .color(tokens.colors.text_tertiary),
-                                                                    );
-                                                                    ui.add_enabled(
-                                                                        false,
-                                                                        egui::Button::new(
-                                                                            egui::RichText::new("复制")
-                                                                                .color(tokens.colors.text_tertiary),
-                                                                        )
-                                                                        .fill(egui::Color32::TRANSPARENT)
-                                                                        .stroke(egui::Stroke::new(
-                                                                            1.0,
-                                                                            tokens.colors.border,
-                                                                        ))
-                                                                        .corner_radius(tokens.radius.sm),
-                                                                    );
-                                                                });
-                                                            });
+                                                    });
+                                                    settings_field(ui, &tokens, "服务", |ui| {
+                                                        widgets::form_value(ui, |ui| {
+                                                            let label = if clipper_status.running {
+                                                                "停用剪藏服务"
+                                                            } else {
+                                                                "启用剪藏服务"
+                                                            };
+                                                            if widgets::button(
+                                                                ui,
+                                                                &tokens,
+                                                                label,
+                                                                widgets::ButtonVariant::Secondary,
+                                                            )
+                                                            .clicked()
+                                                            {
+                                                                clipper_toggle =
+                                                                    Some(!clipper_status.running);
+                                                            }
                                                         });
-                                                    },
-                                                );
+                                                    });
+                                                    settings_field(ui, &tokens, "起始端口", |ui| {
+                                                        ui.horizontal(|ui| {
+                                                            ui.add(
+                                                                egui::TextEdit::singleline(
+                                                                    &mut state.clipper_port_input,
+                                                                )
+                                                                .id(egui::Id::unique("karst_clipper_port"))
+                                                                .hint_text("自动（41184–41194）")
+                                                                .desired_width(160.0),
+                                                            );
+                                                            if widgets::button(
+                                                                ui,
+                                                                &tokens,
+                                                                "应用",
+                                                                widgets::ButtonVariant::Secondary,
+                                                            )
+                                                            .clicked()
+                                                            {
+                                                                apply_clipper_port = true;
+                                                            }
+                                                            ui.label(
+                                                                egui::RichText::new("留空=自动")
+                                                                    .size(12.0)
+                                                                    .color(tokens.colors.text_tertiary),
+                                                            );
+                                                        });
+                                                    });
+                                                    settings_field(ui, &tokens, "Token", |ui| {
+                                                        ui.horizontal(|ui| {
+                                                            let shown = if state.clipper_token.is_empty() {
+                                                                "未生成".to_owned()
+                                                            } else {
+                                                                format!(
+                                                                    "{}…",
+                                                                    state
+                                                                        .clipper_token
+                                                                        .chars()
+                                                                        .take(8)
+                                                                        .collect::<String>()
+                                                                )
+                                                            };
+                                                            ui.label(
+                                                                egui::RichText::new(shown)
+                                                                    .monospace()
+                                                                    .size(13.0)
+                                                                    .color(if state.clipper_token.is_empty() {
+                                                                        tokens.colors.text_tertiary
+                                                                    } else {
+                                                                        tokens.colors.text_primary
+                                                                    }),
+                                                            );
+                                                            if widgets::button(
+                                                                ui,
+                                                                &tokens,
+                                                                "复制",
+                                                                widgets::ButtonVariant::Secondary,
+                                                            )
+                                                            .clicked()
+                                                            {
+                                                                copy_clipper_token = true;
+                                                            }
+                                                            if widgets::button(
+                                                                ui,
+                                                                &tokens,
+                                                                "重新生成",
+                                                                widgets::ButtonVariant::Secondary,
+                                                            )
+                                                            .clicked()
+                                                            {
+                                                                state.clipper_regenerate_confirm = true;
+                                                            }
+                                                        });
+                                                    });
+                                                    if state.clipper_regenerate_confirm {
+                                                        ui.label(
+                                                            egui::RichText::new(
+                                                                "重新生成后旧 Token 立即失效，请同步更新浏览器扩展配置。",
+                                                            )
+                                                            .size(12.0)
+                                                            .color(tokens.colors.warning),
+                                                        );
+                                                        ui.horizontal(|ui| {
+                                                            if widgets::button(
+                                                                ui,
+                                                                &tokens,
+                                                                "确认重新生成",
+                                                                widgets::ButtonVariant::Danger,
+                                                            )
+                                                            .clicked()
+                                                            {
+                                                                regenerate_clipper_token = true;
+                                                                state.clipper_regenerate_confirm = false;
+                                                            }
+                                                            if widgets::button(
+                                                                ui,
+                                                                &tokens,
+                                                                "取消",
+                                                                widgets::ButtonVariant::Secondary,
+                                                            )
+                                                            .clicked()
+                                                            {
+                                                                state.clipper_regenerate_confirm = false;
+                                                            }
+                                                        });
+                                                    }
+                                                    ui.label(
+                                                        egui::RichText::new(
+                                                            "剪藏服务只监听 127.0.0.1，浏览器扩展需配置对应端口与 Token。",
+                                                        )
+                                                        .size(12.0)
+                                                        .color(tokens.colors.text_tertiary),
+                                                    );
+                                                });
                                                 ui.add_space(12.0);
                                                 settings_card(
                                                     ui,
@@ -611,6 +742,99 @@ pub(crate) fn render_settings(ctx: &Context, backend: &Arc<dyn Backend>, state: 
     if response.close_requested || close {
         state.settings_open = false;
         state.editor.request_focus();
+    }
+    if let Some(start) = clipper_toggle {
+        let result = if start {
+            backend.start_clipper()
+        } else {
+            backend.stop_clipper()
+        };
+        match result {
+            Ok(status) => {
+                let (message, level) = if start {
+                    if status.running {
+                        (
+                            format!("剪藏服务已启动（端口 {}）", status.port.unwrap_or(0)),
+                            super::ToastLevel::Info,
+                        )
+                    } else {
+                        (
+                            format!(
+                                "剪藏服务启动失败：{}",
+                                status.reason.unwrap_or_else(|| "未知原因".to_owned())
+                            ),
+                            super::ToastLevel::Error,
+                        )
+                    }
+                } else {
+                    ("剪藏服务已停用".to_owned(), super::ToastLevel::Info)
+                };
+                state.push_toast(message, level);
+                state.clipper_token = backend.clipper_token().unwrap_or_default();
+                state.clipper_token_loaded = true;
+            }
+            Err(e) => state.error_message = Some(format!("剪藏服务操作失败：{e}")),
+        }
+    }
+    if apply_clipper_port {
+        let raw = state.clipper_port_input.trim().to_owned();
+        let parsed: Result<Option<u16>, String> = if raw.is_empty() {
+            Ok(None)
+        } else {
+            raw.parse::<u16>()
+                .map(Some)
+                .map_err(|_| "端口必须是数字".to_owned())
+        };
+        match parsed {
+            Ok(port) => match backend.set_clipper_port(port) {
+                Ok(status) => {
+                    let (message, level) = if status.running {
+                        (
+                            format!("剪藏端口已应用（实际端口 {}）", status.port.unwrap_or(0)),
+                            super::ToastLevel::Info,
+                        )
+                    } else if let Some(reason) = status.reason {
+                        (
+                            format!("剪藏服务启动失败：{reason}"),
+                            super::ToastLevel::Error,
+                        )
+                    } else {
+                        ("已保存剪藏端口配置".to_owned(), super::ToastLevel::Info)
+                    };
+                    state.push_toast(message, level);
+                    state.clipper_port_input.clear();
+                }
+                Err(e) => state.error_message = Some(format!("设置剪藏端口失败：{e}")),
+            },
+            Err(e) => state.error_message = Some(format!("剪藏端口无效：{e}")),
+        }
+    }
+    if regenerate_clipper_token {
+        match backend.regenerate_clipper_token() {
+            Ok(token) => {
+                state.clipper_token = token;
+                state.clipper_token_loaded = true;
+                state.push_toast(
+                    "Token 已重新生成，旧 Token 已失效，请更新浏览器扩展配置",
+                    super::ToastLevel::Info,
+                );
+            }
+            Err(e) => state.error_message = Some(format!("重新生成 Token 失败：{e}")),
+        }
+    }
+    if copy_clipper_token {
+        if state.clipper_token.is_empty() {
+            state.push_toast("Token 尚未生成", super::ToastLevel::Warn);
+        } else {
+            match arboard::Clipboard::new()
+                .and_then(|mut clipboard| clipboard.set_text(state.clipper_token.clone()))
+            {
+                Ok(()) => state.push_toast("已复制 Token", super::ToastLevel::Info),
+                Err(e) => {
+                    state.push_toast(format!("复制 Token 失败：{e}"), super::ToastLevel::Error)
+                }
+            }
+        }
     }
     if open_help {
         state.open_help();

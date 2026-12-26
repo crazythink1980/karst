@@ -93,6 +93,8 @@ pub enum BackendEvent {
         path: PathBuf,
         error: String,
     },
+    /// 剪藏新建成功（M6b；UI 显示 Toast 并刷新列表；M7 可在此接入 AI 建议）
+    ClipImported { note_id: NoteId },
 }
 
 /// 后台任务完成后用于唤醒 UI 重绘的回调（`Shell::run` 注入）。
@@ -167,8 +169,61 @@ pub trait Annotations: Send + Sync {
     }
 }
 
+/// 剪藏服务状态（UI 面向；`karst-app` 从 `karst-clipper` 转换）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClipperStatus {
+    pub running: bool,
+    pub port: Option<u16>,
+    /// 启动失败/停用原因；正常停止为 `None`。
+    pub reason: Option<String>,
+}
+
+impl ClipperStatus {
+    pub fn stopped() -> Self {
+        Self::default()
+    }
+
+    pub fn disabled(reason: impl Into<String>) -> Self {
+        Self {
+            running: false,
+            port: None,
+            reason: Some(reason.into()),
+        }
+    }
+}
+
+/// 剪藏服务生命周期控制（M6b；`Backend` 的 supertrait）。
+///
+/// 非剪藏后端（如 bench/mock 的通用实现）可使用默认实现；`karst-app::App` 实现真实控制。
+pub trait ClipperControl: Send + Sync {
+    fn start_clipper(&self) -> Result<ClipperStatus, UiError> {
+        Err(UiError::new("当前后端不支持剪藏服务"))
+    }
+
+    fn stop_clipper(&self) -> Result<ClipperStatus, UiError> {
+        Err(UiError::new("当前后端不支持剪藏服务"))
+    }
+
+    fn clipper_status(&self) -> ClipperStatus {
+        ClipperStatus::default()
+    }
+
+    /// 读取当前完整 token（设置页显示前 8 位/复制时调用；不随状态查询高频调用）。
+    fn clipper_token(&self) -> Result<String, UiError> {
+        Err(UiError::new("当前后端不支持剪藏服务"))
+    }
+
+    fn regenerate_clipper_token(&self) -> Result<String, UiError> {
+        Err(UiError::new("当前后端不支持剪藏服务"))
+    }
+
+    fn set_clipper_port(&self, _port: Option<u16>) -> Result<ClipperStatus, UiError> {
+        Err(UiError::new("当前后端不支持剪藏服务"))
+    }
+}
+
 /// 应用层后端（`karst-app::App` 实现）。
-pub trait Backend: Send + Sync + NoteStore + Annotations {
+pub trait Backend: Send + Sync + NoteStore + Annotations + ClipperControl {
     /// 按路径同步打开一篇笔记：返回文档与初始 `BlockIdAllocator`
     /// （实现以空 old 调 `match_block_ids` 生成全部 BlockId）。
     fn open_note(&self, path: &Path) -> Result<(Document, BlockIdAllocator), UiError>;

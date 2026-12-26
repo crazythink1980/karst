@@ -16,6 +16,7 @@
 //! 仍不做 slug（文件名直接用 NoteId）。
 
 pub mod atomic;
+pub mod config;
 pub mod error;
 pub mod journal;
 pub mod notify;
@@ -26,7 +27,8 @@ pub mod vault;
 #[cfg(test)]
 mod test_support;
 
-pub use atomic::atomic_write;
+pub use atomic::{atomic_write, atomic_write_private};
+pub use config::{AiSettings, AppConfig, ClipperSettings};
 pub use error::VaultError;
 pub use journal::{BufferedJournal, JournalEntry, JournalState};
 pub use notify::{FileEvent, VaultWatcher};

@@ -24,7 +24,10 @@ pub mod icons;
 pub mod state;
 pub mod widgets;
 
-pub use backend::{Annotations, Backend, BackendEvent, ChangeKind, Intent, NoteStore, UiError};
+pub use backend::{
+    Annotations, Backend, BackendEvent, ChangeKind, ClipperControl, ClipperStatus, Intent,
+    NoteStore, UiError,
+};
 pub use icons::{Icon, icon_button, paint_icon};
 pub use karst_core::NotebookInfo;
 pub use karst_editor_egui::{STRONG_FONT_FAMILY, WindowHost};

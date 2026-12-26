@@ -59,6 +59,19 @@ pub fn now_utc() -> DateTime<Utc> {
     Utc::now()
 }
 
+/// Unix 毫秒时间戳 → `DateTime<Utc>`；超出 chrono 可表示范围返回 `None`。
+///
+/// 供 Joplin 剪藏等外部协议（时间字段为 Unix 毫秒）重建 frontmatter 使用，
+/// 下游无需直接依赖 chrono。
+pub fn datetime_from_unix_millis(ms: i64) -> Option<DateTime<Utc>> {
+    chrono::DateTime::from_timestamp_millis(ms).map(|dt| dt.with_timezone(&Utc))
+}
+
+/// `DateTime<Utc>` → Unix 毫秒时间戳（截断亚毫秒精度）。
+pub fn unix_millis_from_datetime(dt: &DateTime<Utc>) -> i64 {
+    dt.timestamp_millis()
+}
+
 /// 解析 RFC 3339 时间文本为 UTC 时间；非法文本返回 `None`。
 pub fn parse_rfc3339_utc(s: &str) -> Option<DateTime<Utc>> {
     chrono::DateTime::parse_from_rfc3339(s)

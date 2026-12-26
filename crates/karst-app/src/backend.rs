@@ -6,7 +6,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
 use karst_core::{
-    Block, BlockKind, Command, Document, Frontmatter, NoteId, NoteSummary, NotebookInfo,
+    Block, BlockId, BlockKind, Command, Document, Frontmatter, NoteId, NoteSummary, NotebookInfo,
     ParsedNote, SessionState, match_block_ids_with_batch_alloc,
 };
 use karst_editor::BlockIdAllocator;
@@ -152,6 +152,104 @@ pub(crate) fn create_note_with_meta_failing_in(
     Ok((path, document, BlockIdAllocator::new(next_block_id)))
 }
 
+/// 剪藏新建：用给定 frontmatter + blocks 一次原子创建笔记（分配 BlockId、写盘、索引、journal state）。
+///
+/// 事务顺序与 `create_note_with_meta_failing_in` 一致；任一步失败回滚文件/索引/journal state/known_hashes。
+pub(crate) fn create_note_with_blocks_in(
+    vault: &Vault,
+    index: &Arc<Mutex<IndexDb>>,
+    watcher: &Arc<VaultWatcher>,
+    known_hashes: &Arc<Mutex<HashMap<NoteId, u64>>>,
+    meta: Frontmatter,
+    mut blocks: Vec<Block>,
+    notebook: Option<&str>,
+) -> Result<(PathBuf, Document, BlockIdAllocator), UiError> {
+    let note_id = meta.id.clone();
+    if blocks.is_empty() {
+        blocks.push(Block {
+            id: BlockId(0),
+            kind: BlockKind::Paragraph,
+            text: String::new(),
+        });
+    }
+    if let Some(name) = notebook {
+        vault.require_notebook(name).map_err(to_ui_error)?;
+    }
+    let path = vault
+        .note_path_in(notebook, &note_id)
+        .map_err(to_ui_error)?;
+    if path.exists() {
+        return Err(UiError::new(format!("笔记文件已存在：{}", path.display())));
+    }
+    let ids = {
+        let mut db = index.lock().expect("index 锁可用");
+        db.alloc_block_ids(&note_id, blocks.len())
+            .map_err(to_ui_error)?
+    };
+    for (block, id) in blocks.iter_mut().zip(ids) {
+        block.id = id;
+    }
+    let hash = vault
+        .write_note(&path, &meta, &blocks)
+        .map_err(to_ui_error)?;
+    let rollback = || {
+        let _ = std::fs::remove_file(&path);
+        let _ = vault.journal_clear(&note_id);
+        let _ = vault.journal_state_clear(&note_id);
+        if let Ok(mut db) = index.lock() {
+            let _ = db.remove_note(&note_id);
+        }
+        known_hashes
+            .lock()
+            .expect("known_hashes 锁可用")
+            .remove(&note_id);
+    };
+    let parsed = ParsedNote {
+        frontmatter: meta.clone(),
+        blocks: blocks.clone(),
+    };
+    let journal_hash = match vault.journal_fingerprint(&note_id) {
+        Ok(hash) => hash,
+        Err(e) => {
+            rollback();
+            return Err(to_ui_error(e));
+        }
+    };
+    let next_block_id = match (|| -> Result<u64, UiError> {
+        let mut db = index.lock().expect("index 锁可用");
+        db.upsert_from_parsed(&note_id, &path, &parsed, hash)
+            .map_err(to_ui_error)?;
+        db.next_block_id().map_err(to_ui_error)
+    })() {
+        Ok(next) => next,
+        Err(e) => {
+            rollback();
+            return Err(e);
+        }
+    };
+    let state = JournalState {
+        saved_md_hash: hash,
+        saved_journal_seq: 0,
+        saved_journal_hash: journal_hash,
+        block_ids: parsed.blocks.iter().map(|block| block.id.0).collect(),
+        next_block_id: Some(next_block_id),
+    };
+    if let Err(e) = vault.journal_state_write(&note_id, &state) {
+        rollback();
+        return Err(to_ui_error(e));
+    }
+    watcher.register_recent_write(&path, hash);
+    known_hashes
+        .lock()
+        .expect("known_hashes 锁可用")
+        .insert(note_id, hash);
+    let document = Document {
+        meta,
+        blocks: blocks.clone(),
+    };
+    Ok((path, document, BlockIdAllocator::new(next_block_id)))
+}
+
 /// 创建一篇默认空 frontmatter 的新笔记；`None` 落在根目录（未分类）。
 pub(crate) fn create_empty_note(
     vault: &Vault,
@@ -247,7 +345,7 @@ impl App {
     ) -> Result<(), UiError> {
         self.startup.wait().map_err(UiError::new)?;
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        self.writer
+        self.writer_client
             .call(
                 WriteCmd::UpdateMeta {
                     note_id: note_id.clone(),
@@ -292,7 +390,7 @@ impl NoteStore for App {
             .vault
             .note_path_in(notebook, &id)
             .map_err(to_ui_error)?;
-        self.writer
+        self.writer_client
             .create_note_in(meta, notebook.map(str::to_owned))
             .map_err(UiError::new)?;
         Ok((id, path))
@@ -310,7 +408,7 @@ impl NoteStore for App {
     fn delete_note(&self, note_id: &NoteId) -> Result<(), UiError> {
         self.startup.wait().map_err(UiError::new)?;
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        self.writer
+        self.writer_client
             .call(
                 WriteCmd::DeleteNote {
                     note_id: note_id.clone(),
@@ -428,7 +526,7 @@ impl Backend for App {
         batch: &[Command],
         next_block_id: Option<u64>,
     ) -> Result<(), UiError> {
-        self.writer
+        self.writer_client
             .send(WriteCmd::Append {
                 note_id: note_id.clone(),
                 batch: batch.to_vec(),
@@ -446,7 +544,7 @@ impl Backend for App {
         blocks: &[Block],
     ) -> Result<(), UiError> {
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        let result = self.writer.call(
+        let result = self.writer_client.call(
             WriteCmd::Save {
                 note_id: note_id.clone(),
                 path: path.to_path_buf(),
@@ -467,7 +565,7 @@ impl Backend for App {
         fm: &Frontmatter,
         blocks: &[Block],
     ) -> Result<(), UiError> {
-        self.writer
+        self.writer_client
             .send(WriteCmd::Save {
                 note_id: note_id.clone(),
                 path: path.to_path_buf(),
@@ -487,7 +585,7 @@ impl Backend for App {
         blocks: &[Block],
     ) -> Result<(), UiError> {
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        let result = self.writer.call(
+        let result = self.writer_client.call(
             WriteCmd::Save {
                 note_id: note_id.clone(),
                 path: path.to_path_buf(),
@@ -503,7 +601,7 @@ impl Backend for App {
 
     fn discard_unsaved(&self, note_id: &NoteId) -> Result<(), UiError> {
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        self.writer
+        self.writer_client
             .call(
                 WriteCmd::Discard {
                     note_id: note_id.clone(),
@@ -516,7 +614,7 @@ impl Backend for App {
 
     fn flush_pending(&self) -> Result<(), UiError> {
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        self.writer
+        self.writer_client
             .call(WriteCmd::Barrier { reply: reply_tx }, reply_rx)
             .map_err(UiError::new)
     }

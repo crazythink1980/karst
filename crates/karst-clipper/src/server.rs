@@ -14,7 +14,7 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use karst_core::serde_json::{self, Value, json};
-use karst_core::{Block, BlockId, Command, Cursor, Frontmatter, NoteId};
+use karst_core::{Block, BlockKind, Frontmatter, NoteId, datetime_from_unix_millis};
 use karst_markdown::{html_to_markdown, looks_like_html, parse_fragment};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
@@ -519,25 +519,31 @@ async fn handle_update(
         Ok(None) => return not_found(),
         Err(err) => return clip_error_response(err),
     };
-    let mut commands = Vec::new();
+    let created = match datetime_from_unix_millis(record.created_time) {
+        Some(created) => created,
+        None => {
+            return json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Invalid existing note timestamps",
+            );
+        }
+    };
+    let updated = datetime_from_unix_millis(record.updated_time).unwrap_or(created);
+
+    let mut title = record.title;
+    let mut source_url = record.source_url;
+    let mut tags = record.tags;
+    let mut body = record.body;
 
     if let Some(value) = object.get("title") {
         match value {
-            Value::String(title) => {
-                let title = title.trim();
-                if title != record.title {
-                    commands.push(Command::SetMeta {
-                        key: "title".to_owned(),
-                        value: json!(title),
-                    });
-                }
-            }
+            Value::String(raw) => title = raw.trim().to_owned(),
             Value::Null => {}
             _ => return json_error(StatusCode::BAD_REQUEST, "title must be a string"),
         }
     }
     if let Some(value) = object.get("source_url") {
-        let new_url = match value {
+        source_url = match value {
             Value::String(url) => {
                 let trimmed = url.trim();
                 (!trimmed.is_empty()).then(|| trimmed.to_owned())
@@ -545,21 +551,12 @@ async fn handle_update(
             Value::Null => None,
             _ => return json_error(StatusCode::BAD_REQUEST, "source_url must be a string"),
         };
-        if new_url != record.source_url {
-            commands.push(Command::SetMeta {
-                key: "source_url".to_owned(),
-                value: match new_url {
-                    Some(url) => json!(url),
-                    None => Value::Null,
-                },
-            });
-        }
     }
     if let Some(value) = object.get("tags") {
-        let new_tags = match value {
+        tags = match value {
             Value::Null => Vec::new(),
             Value::Array(items) => {
-                let mut tags = Vec::new();
+                let mut normalized = Vec::new();
                 for item in items {
                     let Some(raw) = item.as_str() else {
                         return json_error(
@@ -568,44 +565,45 @@ async fn handle_update(
                         );
                     };
                     let tag = raw.trim().trim_start_matches('#').trim();
-                    if !tag.is_empty() && !tags.iter().any(|existing| existing == tag) {
-                        tags.push(tag.to_owned());
+                    if !tag.is_empty() && !normalized.iter().any(|existing| existing == tag) {
+                        normalized.push(tag.to_owned());
                     }
                 }
-                tags
+                normalized
             }
             _ => {
                 return json_error(StatusCode::BAD_REQUEST, "tags must be an array of strings");
             }
         };
-        if new_tags != record.tags {
-            commands.push(Command::SetMeta {
-                key: "tags".to_owned(),
-                value: json!(new_tags),
-            });
-        }
     }
     if let Some(value) = object.get("body") {
-        let body = match value {
+        body = match value {
             Value::String(body) => body.clone(),
             Value::Null => String::new(),
             _ => return json_error(StatusCode::BAD_REQUEST, "body must be a string"),
         };
-        let markdown = if looks_like_html(&body) {
-            html_to_markdown(&body)
-        } else {
-            body
-        };
-        let new_blocks = parse_fragment(&markdown);
-        commands.extend(block_diff_commands(&record.blocks, &new_blocks));
     }
 
-    if !commands.is_empty()
-        && let Err(err) = sink.update_clip(&note_id, commands)
-    {
-        return clip_error_response(err);
+    let markdown = if looks_like_html(&body) {
+        html_to_markdown(&body)
+    } else {
+        body
+    };
+    let blocks = parse_fragment(&markdown);
+    let frontmatter = Frontmatter {
+        id: note_id,
+        title,
+        created,
+        updated,
+        tags,
+        source_url,
+        extra: serde_json::Map::new(),
+    };
+    let target_id = frontmatter.id.clone();
+    match sink.update_clip(&target_id, frontmatter, blocks) {
+        Ok(()) => empty_response(StatusCode::NO_CONTENT),
+        Err(err) => clip_error_response(err),
     }
-    empty_response(StatusCode::NO_CONTENT)
 }
 
 fn handle_delete(raw_id: &str, sink: &dyn ClipSink) -> Response<Full<Bytes>> {
@@ -645,73 +643,11 @@ fn handle_tags(sink: &dyn ClipSink) -> Response<Full<Bytes>> {
     json_response(StatusCode::OK, json!({"items": items, "has_more": false}))
 }
 
-fn block_diff_commands(old_blocks: &[Block], new_blocks: &[Block]) -> Vec<Command> {
-    let mut commands = Vec::new();
-    let common = old_blocks.len().min(new_blocks.len());
-    for index in 0..common {
-        let old = &old_blocks[index];
-        let new = &new_blocks[index];
-        if old.kind != new.kind {
-            commands.push(Command::SetBlockKind {
-                block: old.id,
-                kind: new.kind.clone(),
-            });
-        }
-        if old.text != new.text {
-            let old_len = old.text.chars().count();
-            if old_len > 0 {
-                commands.push(Command::DeleteRange {
-                    start: Cursor {
-                        block: old.id,
-                        offset: 0,
-                    },
-                    end: Cursor {
-                        block: old.id,
-                        offset: old_len,
-                    },
-                });
-            }
-            if !new.text.is_empty() {
-                commands.push(Command::InsertText {
-                    at: Cursor {
-                        block: old.id,
-                        offset: 0,
-                    },
-                    text: new.text.clone(),
-                });
-            }
-        }
-    }
-    if old_blocks.len() > new_blocks.len() {
-        for old in &old_blocks[common..] {
-            commands.push(Command::DeleteBlock { block: old.id });
-        }
-    } else if new_blocks.len() > old_blocks.len() {
-        let mut next_id = old_blocks
-            .iter()
-            .map(|block| block.id.0)
-            .max()
-            .unwrap_or(0)
-            .saturating_add(1);
-        let mut after = old_blocks.last().map(|block| block.id);
-        for new in &new_blocks[common..] {
-            let block = Block {
-                id: BlockId(next_id),
-                kind: new.kind.clone(),
-                text: new.text.clone(),
-            };
-            next_id = next_id.saturating_add(1);
-            commands.push(Command::InsertBlock { after, block });
-            after = Some(BlockId(next_id - 1));
-        }
-    }
-    commands
-}
-
 fn derived_title(blocks: &[Block]) -> String {
-    let Some(block) = blocks.iter().find(|block| {
-        matches!(block.kind, karst_core::BlockKind::Heading(_)) && !block.text.trim().is_empty()
-    }) else {
+    let Some(block) = blocks
+        .iter()
+        .find(|block| matches!(block.kind, BlockKind::Heading(_)) && !block.text.trim().is_empty())
+    else {
         return String::new();
     };
     let line = block.text.trim().lines().next().unwrap_or("").trim();
@@ -942,52 +878,6 @@ mod tests {
         assert!(!constant_time_eq(b"abc", b"ab"));
         assert!(!constant_time_eq(b"", b"x"));
         assert!(constant_time_eq(b"", b""));
-    }
-
-    #[test]
-    fn block_diff_handles_text_kind_and_insert_delete() {
-        let old = vec![
-            Block {
-                id: BlockId(1),
-                kind: karst_core::BlockKind::Paragraph,
-                text: "old".to_owned(),
-            },
-            Block {
-                id: BlockId(2),
-                kind: karst_core::BlockKind::Paragraph,
-                text: "gone".to_owned(),
-            },
-        ];
-        let new = vec![
-            Block {
-                id: BlockId(9),
-                kind: karst_core::BlockKind::Paragraph,
-                text: "new".to_owned(),
-            },
-            Block {
-                id: BlockId(10),
-                kind: karst_core::BlockKind::Heading(2),
-                text: "added".to_owned(),
-            },
-            Block {
-                id: BlockId(11),
-                kind: karst_core::BlockKind::Paragraph,
-                text: "tail".to_owned(),
-            },
-        ];
-        let commands = block_diff_commands(&old, &new);
-        assert!(
-            commands
-                .iter()
-                .any(|cmd| matches!(cmd, Command::InsertBlock { .. }))
-        );
-        assert!(commands.iter().any(|cmd| matches!(
-            cmd,
-            Command::SetBlockKind {
-                block: BlockId(2),
-                ..
-            }
-        )));
     }
 
     #[tokio::test]

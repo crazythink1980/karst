@@ -15,3 +15,4 @@ serde.workspace = true
 serde_json.workspace = true
 # M2：notify 外部变更监听（回调形式，不依赖 tokio）
 notify.workspace = true
+tracing.workspace = true
