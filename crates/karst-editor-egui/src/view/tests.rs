@@ -4355,7 +4355,7 @@ fn image_cache_evicts_by_entry_and_pixel_budget_lru() {
     let make_ready = |name: &str, pixels: usize| {
         let texture = ctx.load_texture(
             name,
-            egui::ColorImage::from_rgba_unmultiplied([10, 10], &[255; 400]),
+            egui::ColorImage::from_rgba_unmultiplied([pixels, 1], &vec![255; pixels * 4]),
             egui::TextureOptions::LINEAR,
         );
         super::image::ImageState::Ready {
@@ -4464,4 +4464,41 @@ fn paste_guidelines_document_into_empty_paragraph_keeps_markdown_blocks() {
         "first={:?}",
         v.document().blocks[0]
     );
+}
+
+#[test]
+fn large_local_image_downscales_texture_but_preserves_display_aspect() {
+    let dir = temp_image_dir("downscale");
+    let path = dir.join("attachments/large.png");
+    let image = ::image::RgbaImage::from_pixel(4096, 1024, ::image::Rgba([20, 120, 220, 255]));
+    image.save(&path).unwrap();
+
+    let mut v = view(vec![
+        para(1, "intro"),
+        image_block(2, "attachments/large.png", "大图"),
+    ]);
+    v.set_attachment_root(Some(dir.clone()));
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
+    run_editor_frame(&ctx, &mut v, rect, Vec::new());
+
+    match v.image_cache.get("attachments/large.png") {
+        Some(super::image::ImageState::Ready { texture, size }) => {
+            assert_eq!(
+                texture.size(),
+                [2048, 512],
+                "4096×1024 纹理应按最大边长 2048 等比缩到 2048×512"
+            );
+            assert_eq!(*size, vec2(4096.0, 1024.0), "布局应保留原图尺寸比例");
+        }
+        _ => panic!("大图应成功解码并缓存"),
+    }
+    let layout = v.layout_cache.block_layout(BlockId(2)).unwrap();
+    let expected = 1024.0 * (layout.width / 4096.0) + v.style.paragraph_gap;
+    assert!(
+        (layout.height - expected).abs() < 1.0,
+        "显示高度仍应按原图比例计算: expected={expected}, actual={}",
+        layout.height
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

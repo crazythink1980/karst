@@ -53,7 +53,7 @@ karst-shell: proportional=Noto Sans (0.68MB, index=0), monospace=Noto Sans Mono 
 | --- | --- | --- |
 | 最近文档 `note_cache` | 2 个完整 `EditorView`；移入缓存时调用 `clear_visual_caches()` 释放布局/渲染/图片缓存，保留 Document、undo、滚动位置 | `karst-ui/src/state/actions.rs` |
 | `UndoStack` | 最大深度 256；命令文本粗估 8MB 预算；超限从最旧记录淘汰，始终保留最新一条 | `karst-editor/src/undo.rs` |
-| 图片纹理 `ImageCache` | 最多 32 项；约 64MB RGBA8 像素预算（16M 像素）；按 LRU 淘汰；滚回可重新加载 | `karst-editor-egui/src/view/image.rs` |
+| 图片纹理 `ImageCache` | 最多 32 项；约 64MB RGBA8 像素预算（16M 像素）；按 LRU 淘汰；滚回可重新加载；单张纹理上传前最大边长 2048 | `karst-editor-egui/src/view/image.rs` |
 | `rendered_paints` | 只保留视口上下各 2 个缓冲块 + active/cursor/selected/表格编辑块 | `karst-editor-egui/src/view/layout.rs` |
 | 布局高度 | 离屏释放行盒，但通过 `MemoryLayoutCache::release_layout_preserving_height` 写入高度估算；`total_height`/`block_top` 必须稳定 | `karst-editor/src/layout.rs` |
 
@@ -61,6 +61,7 @@ karst-shell: proportional=Noto Sans (0.68MB, index=0), monospace=Noto Sans Mono 
 
 - **不得**把 `MemoryLayoutCache` 的高度/前缀和简单丢弃：滚动条依赖总高，离屏只能释放“行盒细节/渲染 galley”，不能释放高度。
 - 图片纹理缓存淘汰后不能导致“图永远变占位”：被绘制时通过 `get()` 刷新 LRU；可见图片不能因为一次插入被驱逐到消失。
+- 图片解码禁止同时保留 `DynamicImage` + `to_rgba8()` 副本 + `ColorImage` 三份完整 RGBA；使用 `into_rgba8()`，上传前释放中间缓冲，并在超过 2048 最大边长时先等比降采样再生成纹理。布局/显示使用原图尺寸比例，纹理像素预算按实际上传纹理统计。
 - 撤销栈不得无限增长；不得在每次 push 时做完整序列化，只做命令文本/结构的粗估字节数。
 - 缓存容量或预算变更必须更新本文件、相关测试和 README/DESIGN 的基线说明。
 

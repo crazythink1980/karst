@@ -27,8 +27,9 @@ pub(crate) enum ImageState {
 impl ImageState {
     fn pixel_count(&self) -> usize {
         match self {
-            ImageState::Ready { size, .. } if size.x > 0.0 && size.y > 0.0 => {
-                (size.x as usize).saturating_mul(size.y as usize)
+            ImageState::Ready { texture, .. } => {
+                let [width, height] = texture.size();
+                width.saturating_mul(height)
             }
             _ => 0,
         }
@@ -38,6 +39,9 @@ impl ImageState {
 const IMAGE_CACHE_MAX_ENTRIES: usize = 32;
 /// 约 64MB RGBA8 纹理（4 字节/像素）的像素预算。
 const IMAGE_CACHE_MAX_PIXELS: usize = 16 * 1024 * 1024;
+/// 单张纹理上传前的最大边长；编辑器正文通常远小于该尺寸，显示时等比拉伸即可。
+/// 避免 4K/8K 截图以原始分辨率常驻纹理内存，也缩短首次上传时间。
+const IMAGE_TEXTURE_MAX_SIDE: u32 = 2048;
 
 struct ImageEntry {
     state: ImageState,
@@ -202,33 +206,61 @@ fn resolve_target(root: Option<&Path>, url: &str) -> ImageTarget {
     }
 }
 
+fn fit_texture_dimensions(width: u32, height: u32) -> (u32, u32) {
+    if width <= IMAGE_TEXTURE_MAX_SIDE && height <= IMAGE_TEXTURE_MAX_SIDE {
+        return (width, height);
+    }
+    let scale = IMAGE_TEXTURE_MAX_SIDE as f32 / width.max(height) as f32;
+    let target_width = ((width as f32 * scale).round() as u32).clamp(1, IMAGE_TEXTURE_MAX_SIDE);
+    let target_height = ((height as f32 * scale).round() as u32).clamp(1, IMAGE_TEXTURE_MAX_SIDE);
+    (target_width, target_height)
+}
+
 fn load_image(path: &Path, url: &str, ctx: &Context) -> ImageState {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(_) => return ImageState::Missing,
     };
-    match image::load_from_memory(&bytes) {
-        Ok(decoded) => {
-            let rgba = decoded.to_rgba8();
-            let (width, height) = rgba.dimensions();
-            if width == 0 || height == 0 {
-                return ImageState::Failed;
-            }
-            let color_image = ColorImage::from_rgba_unmultiplied(
-                [width as usize, height as usize],
-                rgba.as_raw(),
-            );
-            let texture = ctx.load_texture(
-                format!("karst-image:{url}"),
-                color_image,
-                TextureOptions::LINEAR,
-            );
-            ImageState::Ready {
-                texture,
-                size: Vec2::new(width as f32, height as f32),
-            }
-        }
-        Err(_) => ImageState::Failed,
+    let decoded = match image::load_from_memory(&bytes) {
+        Ok(decoded) => decoded,
+        Err(_) => return ImageState::Failed,
+    };
+    // 压缩字节不再需要；提前释放，避免和高分辨率 RGBA 同时驻留。
+    drop(bytes);
+    // into_rgba8 在源已是 RGBA8 时直接移动；比 to_rgba8 少一次整图克隆。
+    let rgba = decoded.into_rgba8();
+    let (width, height) = rgba.dimensions();
+    if width == 0 || height == 0 {
+        return ImageState::Failed;
+    }
+    let (target_width, target_height) = fit_texture_dimensions(width, height);
+    let rgba = if target_width != width || target_height != height {
+        let resized = image::imageops::resize(
+            &rgba,
+            target_width,
+            target_height,
+            image::imageops::FilterType::Triangle,
+        );
+        drop(rgba);
+        resized
+    } else {
+        rgba
+    };
+    let color_image = ColorImage::from_rgba_unmultiplied(
+        [target_width as usize, target_height as usize],
+        rgba.as_raw(),
+    );
+    // ColorImage 已拥有像素；在上传前释放 RGBA 中间缓冲，降低峰值。
+    drop(rgba);
+    let texture = ctx.load_texture(
+        format!("karst-image:{url}"),
+        color_image,
+        TextureOptions::LINEAR,
+    );
+    ImageState::Ready {
+        texture,
+        // 布局/显示使用原图比例；纹理本身可能已按最大边长降采样。
+        size: Vec2::new(width as f32, height as f32),
     }
 }
 
