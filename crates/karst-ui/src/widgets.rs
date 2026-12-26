@@ -762,7 +762,11 @@ fn modal_dialog_impl(
     let screen_height = ctx.content_rect().height();
     let max_total = (screen_height * 0.75).min(640.0);
     let body_max = (max_total - 48.0 - 56.0 - 40.0).max(80.0);
-    let modal = egui::Modal::new(Id::unique(id))
+    let modal_id = Id::unique(id);
+    let drag_id = modal_id.with("title_drag_offset");
+    let drag_offset = ctx.data(|data| data.get_temp::<egui::Vec2>(drag_id).unwrap_or_default());
+    let modal = egui::Modal::new(modal_id)
+        .area(egui::Modal::default_area(modal_id).anchor(egui::Align2::CENTER_CENTER, drag_offset))
         .backdrop_color(tokens.colors.backdrop)
         .frame(
             Frame::NONE
@@ -778,44 +782,62 @@ fn modal_dialog_impl(
                 ui.set_max_height(height);
             }
 
-            // Header：左对齐标题 + 右侧 28px 关闭按钮；无大灰条。
-            let header = Frame::NONE
-                .inner_margin(Margin {
-                    left: 20,
-                    right: 20,
-                    top: 0,
-                    bottom: 0,
-                })
-                .show(ui, |ui| {
-                    ui.allocate_ui_with_layout(
-                        vec2(ui.available_width(), 48.0),
-                        Layout::left_to_right(Align::Center),
+            // Header：左侧标题、右侧 28px 关闭按钮；标题栏区域可拖动整个弹窗。
+            let (header_rect, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::hover());
+            let drag_rect = Rect::from_min_max(
+                header_rect.min,
+                pos2(
+                    header_rect.right() - if dismissible { 48.0 } else { 0.0 },
+                    header_rect.bottom(),
+                ),
+            );
+            let header_drag = ui
+                .interact(drag_rect, modal_id.with("title_drag"), Sense::drag())
+                .on_hover_cursor(egui::CursorIcon::Grab);
+            if header_drag.dragged() {
+                let delta = header_drag.drag_delta();
+                if delta != egui::Vec2::ZERO {
+                    ui.ctx().data_mut(|data| {
+                        *data.get_temp_mut_or_default::<egui::Vec2>(drag_id) += delta;
+                    });
+                }
+            }
+            ui.painter().text(
+                pos2(header_rect.left() + 20.0, header_rect.center().y),
+                Align2::LEFT_CENTER,
+                title,
+                FontId::new(
+                    17.0,
+                    egui::FontFamily::Name(crate::STRONG_FONT_FAMILY.into()),
+                ),
+                tokens.colors.text_primary,
+            );
+            if dismissible {
+                let close_rect = Rect::from_center_size(
+                    pos2(header_rect.right() - 20.0 - 14.0, header_rect.center().y),
+                    vec2(28.0, 28.0),
+                );
+                let clicked = ui
+                    .scope_builder(
+                        egui::UiBuilder::new().max_rect(close_rect).layout(
+                            egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                        ),
                         |ui| {
-                            ui.label(
-                                RichText::new(title)
-                                    .size(17.0)
-                                    .strong()
-                                    .color(tokens.colors.text_primary),
-                            );
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if dismissible
-                                    && crate::icons::icon_button_sized(
-                                        ui,
-                                        tokens,
-                                        Icon::Close,
-                                        "关闭",
-                                        tokens.colors.bg_content,
-                                        28.0,
-                                    )
-                                    .clicked()
-                                {
-                                    close_button_clicked = true;
-                                }
-                            });
+                            crate::icons::icon_button_sized(
+                                ui,
+                                tokens,
+                                Icon::Close,
+                                "关闭",
+                                tokens.colors.bg_content,
+                                28.0,
+                            )
+                            .clicked()
                         },
-                    );
-                });
-            let header_rect = header.response.rect;
+                    )
+                    .inner;
+                close_button_clicked = clicked;
+            }
             ui.painter().line_segment(
                 [header_rect.left_bottom(), header_rect.right_bottom()],
                 Stroke::new(1.0, tokens.colors.border_subtle),

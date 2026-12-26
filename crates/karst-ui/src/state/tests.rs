@@ -4429,3 +4429,163 @@ fn settings_dialog_size_is_fixed_across_sections() {
         "设置窗口应在不同分组间保持固定尺寸: appearance={appearance:?} general={general:?} features={features:?}"
     );
 }
+
+#[test]
+fn modal_title_bar_drag_moves_dialog() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.open_settings();
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+    fn title_pos(
+        ctx: &egui::Context,
+        backend: &Arc<dyn Backend>,
+        state: &mut UiState,
+        screen: egui::Rect,
+    ) -> Pos2 {
+        for _ in 0..3 {
+            let out = ctx.run_pass(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ctx| render(ctx, backend, state),
+            );
+            out.drop_without_applying_deltas();
+        }
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| render(ctx, backend, state),
+        );
+        fn walk(shape: &egui::Shape) -> Option<Pos2> {
+            match shape {
+                egui::Shape::Text(text) if text.galley.text() == "设置" => Some(text.pos),
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(walk),
+                _ => None,
+            }
+        }
+        let pos = out.shapes.iter().find_map(|clipped| walk(&clipped.shape));
+        out.drop_without_applying_deltas();
+        pos.expect("应渲染设置弹窗标题")
+    }
+
+    let before = title_pos(&ctx, &backend, &mut state, screen);
+    let start = before + Vec2::new(24.0, 10.0);
+    let end = start + Vec2::new(70.0, 35.0);
+    let press = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            events: vec![
+                egui::Event::PointerMoved(start),
+                egui::Event::PointerButton {
+                    pos: start,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    press.drop_without_applying_deltas();
+    let drag = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            events: vec![egui::Event::PointerMoved(end)],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    drag.drop_without_applying_deltas();
+    let release = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            events: vec![egui::Event::PointerButton {
+                pos: end,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    release.drop_without_applying_deltas();
+    let after = title_pos(&ctx, &backend, &mut state, screen);
+    assert!(
+        (after.x - before.x - 70.0).abs() < 1.0 && (after.y - before.y - 35.0).abs() < 1.0,
+        "拖动标题栏应移动弹窗: before={before:?} after={after:?}"
+    );
+    assert!(state.settings_open, "拖动标题栏不应关闭弹窗");
+}
+
+#[test]
+fn modal_close_button_still_closes_settings() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.open_settings();
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+    for _ in 0..3 {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, &mut state),
+        );
+        out.drop_without_applying_deltas();
+    }
+    let out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    fn walk(shape: &egui::Shape) -> Option<Pos2> {
+        match shape {
+            egui::Shape::Text(text) if text.galley.text() == "设置" => Some(text.pos),
+            egui::Shape::Vec(shapes) => shapes.iter().find_map(walk),
+            _ => None,
+        }
+    }
+    let title = out
+        .shapes
+        .iter()
+        .find_map(|clipped| walk(&clipped.shape))
+        .expect("应渲染设置标题");
+    out.drop_without_applying_deltas();
+    // 固定宽度 760，标题左内边距 20，X 按钮 28px 且距右 20px。
+    let close = Pos2::new(title.x + 760.0 - 20.0 - 20.0 - 14.0, title.y + 10.0);
+    for pressed in [true, false] {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![
+                    egui::Event::PointerMoved(close),
+                    egui::Event::PointerButton {
+                        pos: close,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                focused: true,
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, &mut state),
+        );
+        out.drop_without_applying_deltas();
+    }
+    assert!(!state.settings_open, "点击标题栏关闭按钮应关闭设置窗口");
+}
