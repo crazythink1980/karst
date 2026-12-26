@@ -8,6 +8,21 @@ fn repaint_decision_is_immediate_only_for_zero_delay() {
 }
 
 #[test]
+fn delayed_repaint_deadline_schedules_finite_delays_only() {
+    let now = Instant::now();
+    assert_eq!(delayed_repaint_deadline(Duration::ZERO, now), None);
+    assert_eq!(
+        delayed_repaint_deadline(Duration::from_millis(16), now),
+        Some(now + Duration::from_millis(16))
+    );
+    assert_eq!(delayed_repaint_deadline(Duration::MAX, now), None);
+    assert_eq!(
+        delayed_repaint_deadline(Duration::from_secs(7200), now),
+        None
+    );
+}
+
+#[test]
 fn shell_event_variants_are_debug_and_clone() {
     let e = ShellEvent::Wake;
     assert_eq!(e.clone(), ShellEvent::Wake);

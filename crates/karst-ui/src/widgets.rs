@@ -2,7 +2,7 @@
 //!
 //! 组件只接收 [`DesignTokens`] 与业务数据，不直接读全局样式；所有颜色/间距/圆角来自 token。
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use egui::{
     Align, Align2, Button, Color32, Context, CornerRadius, FontFamily, FontId, Frame, Id, Layout,
@@ -277,7 +277,14 @@ pub fn toast(ui: &mut Ui, tokens: &DesignTokens, toast: &Toast, now: Instant) ->
         ToastLevel::Warn => (Icon::Warning, tokens.colors.warning),
         ToastLevel::Error => (Icon::Close, tokens.colors.error),
     };
-    ui.ctx().request_repaint();
+    // 前 3 秒无需逐帧重绘，只在淡出开始/进行中请求下一次绘制。
+    if age.as_secs_f32() < 3.0 {
+        ui.ctx().request_repaint_after(Duration::from_secs_f32(
+            (3.0 - age.as_secs_f32()).max(0.001),
+        ));
+    } else {
+        ui.ctx().request_repaint_after(Duration::from_millis(16));
+    }
     egui::Area::new(Id::unique("karst_toast"))
         .anchor(
             Align2::RIGHT_BOTTOM,
@@ -652,7 +659,7 @@ pub fn loading_three_dots(ui: &mut Ui, tokens: &DesignTokens, time: f32) {
             );
         }
     });
-    ui.ctx().request_repaint();
+    ui.ctx().request_repaint_after(Duration::from_millis(33));
 }
 
 /// 模态弹窗关闭请求（X / 遮罩 / Esc）。
@@ -779,8 +786,8 @@ pub fn modal_dialog(
         && !modal.any_popup_open
         && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     let close_requested = close_button_clicked || escape;
-    // 新模态 Area 需要下一帧才能进入 egui 图层顺序并绘制，主动请求一次重绘。
-    ctx.request_repaint();
+    // 新模态 Area 需要下一帧才能进入 egui 图层顺序并绘制；这次重绘由 UiState
+    // 在“无模态 → 有模态”的切换帧统一请求，避免模态打开期间每帧空转。
     ModalDialogResponse { close_requested }
 }
 

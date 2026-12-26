@@ -47,6 +47,16 @@ pub(crate) fn should_request_redraw(repaint_delay: Duration) -> bool {
     repaint_delay.is_zero()
 }
 
+/// 把 egui 的非零 `repaint_delay` 转为可调度的截止时间；零延迟由立即重绘处理，
+/// `Duration::MAX`/超长延迟视为“无需定时唤醒”。
+pub(crate) fn delayed_repaint_deadline(repaint_delay: Duration, now: Instant) -> Option<Instant> {
+    if repaint_delay.is_zero() || repaint_delay >= Duration::from_secs(3600) {
+        None
+    } else {
+        Some(now + repaint_delay)
+    }
+}
+
 /// 事件循环持有者。
 pub struct Shell {
     egui_ctx: egui::Context,
@@ -63,6 +73,8 @@ pub struct Shell {
     /// M1 恒为 false（托盘 M5 才接入）
     #[allow(dead_code)]
     tray_attached: bool,
+    /// egui 的延迟重绘截止时间（Toast 淡出、模态/加载动画等）。
+    repaint_deadline: Option<Instant>,
 }
 
 impl Shell {
@@ -82,6 +94,7 @@ impl Shell {
             window: None,
             ui_state: None,
             tray_attached: false,
+            repaint_deadline: None,
         }
     }
 
@@ -133,9 +146,12 @@ impl Shell {
             &rt.window,
         );
 
-        if should_request_redraw(repaint_delay) {
+        let request_now = should_request_redraw(repaint_delay);
+        let next_repaint_deadline = delayed_repaint_deadline(repaint_delay, Instant::now());
+        if request_now {
             rt.window.request_redraw();
         }
+        self.repaint_deadline = next_repaint_deadline;
     }
 
     /// 关闭流程：`ui.flush(&backend)` → 成功退出；失败保留窗口并显示错误。
@@ -279,13 +295,24 @@ impl ApplicationHandler<ShellEvent> for Shell {
             }
         }
 
-        // 2) ControlFlow 优先级：有重绘请求 → Wait；有自动保存 deadline → WaitUntil；否则 Wait
-        if self.egui_ctx.has_requested_repaint() {
-            if let Some(rt) = self.window.as_ref() {
-                rt.window.request_redraw();
+        // 2) ControlFlow 优先级：立即重绘由 render_frame 直接 request_redraw；
+        //    延迟重绘（Toast/动画/加载）与自动保存统一走 WaitUntil 定时唤醒。
+        //    不能使用 egui_ctx.has_requested_repaint()：它对延迟重绘也返回 true，
+        //    会导致 about_to_wait 每帧立即唤醒，CPU 空转。
+        if let Some(repaint_at) = self.repaint_deadline {
+            if Instant::now() >= repaint_at {
+                self.repaint_deadline = None;
+                if let Some(rt) = self.window.as_ref() {
+                    rt.window.request_redraw();
+                }
+            } else {
+                next_deadline = Some(match next_deadline {
+                    Some(existing) => existing.min(repaint_at),
+                    None => repaint_at,
+                });
             }
-            event_loop.set_control_flow(ControlFlow::Wait);
-        } else if let Some(deadline) = next_deadline {
+        }
+        if let Some(deadline) = next_deadline {
             event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
         } else {
             event_loop.set_control_flow(ControlFlow::Wait);

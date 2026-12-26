@@ -4254,3 +4254,35 @@ fn new_notebook_modal_creates_with_selected_icon() {
     );
     assert!(!state.new_notebook_open);
 }
+
+#[test]
+fn stable_modal_does_not_request_continuous_repaint() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.open_settings();
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+    let mut delays = Vec::new();
+    for index in 0..4 {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(index as f64 * 0.2),
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, &mut state),
+        );
+        delays.push(
+            out.viewport_output
+                .get(&egui::ViewportId::ROOT)
+                .map(|viewport| viewport.repaint_delay)
+                .unwrap_or(std::time::Duration::ZERO),
+        );
+        out.drop_without_applying_deltas();
+    }
+    assert!(
+        delays.iter().skip(2).all(|delay| !delay.is_zero()),
+        "模态淡入完成后的稳定帧不应持续请求立即重绘: {delays:?}"
+    );
+}

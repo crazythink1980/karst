@@ -505,5 +505,10 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
             state.error_message = Some(format!("处理冲突失败：{e}"));
         }
     }
-    state.modal_was_open = state.has_modal();
+    let modal_now = state.has_modal();
+    if modal_now && !state.modal_was_open {
+        // 新打开的 egui::Modal/Area 需要下一帧才能进入图层顺序并绘制。
+        ctx.request_repaint();
+    }
+    state.modal_was_open = modal_now;
 }
