@@ -6,6 +6,7 @@ use egui::Context;
 
 use crate::backend::Backend;
 use crate::design::{DesignTokens, Theme};
+use crate::icons::Icon;
 use crate::widgets;
 
 use super::format::{format_local_datetime, truncate_to_width};
@@ -322,7 +323,8 @@ fn theme_segment(
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// 设置弹窗：左侧分区导航 + 右侧分组卡片；快捷键在独立“快捷键与帮助”窗口。
+/// 设置弹窗：固定尺寸（默认 760×540），左侧图标分区导航 + 右侧可滚动卡片内容；
+/// 快捷键在独立“快捷键与帮助”窗口。
 pub(crate) fn render_settings(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
     if !state.settings_open {
         return;
@@ -333,39 +335,47 @@ pub(crate) fn render_settings(ctx: &Context, backend: &Arc<dyn Backend>, state: 
     let mut open_help = false;
     let mut pick_theme: Option<Theme> = None;
 
-    let response = widgets::modal_dialog(
+    let screen = ctx.content_rect();
+    let modal_width = 760.0_f32.min((screen.width() - 32.0).max(320.0));
+    let modal_height = 540.0_f32.min((screen.height() - 32.0).max(320.0));
+    let body_height = (modal_height - 48.0 - 56.0).max(1.0);
+    let sidebar_width = 188.0;
+
+    let response = widgets::modal_dialog_fixed(
         ctx,
         &tokens,
         "karst_settings",
         "设置",
-        580.0,
+        modal_width,
+        modal_height,
         true,
         |ui| {
             ui.horizontal_top(|ui| {
-                // 左侧分区导航栏：固定 140px 外宽，内部垂直排列。
-                ui.allocate_ui_with_layout(
-                    egui::vec2(140.0, 176.0),
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let sidebar = ui.allocate_ui_with_layout(
+                    egui::vec2(sidebar_width, body_height),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
-                        ui.set_min_width(140.0);
+                        ui.set_min_width(sidebar_width);
+                        ui.set_max_width(sidebar_width);
+                        ui.set_min_height(body_height);
                         egui::Frame::NONE
                             .fill(tokens.colors.bg_sidebar)
-                            .stroke(egui::Stroke::new(1.0, tokens.colors.border_subtle))
-                            .corner_radius(tokens.radius.md)
-                            .inner_margin(egui::Margin::symmetric(6, 8))
+                            .inner_margin(egui::Margin::symmetric(12, 16))
                             .show(ui, |ui| {
-                                ui.set_min_width(128.0);
-                                ui.set_max_width(128.0);
-                                ui.set_min_height(160.0);
+                                ui.set_min_width(sidebar_width - 24.0);
+                                ui.set_max_width(sidebar_width - 24.0);
+                                ui.set_min_height((body_height - 32.0).max(1.0));
                                 ui.vertical(|ui| {
-                                    for (section, label) in [
-                                        (SettingsSection::Appearance, "外观"),
-                                        (SettingsSection::General, "常规"),
-                                        (SettingsSection::Features, "剪藏与 AI"),
+                                    for (section, icon, label) in [
+                                        (SettingsSection::Appearance, Icon::Sun, "外观"),
+                                        (SettingsSection::General, Icon::Settings, "常规"),
+                                        (SettingsSection::Features, Icon::Star, "剪藏与 AI"),
                                     ] {
                                         if widgets::nav_item(
                                             ui,
                                             &tokens,
+                                            icon,
                                             label,
                                             state.settings_section == section,
                                         )
@@ -373,191 +383,214 @@ pub(crate) fn render_settings(ctx: &Context, backend: &Arc<dyn Backend>, state: 
                                         {
                                             state.settings_section = section;
                                         }
-                                        ui.add_space(2.0);
+                                        ui.add_space(3.0);
                                     }
                                 });
                             });
                     },
                 );
+                let sidebar_rect = sidebar.response.rect;
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(sidebar_rect.right(), sidebar_rect.top()),
+                        egui::pos2(sidebar_rect.right(), sidebar_rect.bottom()),
+                    ],
+                    egui::Stroke::new(1.0, tokens.colors.border_subtle),
+                );
 
-                ui.add_space(16.0);
-
-                // 右侧内容区：固定 384px，与左侧对齐；内容少时不再撑出大块空白。
+                let content_width = ui.available_width().max(1.0);
                 ui.allocate_ui_with_layout(
-                    egui::vec2(384.0, 176.0),
+                    egui::vec2(content_width, body_height),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
-                        ui.set_min_width(384.0);
-                        ui.set_min_height(176.0);
-                        match state.settings_section {
-                            SettingsSection::Appearance => {
-                                settings_card(ui, &tokens, "主题外观", None, |ui| {
-                                    settings_field(ui, &tokens, "界面主题", |ui| {
-                                        egui::Frame::NONE
-                                            .fill(tokens.colors.bg_input)
-                                            .stroke(egui::Stroke::new(
-                                                1.0,
-                                                tokens.colors.border_subtle,
-                                            ))
-                                            .corner_radius(tokens.radius.md)
-                                            .inner_margin(egui::Margin::symmetric(4, 3))
-                                            .show(ui, |ui| {
-                                                ui.horizontal(|ui| {
-                                                    ui.spacing_mut().item_spacing.x = 2.0;
-                                                    if theme_segment(
-                                                        ui,
-                                                        &tokens,
-                                                        "亮色",
-                                                        state.theme == Theme::Light,
-                                                    )
-                                                    .clicked()
-                                                    {
-                                                        pick_theme = Some(Theme::Light);
-                                                    }
-                                                    if theme_segment(
-                                                        ui,
-                                                        &tokens,
-                                                        "暗色",
-                                                        state.theme == Theme::Dark,
-                                                    )
-                                                    .clicked()
-                                                    {
-                                                        pick_theme = Some(Theme::Dark);
-                                                    }
-                                                });
-                                            });
-                                    });
-                                    ui.label(
-                                        egui::RichText::new(
-                                            "主题立即应用到窗口、侧栏和编辑器，不改变正文排版宽度。",
-                                        )
-                                        .size(12.0)
-                                        .color(tokens.colors.text_tertiary),
-                                    );
-                                });
-                            }
-                            SettingsSection::General => {
-                                settings_card(ui, &tokens, "笔记与存储", None, |ui| {
-                                    settings_field(ui, &tokens, "笔记数量", |ui| {
-                                        ui.label(
-                                            egui::RichText::new(format!(
-                                                "{} 篇",
-                                                state.note_list.len()
-                                            ))
-                                            .size(13.0)
-                                            .color(tokens.colors.text_primary),
-                                        );
-                                    });
-                                    if let Some(root) = state.vault_root.as_ref() {
-                                        settings_field(ui, &tokens, "存储目录", |ui| {
-                                            let full = root.display().to_string();
-                                            let shown = truncate_to_width(
-                                                ui.ctx(),
-                                                &full,
-                                                egui::FontId::proportional(12.5),
-                                                216.0,
-                                            );
-                                            ui.label(
-                                                egui::RichText::new(shown)
-                                                    .monospace()
-                                                    .size(12.5)
-                                                    .color(tokens.colors.text_primary),
-                                            )
-                                            .on_hover_text(full);
-                                        });
-                                    }
-                                    settings_field(ui, &tokens, "垃圾箱", |ui| {
-                                        if widgets::button(
-                                            ui,
-                                            &tokens,
-                                            "打开垃圾箱目录",
-                                            widgets::ButtonVariant::Secondary,
-                                        )
-                                        .clicked()
-                                        {
-                                            open_trash = true;
-                                        }
-                                    });
-                                });
-                                ui.add_space(12.0);
-                                settings_card(ui, &tokens, "帮助", None, |ui| {
-                                    settings_field(ui, &tokens, "快捷键与帮助", |ui| {
-                                        if widgets::button(
-                                            ui,
-                                            &tokens,
-                                            "查看",
-                                            widgets::ButtonVariant::Secondary,
-                                        )
-                                        .clicked()
-                                        {
-                                            open_help = true;
-                                        }
-                                    });
-                                    ui.label(
-                                        egui::RichText::new(
-                                            "查看已实现快捷键与表格/代码块等块操作说明。",
-                                        )
-                                        .size(12.0)
-                                        .color(tokens.colors.text_tertiary),
-                                    );
-                                });
-                            }
-                            SettingsSection::Features => {
-                                settings_card(
-                                    ui,
-                                    &tokens,
-                                    "剪藏服务",
-                                    Some("M6 即将支持"),
-                                    |ui| {
-                                        settings_field(ui, &tokens, "端口", |ui| {
-                                            ui.label(
-                                                egui::RichText::new("尚未配置")
-                                                    .size(13.0)
-                                                    .color(tokens.colors.text_tertiary),
-                                            );
-                                        });
-                                        settings_field(ui, &tokens, "Token", |ui| {
-                                            ui.horizontal(|ui| {
-                                                ui.label(
-                                                    egui::RichText::new("尚未配置")
-                                                        .size(13.0)
+                        ui.set_min_width(content_width);
+                        ui.set_min_height(body_height);
+                        ui.set_max_height(body_height);
+                        egui::ScrollArea::vertical()
+                            .id_salt(("karst_settings_scroll", state.settings_section))
+                            .max_height(body_height)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                egui::Frame::NONE
+                                    .inner_margin(egui::Margin {
+                                        left: 24,
+                                        right: 24,
+                                        top: 20,
+                                        bottom: 20,
+                                    })
+                                    .show(ui, |ui| {
+                                        ui.set_min_width(ui.available_width());
+                                        match state.settings_section {
+                                            SettingsSection::Appearance => {
+                                                settings_card(ui, &tokens, "主题外观", None, |ui| {
+                                                    settings_field(ui, &tokens, "界面主题", |ui| {
+                                                        egui::Frame::NONE
+                                                            .fill(tokens.colors.bg_input)
+                                                            .stroke(egui::Stroke::new(
+                                                                1.0,
+                                                                tokens.colors.border_subtle,
+                                                            ))
+                                                            .corner_radius(tokens.radius.md)
+                                                            .inner_margin(egui::Margin::symmetric(4, 3))
+                                                            .show(ui, |ui| {
+                                                                ui.horizontal(|ui| {
+                                                                    ui.spacing_mut().item_spacing.x = 2.0;
+                                                                    if theme_segment(
+                                                                        ui,
+                                                                        &tokens,
+                                                                        "亮色",
+                                                                        state.theme == Theme::Light,
+                                                                    )
+                                                                    .clicked()
+                                                                    {
+                                                                        pick_theme = Some(Theme::Light);
+                                                                    }
+                                                                    if theme_segment(
+                                                                        ui,
+                                                                        &tokens,
+                                                                        "暗色",
+                                                                        state.theme == Theme::Dark,
+                                                                    )
+                                                                    .clicked()
+                                                                    {
+                                                                        pick_theme = Some(Theme::Dark);
+                                                                    }
+                                                                });
+                                                            });
+                                                    });
+                                                    ui.label(
+                                                        egui::RichText::new(
+                                                            "主题立即应用到窗口、侧栏和编辑器，不改变正文排版宽度。",
+                                                        )
+                                                        .size(12.0)
                                                         .color(tokens.colors.text_tertiary),
+                                                    );
+                                                });
+                                            }
+                                            SettingsSection::General => {
+                                                settings_card(ui, &tokens, "笔记与存储", None, |ui| {
+                                                    settings_field(ui, &tokens, "笔记数量", |ui| {
+                                                        ui.label(
+                                                            egui::RichText::new(format!(
+                                                                "{} 篇",
+                                                                state.note_list.len()
+                                                            ))
+                                                            .size(13.0)
+                                                            .color(tokens.colors.text_primary),
+                                                        );
+                                                    });
+                                                    if let Some(root) = state.vault_root.as_ref() {
+                                                        settings_field(ui, &tokens, "存储目录", |ui| {
+                                                            let full = root.display().to_string();
+                                                            let shown = truncate_to_width(
+                                                                ui.ctx(),
+                                                                &full,
+                                                                egui::FontId::proportional(12.5),
+                                                                320.0,
+                                                            );
+                                                            ui.label(
+                                                                egui::RichText::new(shown)
+                                                                    .monospace()
+                                                                    .size(12.5)
+                                                                    .color(tokens.colors.text_primary),
+                                                            )
+                                                            .on_hover_text(full);
+                                                        });
+                                                    }
+                                                    settings_field(ui, &tokens, "垃圾箱", |ui| {
+                                                        if widgets::button(
+                                                            ui,
+                                                            &tokens,
+                                                            "打开垃圾箱目录",
+                                                            widgets::ButtonVariant::Secondary,
+                                                        )
+                                                        .clicked()
+                                                        {
+                                                            open_trash = true;
+                                                        }
+                                                    });
+                                                });
+                                                ui.add_space(12.0);
+                                                settings_card(ui, &tokens, "帮助", None, |ui| {
+                                                    settings_field(ui, &tokens, "快捷键与帮助", |ui| {
+                                                        if widgets::button(
+                                                            ui,
+                                                            &tokens,
+                                                            "查看",
+                                                            widgets::ButtonVariant::Secondary,
+                                                        )
+                                                        .clicked()
+                                                        {
+                                                            open_help = true;
+                                                        }
+                                                    });
+                                                    ui.label(
+                                                        egui::RichText::new(
+                                                            "查看已实现快捷键与表格/代码块等块操作说明。",
+                                                        )
+                                                        .size(12.0)
+                                                        .color(tokens.colors.text_tertiary),
+                                                    );
+                                                });
+                                            }
+                                            SettingsSection::Features => {
+                                                settings_card(
+                                                    ui,
+                                                    &tokens,
+                                                    "剪藏服务",
+                                                    Some("M6 即将支持"),
+                                                    |ui| {
+                                                        settings_field(ui, &tokens, "端口", |ui| {
+                                                            ui.label(
+                                                                egui::RichText::new("尚未配置")
+                                                                    .size(13.0)
+                                                                    .color(tokens.colors.text_tertiary),
+                                                            );
+                                                        });
+                                                        settings_field(ui, &tokens, "Token", |ui| {
+                                                            ui.horizontal(|ui| {
+                                                                ui.label(
+                                                                    egui::RichText::new("尚未配置")
+                                                                        .size(13.0)
+                                                                        .color(tokens.colors.text_tertiary),
+                                                                );
+                                                                ui.add_enabled(
+                                                                    false,
+                                                                    egui::Button::new(
+                                                                        egui::RichText::new("复制")
+                                                                            .color(tokens.colors.text_tertiary),
+                                                                    )
+                                                                    .fill(egui::Color32::TRANSPARENT)
+                                                                    .stroke(egui::Stroke::new(
+                                                                        1.0,
+                                                                        tokens.colors.border,
+                                                                    ))
+                                                                    .corner_radius(tokens.radius.sm),
+                                                                );
+                                                            });
+                                                        });
+                                                    },
                                                 );
-                                                ui.add_enabled(
-                                                    false,
-                                                    egui::Button::new(
-                                                        egui::RichText::new("复制")
+                                                ui.add_space(12.0);
+                                                settings_card(
+                                                    ui,
+                                                    &tokens,
+                                                    "AI 排版建议",
+                                                    Some("M7 即将支持"),
+                                                    |ui| {
+                                                        ui.label(
+                                                            egui::RichText::new(
+                                                                "剪藏内容的标题/标签建议、段落与表格/代码块规范化将在 M7 提供；AI 来源与隐私说明届时开放配置。",
+                                                            )
+                                                            .size(12.0)
                                                             .color(tokens.colors.text_tertiary),
-                                                    )
-                                                    .fill(egui::Color32::TRANSPARENT)
-                                                    .stroke(egui::Stroke::new(
-                                                        1.0,
-                                                        tokens.colors.border,
-                                                    ))
-                                                    .corner_radius(tokens.radius.sm),
+                                                        );
+                                                    },
                                                 );
-                                            });
-                                        });
-                                    },
-                                );
-                                ui.add_space(12.0);
-                                settings_card(
-                                    ui,
-                                    &tokens,
-                                    "AI 排版建议",
-                                    Some("M7 即将支持"),
-                                    |ui| {
-                                        ui.label(
-                                            egui::RichText::new(
-                                                "剪藏内容的标题/标签建议、段落与表格/代码块规范化将在 M7 提供；AI 来源与隐私说明届时开放配置。",
-                                            )
-                                            .size(12.0)
-                                            .color(tokens.colors.text_tertiary),
-                                        );
-                                    },
-                                );
-                            }
-                        }
+                                            }
+                                        }
+                                    });
+                            });
                     },
                 );
             });

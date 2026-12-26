@@ -47,7 +47,7 @@ const NOTE_ROW_HEIGHT: f32 = 48.0;
 const NOTE_CACHE_CAPACITY: usize = 2;
 
 /// 设置弹窗左侧导航分区。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum SettingsSection {
     #[default]
     Appearance,

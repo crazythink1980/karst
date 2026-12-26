@@ -509,10 +509,16 @@ pub fn menu_backdrop(ctx: &Context, tokens: &DesignTokens) -> bool {
     clicked
 }
 
-/// 设置弹窗左侧分区导航项：32px 高、hover 底色、选中态 accent 文本与弱背景。
-pub fn nav_item(ui: &mut Ui, tokens: &DesignTokens, label: &str, selected: bool) -> egui::Response {
+/// 设置弹窗左侧分区导航项：34px 高、左侧矢量图标、hover 底色、选中态 accent 弱背景。
+pub fn nav_item(
+    ui: &mut Ui,
+    tokens: &DesignTokens,
+    icon: Icon,
+    label: &str,
+    selected: bool,
+) -> egui::Response {
     let width = ui.available_width().max(100.0);
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 34.0), Sense::click());
     let fill = if response.is_pointer_button_down_on() {
         tokens.colors.bg_selected
     } else if response.hovered() {
@@ -525,8 +531,21 @@ pub fn nav_item(ui: &mut Ui, tokens: &DesignTokens, label: &str, selected: bool)
     if fill != Color32::TRANSPARENT {
         ui.painter().rect_filled(rect, tokens.radius.sm, fill);
     }
+    let icon_rect =
+        Rect::from_center_size(pos2(rect.left() + 16.0, rect.center().y), vec2(15.0, 15.0));
+    paint_icon(
+        ui.painter(),
+        icon_rect,
+        icon,
+        if selected {
+            tokens.colors.accent
+        } else {
+            tokens.colors.text_secondary
+        },
+        tokens.colors.bg_sidebar,
+    );
     ui.painter().text(
-        pos2(rect.left() + 12.0, rect.center().y),
+        pos2(rect.left() + 34.0, rect.center().y),
         Align2::LEFT_CENTER,
         label,
         FontId::proportional(13.0),
@@ -673,7 +692,7 @@ pub struct ModalDialogResponse {
 /// - `dismissible=true`：header 右上角显示 28px X，点击遮罩或 Esc 关闭；
 /// - `dismissible=false`：确认类弹窗不提供 X，遮罩/Esc 不关闭，必须明确点击 footer 按钮；
 /// - body 固定最大高度内滚动，footer 固定且按钮右对齐；
-/// - 宽度由调用方按规范传入（设置 580 / 属性 480 / 删除 420）。
+/// - 宽度由调用方按规范传入（属性 480 / 删除 420 / 帮助 560 / 命令面板 560）。
 #[allow(clippy::too_many_arguments)]
 pub fn modal_dialog(
     ctx: &Context,
@@ -681,6 +700,60 @@ pub fn modal_dialog(
     id: impl std::hash::Hash + std::fmt::Debug,
     title: &str,
     width: f32,
+    dismissible: bool,
+    body: impl FnOnce(&mut Ui),
+    footer: impl FnOnce(&mut Ui),
+) -> ModalDialogResponse {
+    modal_dialog_impl(
+        ctx,
+        tokens,
+        id,
+        title,
+        width,
+        None,
+        dismissible,
+        body,
+        footer,
+    )
+}
+
+/// 固定宽高的模态框：用于设置窗口等需要“左导航 + 右滚动区”的固定布局。
+///
+/// body 获得完整 `height - header(48) - footer(56)` 高度且不套外层滚动；
+/// 调用方自行决定内部哪个区域滚动。
+#[allow(clippy::too_many_arguments)]
+pub fn modal_dialog_fixed(
+    ctx: &Context,
+    tokens: &DesignTokens,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    title: &str,
+    width: f32,
+    height: f32,
+    dismissible: bool,
+    body: impl FnOnce(&mut Ui),
+    footer: impl FnOnce(&mut Ui),
+) -> ModalDialogResponse {
+    modal_dialog_impl(
+        ctx,
+        tokens,
+        id,
+        title,
+        width,
+        Some(height),
+        dismissible,
+        body,
+        footer,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn modal_dialog_impl(
+    ctx: &Context,
+    tokens: &DesignTokens,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    title: &str,
+    width: f32,
+    fixed_height: Option<f32>,
     dismissible: bool,
     body: impl FnOnce(&mut Ui),
     footer: impl FnOnce(&mut Ui),
@@ -700,6 +773,10 @@ pub fn modal_dialog(
         .show(ctx, |ui| {
             ui.set_width(width);
             ui.set_max_width(width);
+            if let Some(height) = fixed_height {
+                ui.set_min_height(height);
+                ui.set_max_height(height);
+            }
 
             // Header：左对齐标题 + 右侧 28px 关闭按钮；无大灰条。
             let header = Frame::NONE
@@ -744,17 +821,27 @@ pub fn modal_dialog(
                 Stroke::new(1.0, tokens.colors.border_subtle),
             );
 
-            // Body：固定 20px 内边距，内容超出时内部滚动。
-            Frame::NONE
-                .inner_margin(Margin::symmetric(20, 20))
-                .show(ui, |ui| {
-                    egui::ScrollArea::vertical()
-                        .max_height(body_max)
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
-                            body(ui);
-                        });
+            if let Some(height) = fixed_height {
+                // 固定窗口：body 获得确定高度，内部自行布局（通常为左导航 + 右滚动）。
+                Frame::NONE.inner_margin(Margin::ZERO).show(ui, |ui| {
+                    let body_height = (height - 48.0 - 56.0).max(1.0);
+                    ui.set_min_height(body_height);
+                    ui.set_max_height(body_height);
+                    body(ui);
                 });
+            } else {
+                // Body：固定 20px 内边距，内容超出时内部滚动。
+                Frame::NONE
+                    .inner_margin(Margin::symmetric(20, 20))
+                    .show(ui, |ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height(body_max)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                body(ui);
+                            });
+                    });
+            }
 
             // Footer：固定 56px 高，按钮右对齐（Secondary / Primary / Danger）。
             let footer_resp = Frame::NONE

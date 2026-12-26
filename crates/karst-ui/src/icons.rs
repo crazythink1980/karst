@@ -19,6 +19,7 @@ pub enum Icon {
     Info,
     Check,
     More,
+    Settings,
     Plus,
     Folder,
     FolderOpen,
@@ -110,6 +111,17 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32, bg:
         Icon::More => {
             for x in [0.28, 0.50, 0.72] {
                 painter.circle_filled(p(x, 0.50), (s * 0.065).max(1.4), color);
+            }
+        }
+        Icon::Settings => {
+            painter.circle_stroke(c, s * 0.19, stroke);
+            painter.circle_filled(c, (s * 0.055).max(1.2), color);
+            for i in 0..8 {
+                let angle = std::f32::consts::TAU * i as f32 / 8.0;
+                let (sin, cos) = angle.sin_cos();
+                let inner = Pos2::new(c.x + cos * s * 0.28, c.y + sin * s * 0.28);
+                let outer = Pos2::new(c.x + cos * s * 0.42, c.y + sin * s * 0.42);
+                painter.line_segment([inner, outer], stroke);
             }
         }
         Icon::Plus => {

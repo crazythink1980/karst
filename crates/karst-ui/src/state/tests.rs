@@ -4368,3 +4368,64 @@ fn idle_editor_does_not_request_continuous_repaint() {
         "空闲编辑器稳定后不应以动画频率重绘: {delays:?}"
     );
 }
+
+#[test]
+fn settings_dialog_size_is_fixed_across_sections() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.open_settings();
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+    fn footer_close_pos(
+        ctx: &egui::Context,
+        backend: &Arc<dyn Backend>,
+        state: &mut UiState,
+        screen: egui::Rect,
+    ) -> Pos2 {
+        for _ in 0..3 {
+            let out = ctx.run_pass(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ctx| render(ctx, backend, state),
+            );
+            out.drop_without_applying_deltas();
+        }
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| render(ctx, backend, state),
+        );
+        fn walk(shape: &egui::Shape) -> Option<Pos2> {
+            match shape {
+                egui::Shape::Text(text) if text.galley.text() == "关闭" => Some(text.pos),
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(walk),
+                _ => None,
+            }
+        }
+        let pos = out
+            .shapes
+            .iter()
+            .find_map(|clipped| walk(&clipped.shape))
+            .expect("应渲染设置弹窗关闭按钮");
+        out.drop_without_applying_deltas();
+        pos
+    }
+
+    let appearance = footer_close_pos(&ctx, &backend, &mut state, screen);
+    state.settings_section = SettingsSection::General;
+    let general = footer_close_pos(&ctx, &backend, &mut state, screen);
+    state.settings_section = SettingsSection::Features;
+    let features = footer_close_pos(&ctx, &backend, &mut state, screen);
+    assert!(
+        (appearance.y - general.y).abs() < 0.1
+            && (general.y - features.y).abs() < 0.1
+            && (appearance.x - general.x).abs() < 0.1
+            && (general.x - features.x).abs() < 0.1,
+        "设置窗口应在不同分组间保持固定尺寸: appearance={appearance:?} general={general:?} features={features:?}"
+    );
+}
