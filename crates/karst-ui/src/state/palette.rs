@@ -37,7 +37,19 @@ struct PaletteEntry {
 
 fn palette_entries(state: &UiState) -> Vec<PaletteEntry> {
     let query = state.palette_query.trim().to_lowercase();
-    let matches = |text: &str| query.is_empty() || text.to_lowercase().contains(&query);
+    let compact_query: String = query.chars().filter(|c| !c.is_whitespace()).collect();
+    let matches = |text: &str| {
+        if query.is_empty() || text.to_lowercase().contains(&query) {
+            return true;
+        }
+        // 忽略空格匹配：例如输入 "AI排版" 也能命中 "AI 排版建议"。
+        let compact: String = text
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .to_lowercase();
+        !compact_query.is_empty() && compact.contains(&compact_query)
+    };
     let mut entries = Vec::new();
     let commands = [
         ("新建笔记", "创建一篇空笔记并打开", PaletteAction::NewNote),
@@ -74,7 +86,7 @@ fn palette_entries(state: &UiState) -> Vec<PaletteEntry> {
         ),
         (
             "AI 排版建议",
-            "生成演示提案（M7a mock，无模型）",
+            "为当前笔记生成排版建议（需先在设置中配置 Ollama 或远程 API）",
             PaletteAction::AiProposal,
         ),
     ];

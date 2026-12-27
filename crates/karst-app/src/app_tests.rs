@@ -1897,3 +1897,121 @@ fn auto_ai_request_respects_provider_and_auto_on_clip() {
         "应产生自动提案事件: {events:?}"
     );
 }
+
+#[test]
+fn remote_ai_request_roundtrip_through_app_config() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::Mutex;
+
+    let (_tmp, app) = setup();
+    let fm = note_meta(ID_A, "remote-note", "2026-12-19T15:00:00Z");
+    let path = app.vault().note_path(&fm.id);
+    app.vault()
+        .write_note(
+            &path,
+            &fm,
+            &[Block {
+                id: BlockId(0),
+                kind: BlockKind::Heading(2),
+                text: "标题".to_owned(),
+            }],
+        )
+        .unwrap();
+    app.update_note_index(&path).unwrap();
+
+    let proposal_json = serde_json::json!({
+        "summary": "规范标题层级",
+        "commands": [{"op": "set_block_kind", "block": 1, "kind": {"heading": 1}}]
+    })
+    .to_string();
+    let response_body = serde_json::json!({
+        "choices": [{"message": {"content": proposal_json}}]
+    })
+    .to_string();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let captured = requests.clone();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        let mut data = Vec::new();
+        let mut tmp = [0u8; 4096];
+        loop {
+            let n = stream.read(&mut tmp).unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            data.extend_from_slice(&tmp[..n]);
+            if let Some(pos) = data.windows(4).position(|window| window == b"\r\n\r\n")
+                && data.len() > pos + 4
+            {
+                break;
+            }
+        }
+        captured
+            .lock()
+            .unwrap()
+            .push(String::from_utf8_lossy(&data).into_owned());
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            response_body.len(),
+            response_body
+        );
+        let _ = stream.write_all(response.as_bytes());
+        let _ = stream.flush();
+    });
+
+    let mut config = karst_vault::AppConfig::default();
+    config.ai.provider = "remote".to_owned();
+    config.ai.remote_base_url = format!("http://127.0.0.1:{}/v1", addr.port());
+    config.ai.remote_model = "remote-model".to_owned();
+    config.ai.remote_api_key = "secret-key".to_owned();
+    app.vault().config_write(&config).unwrap();
+
+    app.submit(Intent::RequestAiProposal {
+        note_id: fm.id.clone(),
+        auto: false,
+    });
+    app.rt_handle.block_on(async {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    });
+    server.join().unwrap();
+    let events = app.poll_events();
+    let proposal = events
+        .iter()
+        .find_map(|event| match event {
+            BackendEvent::AiProposalReady { note_id, proposal } if note_id == &fm.id => {
+                Some(proposal.clone())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("应产生 AiProposalReady 事件: {events:?}"));
+    assert!(matches!(
+        proposal.source,
+        karst_core::AiSource::Remote { ref provider, ref model }
+            if provider == "openai-compatible" && model == "remote-model"
+    ));
+    assert!(proposal.commands.iter().any(|cmd| matches!(
+        cmd,
+        Command::SetBlockKind {
+            kind: BlockKind::Heading(1),
+            ..
+        }
+    )));
+    let captured = requests.lock().unwrap();
+    assert_eq!(captured.len(), 1);
+    assert!(
+        captured[0].starts_with("POST /v1/chat/completions "),
+        "{}",
+        captured[0]
+    );
+    assert!(
+        captured[0]
+            .to_ascii_lowercase()
+            .contains("bearer secret-key")
+    );
+}

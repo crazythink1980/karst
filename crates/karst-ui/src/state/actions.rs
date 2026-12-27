@@ -666,8 +666,27 @@ impl UiState {
                 BackendEvent::AiProposalReady { note_id, proposal } => {
                     self.handle_ai_proposal_ready(note_id, proposal);
                 }
-                BackendEvent::AiProposalUnavailable { note_id: _, reason } => {
-                    self.push_toast(format!("AI 建议不可用：{reason}"), super::ToastLevel::Warn);
+                BackendEvent::AiProposalUnavailable { note_id, reason } => {
+                    let message = format!("AI 建议不可用：{reason}");
+                    self.push_toast(message.clone(), super::ToastLevel::Warn);
+                    // 生成失败（非"无建议"）同时写入持久错误条，避免 3 秒 Toast 一闪而过
+                    // 让用户误以为"没有反应"。
+                    if !reason.contains("没有可应用的") {
+                        if self
+                            .ai_request
+                            .as_ref()
+                            .is_some_and(|(requested, _)| requested == &note_id)
+                        {
+                            self.ai_request = None;
+                        }
+                        self.error_message = Some(message);
+                    } else if self
+                        .ai_request
+                        .as_ref()
+                        .is_some_and(|(requested, _)| requested == &note_id)
+                    {
+                        self.ai_request = None;
+                    }
                 }
             }
         }

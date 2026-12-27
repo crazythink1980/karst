@@ -32,9 +32,9 @@ pub enum AiError {
 impl fmt::Display for AiError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidOutput(message) => write!(f, "AI 输出无效：{message}"),
-            Self::Unavailable(message) => write!(f, "AI 不可用：{message}"),
-            Self::Timeout => f.write_str("AI 生成超时"),
+            Self::InvalidOutput(message) => write!(f, "模型输出无效：{message}"),
+            Self::Unavailable(message) => f.write_str(message),
+            Self::Timeout => f.write_str("生成超时"),
         }
     }
 }

@@ -5542,3 +5542,124 @@ fn settings_ai_card_saves_selected_provider() {
         state.toasts
     );
 }
+
+#[test]
+fn palette_ai_entry_matches_without_space_and_requests_proposal() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let note_id = state.current_note_id.clone().unwrap();
+    let ctx = egui::Context::default();
+    state.palette_open = true;
+    state.palette_query = "AI排版".to_owned();
+    state.palette_selected = 0;
+    for _ in 0..2 {
+        let out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+            render(ctx, &backend, &mut state);
+        });
+        out.drop_without_applying_deltas();
+    }
+    let out = ctx.run_pass(
+        egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert!(!state.palette_open, "执行 AI 命令后应关闭命令面板");
+    assert!(
+        state.submitted.iter().any(|intent| matches!(
+            intent,
+            Intent::RequestAiProposal { note_id: id, auto: false } if id == &note_id
+        )),
+        "应提交 RequestAiProposal: {:?}",
+        state.submitted
+    );
+    assert!(
+        state
+            .toasts
+            .iter()
+            .any(|toast| toast.message.contains("正在生成 AI 排版建议"))
+    );
+}
+
+#[test]
+fn manual_ai_request_failure_sets_persistent_error_banner() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let note_id = state.current_note_id.clone().unwrap();
+    state.request_ai_proposal(&backend);
+    assert!(state.ai_request.is_some());
+    let revision = state.editor.document_revision();
+
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::AiProposalUnavailable {
+            note_id,
+            reason: "远程 AI 请求失败（HTTP 401：Incorrect API key provided）".to_owned(),
+        }],
+    );
+    assert!(state.ai_request.is_none());
+    let banner = state
+        .error_message
+        .clone()
+        .expect("手动请求失败应写入持久错误条");
+    assert!(
+        banner.contains("HTTP 401") && banner.contains("Incorrect API key provided"),
+        "banner={banner}"
+    );
+    assert!(
+        state
+            .toasts
+            .iter()
+            .any(|toast| toast.message.contains("AI 建议不可用")),
+        "toasts={:?}",
+        state.toasts
+    );
+    assert_eq!(state.editor.document_revision(), revision);
+    assert!(!state.dirty);
+}
+
+#[test]
+fn auto_ai_failure_sets_error_banner_but_no_suggestion_does_not() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let other_id = NoteId::parse("11111111111111111111111111111111").unwrap();
+    state.error_message = None;
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::AiProposalUnavailable {
+            note_id: other_id.clone(),
+            reason: "远程 AI 连接失败（请检查网络、代理或服务地址）".to_owned(),
+        }],
+    );
+    assert!(
+        state
+            .error_message
+            .as_deref()
+            .is_some_and(|message| message.contains("连接失败"))
+    );
+
+    state.error_message = None;
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::AiProposalUnavailable {
+            note_id: other_id,
+            reason: "没有可应用的 AI 建议".to_owned(),
+        }],
+    );
+    assert!(
+        state.error_message.is_none(),
+        "无建议不是错误，不应写持久错误条"
+    );
+}

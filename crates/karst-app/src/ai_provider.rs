@@ -23,7 +23,9 @@ use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use crate::gate::StartupGate;
 
 const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
-const GENERATE_TIMEOUT: Duration = Duration::from_secs(30);
+const GENERATE_TIMEOUT: Duration = Duration::from_secs(60);
+/// 非 2xx 响应最多读取的字节数（避免异常服务返回超大错误页）。
+const MAX_ERROR_BODY_BYTES: u64 = 64 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ProviderChoice {
@@ -130,9 +132,19 @@ impl AiRuntime {
             return;
         }
         if matches!(choice, ProviderChoice::Off) {
-            push_unavailable(&events, &note_id, "AI 未配置".to_owned());
+            push_unavailable(
+                &events,
+                &note_id,
+                "AI 未配置（请在 设置 → Features → AI 排版建议 中选择提供方并保存）".to_owned(),
+            );
             return;
         }
+        tracing::info!(
+            note_id = %note_id,
+            auto,
+            provider = provider_label(&settings),
+            "karst-app: 请求 AI 排版建议"
+        );
 
         let vault_load = vault.clone();
         let index_load = index.clone();
@@ -165,17 +177,27 @@ impl AiRuntime {
         let proposal_id = ProposalId::new(proposal_seq.fetch_add(1, Ordering::SeqCst));
         match generate_proposal(&settings, note_id.clone(), proposal_id, document).await {
             Ok(Some(proposal)) => {
+                tracing::info!(
+                    note_id = %note_id,
+                    auto,
+                    commands = proposal.commands.len(),
+                    "karst-app: AI 排版建议已生成"
+                );
                 events
                     .lock()
                     .expect("events 锁可用")
                     .push(BackendEvent::AiProposalReady { note_id, proposal });
             }
             Ok(None) => {
+                tracing::info!(note_id = %note_id, auto, "karst-app: AI 模型未给出建议");
                 if !auto {
                     push_unavailable(&events, &note_id, "没有可应用的 AI 建议".to_owned());
                 }
             }
-            Err(err) => push_unavailable(&events, &note_id, err.to_string()),
+            Err(err) => {
+                tracing::warn!(note_id = %note_id, auto, error = %err, "karst-app: AI 排版建议生成失败");
+                push_unavailable(&events, &note_id, err.to_string());
+            }
         }
     }
 }
@@ -201,8 +223,79 @@ fn http_client() -> Result<reqwest::Client, AiError> {
 fn map_request_error(err: reqwest::Error, label: &str) -> AiError {
     if err.is_timeout() {
         AiError::Timeout
+    } else if err.is_connect() {
+        AiError::Unavailable(format!("{label} 连接失败（请检查网络、代理或服务地址）"))
     } else {
-        AiError::Unavailable(format!("{label} 请求失败"))
+        AiError::Unavailable(format!("{label} 请求失败（网络错误）"))
+    }
+}
+
+/// 从提供方错误响应中提取可读信息（如 OpenAI 的 `error.message`），截断到 200 字符。
+fn extract_provider_error(body: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(body).ok()?;
+    let message = value["error"]["message"]
+        .as_str()
+        .or_else(|| value["error"].as_str())
+        .or_else(|| value["message"].as_str())
+        .or_else(|| value["detail"].as_str())?;
+    let collapsed = message.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    let mut truncated: String = collapsed.chars().take(200).collect();
+    if collapsed.chars().count() > 200 {
+        truncated.push('…');
+    }
+    Some(truncated)
+}
+
+/// 非 2xx 响应 → 带状态码与提供方错误信息的 `AiError`（不读取/不包含笔记内容与请求体）。
+async fn response_error(label: &str, response: reqwest::Response) -> AiError {
+    let status = response.status();
+    let detail = if response
+        .content_length()
+        .is_some_and(|len| len > MAX_ERROR_BODY_BYTES)
+    {
+        None
+    } else {
+        response
+            .text()
+            .await
+            .ok()
+            .and_then(|body| extract_provider_error(&body))
+    };
+    match detail {
+        Some(detail) => AiError::Unavailable(format!(
+            "{label} 请求失败（HTTP {}：{detail}）",
+            status.as_u16()
+        )),
+        None => AiError::Unavailable(format!("{label} 请求失败（HTTP {}）", status.as_u16())),
+    }
+}
+
+/// 计算 `/chat/completions` 请求地址：
+/// - 已以 `/chat/completions` 结尾 → 原样使用；
+/// - 否则追加 `/chat/completions`；
+/// - 若 Base URL 没有路径（如只填 `https://api.openai.com`），给出 `/v1/chat/completions` 回退地址。
+fn chat_completions_urls(base_url: &str) -> (String, Option<String>) {
+    let base = base_url.trim().trim_end_matches('/');
+    if base.ends_with("/chat/completions") {
+        return (base.to_owned(), None);
+    }
+    let primary = format!("{base}/chat/completions");
+    let has_path = reqwest::Url::parse(base)
+        .map(|url| !matches!(url.path(), "" | "/"))
+        .unwrap_or(true);
+    let fallback = (!has_path).then(|| format!("{base}/v1/chat/completions"));
+    (primary, fallback)
+}
+
+fn provider_label(settings: &AiSettings) -> &'static str {
+    match provider_from_settings(settings) {
+        ProviderChoice::Off => "off",
+        ProviderChoice::Mock => "mock",
+        ProviderChoice::Ollama { .. } => "ollama",
+        ProviderChoice::Remote { .. } => "remote",
     }
 }
 
@@ -222,10 +315,7 @@ async fn ollama_propose(
         .map_err(|_| AiError::Unavailable("Ollama 探测超时".to_owned()))?
         .map_err(|_| AiError::Unavailable("Ollama 不可用".to_owned()))?;
     if !probe.status().is_success() {
-        return Err(AiError::Unavailable(format!(
-            "Ollama 探测失败（HTTP {}）",
-            probe.status().as_u16()
-        )));
+        return Err(response_error("Ollama 探测", probe).await);
     }
     let probe_text = probe
         .text()
@@ -271,10 +361,7 @@ async fn ollama_propose(
         .await
         .map_err(|err| map_request_error(err, "Ollama"))?;
     if !response.status().is_success() {
-        return Err(AiError::Unavailable(format!(
-            "Ollama 请求失败（HTTP {}）",
-            response.status().as_u16()
-        )));
+        return Err(response_error("Ollama", response).await);
     }
     let text = response
         .text()
@@ -293,6 +380,23 @@ async fn ollama_propose(
     parse_proposal_response(content, proposal_id, source, document)
 }
 
+async fn send_remote_request(
+    client: &reqwest::Client,
+    url: &str,
+    api_key: &str,
+    body: &[u8],
+) -> Result<reqwest::Response, AiError> {
+    let mut request = client.post(url).header(CONTENT_TYPE, "application/json");
+    if !api_key.trim().is_empty() {
+        request = request.header(AUTHORIZATION, format!("Bearer {}", api_key.trim()));
+    }
+    request
+        .body(body.to_vec())
+        .send()
+        .await
+        .map_err(|err| map_request_error(err, "远程 AI"))
+}
+
 async fn remote_propose(
     base_url: &str,
     model: &str,
@@ -300,9 +404,8 @@ async fn remote_propose(
     proposal_id: ProposalId,
     document: &Document,
 ) -> Result<Option<AiProposal>, AiError> {
-    let base_url = base_url.trim().trim_end_matches('/');
     let model = model.trim();
-    if base_url.is_empty() || model.is_empty() {
+    if base_url.trim().is_empty() || model.is_empty() {
         return Err(AiError::Unavailable(
             "远程 AI 未配置完整（Base URL 与模型）".to_owned(),
         ));
@@ -320,22 +423,16 @@ async fn remote_propose(
     });
     let body_bytes = serde_json::to_vec(&body)
         .map_err(|_| AiError::Unavailable("序列化远程 AI 请求失败".to_owned()))?;
-    let mut request = client
-        .post(format!("{base_url}/chat/completions"))
-        .header(CONTENT_TYPE, "application/json");
-    if !api_key.trim().is_empty() {
-        request = request.header(AUTHORIZATION, format!("Bearer {}", api_key.trim()));
+    let (primary, fallback) = chat_completions_urls(base_url);
+    let mut response = send_remote_request(&client, &primary, api_key, &body_bytes).await?;
+    if response.status().as_u16() == 404
+        && let Some(fallback) = fallback.as_deref()
+    {
+        // 用户只填了主机（如 https://api.openai.com）时自动补 /v1 重试一次。
+        response = send_remote_request(&client, fallback, api_key, &body_bytes).await?;
     }
-    let response = request
-        .body(body_bytes)
-        .send()
-        .await
-        .map_err(|err| map_request_error(err, "远程 AI"))?;
     if !response.status().is_success() {
-        return Err(AiError::Unavailable(format!(
-            "远程 AI 请求失败（HTTP {}）",
-            response.status().as_u16()
-        )));
+        return Err(response_error("远程 AI", response).await);
     }
     let text = response
         .text()
@@ -559,5 +656,127 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, AiError::InvalidOutput(_)), "err={err:?}");
         server.join().unwrap();
+    }
+
+    fn spawn_status_server(
+        responses: Vec<(u16, String)>,
+    ) -> (String, Arc<Mutex<Vec<String>>>, std::thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let captured = requests.clone();
+        let handle = std::thread::spawn(move || {
+            for (status, body) in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut data = Vec::new();
+                let mut tmp = [0u8; 4096];
+                loop {
+                    let n = stream.read(&mut tmp).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    data.extend_from_slice(&tmp[..n]);
+                    if let Some(pos) = data.windows(4).position(|window| window == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&data[..pos]);
+                        let len = head
+                            .lines()
+                            .find_map(|line| {
+                                line.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .and_then(|value| value.trim().parse::<usize>().ok())
+                            })
+                            .unwrap_or(0);
+                        if data.len() >= pos + 4 + len {
+                            break;
+                        }
+                    }
+                }
+                captured
+                    .lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&data).into_owned());
+                let response = format!(
+                    "HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        (
+            format!("http://127.0.0.1:{}", addr.port()),
+            requests,
+            handle,
+        )
+    }
+
+    #[tokio::test]
+    async fn remote_http_error_includes_status_and_provider_message() {
+        let body = json!({
+            "error": {"message": "Incorrect API key provided: sk-***", "type": "invalid_request_error"}
+        })
+        .to_string();
+        let (base, _requests, server) = spawn_status_server(vec![(401, body)]);
+        let settings = AiSettings {
+            provider: "remote".to_owned(),
+            remote_base_url: format!("{base}/v1"),
+            remote_model: "remote-model".to_owned(),
+            remote_api_key: "bad-key".to_owned(),
+            ..AiSettings::default()
+        };
+        let document = test_document();
+        let note_id = document.meta.id.clone();
+        let err = generate_proposal(&settings, note_id, ProposalId::new(5), document)
+            .await
+            .unwrap_err();
+        let message = err.to_string();
+        assert!(
+            message.contains("HTTP 401") && message.contains("Incorrect API key provided"),
+            "错误信息应包含状态码与提供方原因: {message}"
+        );
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn remote_base_without_path_falls_back_to_v1_after_404() {
+        let proposal_json = json!({
+            "summary": "补充标签",
+            "commands": [{"op": "set_meta", "key": "tags", "value": ["ai"]}]
+        })
+        .to_string();
+        let ok_body = json!({"choices": [{"message": {"content": proposal_json}}]}).to_string();
+        let (base, requests, server) =
+            spawn_status_server(vec![(404, "not found".to_owned()), (200, ok_body)]);
+        let settings = AiSettings {
+            provider: "remote".to_owned(),
+            remote_base_url: base.clone(),
+            remote_model: "remote-model".to_owned(),
+            remote_api_key: "secret-key".to_owned(),
+            ..AiSettings::default()
+        };
+        let document = test_document();
+        let note_id = document.meta.id.clone();
+        let proposal = generate_proposal(&settings, note_id, ProposalId::new(6), document)
+            .await
+            .unwrap()
+            .expect("回退后应生成提案");
+        assert_eq!(proposal.commands.len(), 1);
+        server.join().unwrap();
+        let captured = requests.lock().unwrap();
+        assert_eq!(captured.len(), 2);
+        assert!(
+            captured[0].starts_with("POST /chat/completions "),
+            "{}",
+            captured[0]
+        );
+        assert!(
+            captured[1].starts_with("POST /v1/chat/completions "),
+            "{}",
+            captured[1]
+        );
     }
 }
