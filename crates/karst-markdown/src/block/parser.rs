@@ -9,6 +9,67 @@ use crate::block::rules::html::HtmlBlock;
 use crate::block::state::{CodeAcc, ItemAcc, ListState, TopCapture};
 use crate::options::ParseOptions;
 
+/// 段落收尾：整段独立数学/图片保持原行为；段落内以换行（如 HTML `<br>`）分隔的
+/// 独立图片行拆成 `BlockKind::Image`，其余连续行仍为 `Paragraph`。
+fn push_paragraph_blocks(blocks: &mut Vec<Block>, text: String, options: &ParseOptions) {
+    if options.math && rules::math::is_standalone_math(&text) {
+        blocks.push(Block {
+            id: BlockId(0),
+            kind: BlockKind::MathBlock,
+            text,
+        });
+        return;
+    }
+    if let Some((url, alt)) = rules::image::standalone_image(&text) {
+        blocks.push(Block {
+            id: BlockId(0),
+            kind: BlockKind::Image { url, alt },
+            text,
+        });
+        return;
+    }
+    let mut pending: Vec<&str> = Vec::new();
+    let mut saw_image_line = false;
+    for line in text.split('\n') {
+        if let Some((url, alt)) = rules::image::standalone_image(line) {
+            saw_image_line = true;
+            flush_paragraph_lines(blocks, &mut pending);
+            blocks.push(Block {
+                id: BlockId(0),
+                kind: BlockKind::Image { url, alt },
+                text: line.trim().to_owned(),
+            });
+        } else {
+            pending.push(line);
+        }
+    }
+    if saw_image_line {
+        flush_paragraph_lines(blocks, &mut pending);
+    } else {
+        blocks.push(Block {
+            id: BlockId(0),
+            kind: BlockKind::Paragraph,
+            text,
+        });
+    }
+}
+
+fn flush_paragraph_lines(blocks: &mut Vec<Block>, pending: &mut Vec<&str>) {
+    if pending.is_empty() {
+        return;
+    }
+    let joined = pending.join("\n");
+    pending.clear();
+    let trimmed = joined.trim();
+    if !trimmed.is_empty() {
+        blocks.push(Block {
+            id: BlockId(0),
+            kind: BlockKind::Paragraph,
+            text: trimmed.to_owned(),
+        });
+    }
+}
+
 /// 解析 Markdown 正文（不含 frontmatter）。
 pub(crate) fn parse_body(body: &str, options: &ParseOptions) -> Vec<Block> {
     let mut blocks: Vec<Block> = Vec::new();
@@ -124,19 +185,7 @@ pub(crate) fn parse_body(body: &str, options: &ParseOptions) -> Vec<Block> {
             }
             Event::End(TagEnd::Paragraph) => {
                 if let Some(text) = rules::paragraph::finish_paragraph(top.take()) {
-                    let kind = if options.math && rules::math::is_standalone_math(&text) {
-                        BlockKind::MathBlock
-                    } else {
-                        match rules::image::standalone_image(&text) {
-                            Some((url, alt)) => BlockKind::Image { url, alt },
-                            None => BlockKind::Paragraph,
-                        }
-                    };
-                    blocks.push(Block {
-                        id: BlockId(0),
-                        kind,
-                        text,
-                    });
+                    push_paragraph_blocks(&mut blocks, text, options);
                 }
             }
             Event::Start(Tag::Heading { level, .. }) => {

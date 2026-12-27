@@ -216,6 +216,7 @@ pub struct InlineRun {
 - **数据模型**：
   - 独立一行的图片 → `BlockKind::Image { url, alt }`（`text` 保留原始 Markdown 源码，供源码编辑与往返）；
   - 与文字混排 → `InlineRunKind::Image` + `InlineImage { url, alt }`（`InlineRun` 元数据，`text` 为 alt 展示文本）。
+  - 独立图片行：整段仅一张图片，或段落内以换行（如 HTML `<br>`）分隔的独立图片行，解析为 `BlockKind::Image`；链接包裹的独立图片 `[![alt](url)](href)` 也按图片块处理并保留原始源码在 `block.text`（M6d 修复）。
 - **渲染（M3b 当前实现）**：
   - 块级本地图片：`image` crate 解码（启用 PNG/JPEG）→ `ctx.load_texture`；按 URL 缓存 `TextureHandle`；宽度自适应容器（不超过原图宽度），高度按宽高比；解码在首次进入视口布局时同步完成。
   - 块级占位：缺失附件 / 未配置附件根目录 / 远程 URL / 解码失败均绘制占位卡片（alt + 状态文案）；远程 URL 默认不下载（opt-in 与本地缓存待后续：当前离线依赖无 HTTP/TLS 客户端）。

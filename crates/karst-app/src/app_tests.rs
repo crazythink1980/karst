@@ -1536,7 +1536,7 @@ fn clip_http_end_to_end_with_app_auto_start() {
         port,
         "POST",
         &format!("/notes?token={token}"),
-        r##"{"title":"Web Clip","body":"<h1>Clip Heading</h1><p>Hello <strong>bold</strong></p><p><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" alt=\"inline\"></p><script>alert(1)</script><div style=\"display:none\">hidden</div>","source_url":"https://example.com/page","tags":["clip"],"parent_id":"工作"}"##,
+        r##"{"title":"Web Clip","body":"<h1>Clip Heading</h1><p>Hello <strong>bold</strong></p><p><a href=\"https://example.com/ref\">Ref</a><br><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\" alt=\"inline\"></p><script>alert(1)</script><div style=\"display:none\">hidden</div>","source_url":"https://example.com/page","tags":["clip"],"parent_id":"工作"}"##,
     );
     assert_eq!(code, 201, "body={body}");
     let created: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -1578,11 +1578,10 @@ fn clip_http_end_to_end_with_app_auto_start() {
     );
     let has_local_image_block = blocks.iter().any(|block| {
         matches!(&block.kind, BlockKind::Image { url, .. } if url.starts_with("attachments/"))
-            || block.text.contains("attachments/")
     });
     assert!(
         has_local_image_block,
-        "内联 data 图片应本地化为附件引用: {blocks:?}"
+        "剪藏图片应解析为 BlockKind::Image 块并引用本地附件: {blocks:?}"
     );
     let attachment_files: Vec<_> = std::fs::read_dir(app.vault().root().join("attachments"))
         .unwrap()

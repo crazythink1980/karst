@@ -248,3 +248,89 @@ fn performance_guidelines_markdown_starts_with_heading_not_code() {
         "文档中不应出现 language 代码块"
     );
 }
+
+#[test]
+fn paragraph_with_standalone_image_line_splits_into_image_block() {
+    let blocks = parse_fragment("[链接](https://example.com)\n![图表](attachments/a.png)\n");
+    assert_eq!(blocks.len(), 2, "blocks={blocks:?}");
+    assert_eq!(blocks[0].kind, BlockKind::Paragraph);
+    assert_eq!(blocks[0].text, "[链接](https://example.com)");
+    assert_eq!(
+        blocks[1].kind,
+        BlockKind::Image {
+            url: "attachments/a.png".to_owned(),
+            alt: "图表".to_owned(),
+        }
+    );
+    assert_eq!(blocks[1].text, "![图表](attachments/a.png)");
+}
+
+#[test]
+fn paragraph_with_multiple_standalone_image_lines_splits_all() {
+    let blocks = parse_fragment("说明\n![一](attachments/a.png)\n![二](attachments/b.png)\n尾注\n");
+    assert_eq!(blocks.len(), 4, "blocks={blocks:?}");
+    assert_eq!(blocks[0].kind, BlockKind::Paragraph);
+    assert_eq!(
+        blocks[1].kind,
+        BlockKind::Image {
+            url: "attachments/a.png".to_owned(),
+            alt: "一".to_owned()
+        }
+    );
+    assert_eq!(
+        blocks[2].kind,
+        BlockKind::Image {
+            url: "attachments/b.png".to_owned(),
+            alt: "二".to_owned()
+        }
+    );
+    assert_eq!(blocks[3].kind, BlockKind::Paragraph);
+    assert_eq!(blocks[3].text, "尾注");
+}
+
+#[test]
+fn html_br_separated_image_and_figure_parse_as_image_blocks() {
+    let md = crate::html_to_markdown(
+        r#"<p><a href="https://example.com">参考</a><br><img src="attachments/a.png" alt="图表"></p>"#,
+    );
+    let blocks = parse_fragment(&md);
+    assert_eq!(blocks.len(), 2, "md={md:?} blocks={blocks:?}");
+    assert_eq!(blocks[0].kind, BlockKind::Paragraph);
+    assert_eq!(
+        blocks[1].kind,
+        BlockKind::Image {
+            url: "attachments/a.png".to_owned(),
+            alt: "图表".to_owned()
+        }
+    );
+
+    let md = crate::html_to_markdown(
+        r#"<figure><img src="attachments/b.png" alt="图"><figcaption>说明文字</figcaption></figure>"#,
+    );
+    let blocks = parse_fragment(&md);
+    assert_eq!(blocks.len(), 2, "md={md:?} blocks={blocks:?}");
+    assert_eq!(
+        blocks[0].kind,
+        BlockKind::Image {
+            url: "attachments/b.png".to_owned(),
+            alt: "图".to_owned()
+        }
+    );
+    assert_eq!(blocks[1].kind, BlockKind::Paragraph);
+    assert_eq!(blocks[1].text, "说明文字");
+}
+
+#[test]
+fn linked_standalone_image_parses_as_image_block_and_preserves_source() {
+    let source = "[![图](attachments/a.png)](https://example.com/full.png)";
+    let blocks = parse_fragment(&format!("{source}\n"));
+    assert_eq!(blocks.len(), 1, "blocks={blocks:?}");
+    assert_eq!(
+        blocks[0].kind,
+        BlockKind::Image {
+            url: "attachments/a.png".to_owned(),
+            alt: "图".to_owned(),
+        }
+    );
+    assert_eq!(blocks[0].text, source);
+}

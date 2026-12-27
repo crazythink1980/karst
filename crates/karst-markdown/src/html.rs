@@ -175,7 +175,8 @@ impl Converter {
                 self.out.push_str("---");
                 self.block_break();
             }
-            "p" | "div" | "section" | "article" | "header" | "footer" | "main" | "table" => {
+            "p" | "div" | "section" | "article" | "header" | "footer" | "main" | "table"
+            | "figure" | "figcaption" => {
                 self.block_break();
             }
             "tr" => {
@@ -419,6 +420,8 @@ fn is_block_tag(name: &str) -> bool {
             | "ol"
             | "blockquote"
             | "pre"
+            | "figure"
+            | "figcaption"
     )
 }
 
