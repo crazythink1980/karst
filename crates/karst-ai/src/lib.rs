@@ -12,7 +12,7 @@ use std::fmt;
 use karst_core::serde_json::{Value, json};
 use karst_core::{
     AiProposal, AiSource, BlockId, BlockKind, Command, Cursor, DiffHunk, DiffOp, Document, NoteId,
-    ProposalId, now_utc,
+    ProposalId, document_content_hash, now_utc, strip_ai_marker,
 };
 
 /// 单个提案允许的最大命令数（防止模型输出超大/失控批次）。
@@ -125,10 +125,11 @@ impl AiProvider for MockProvider {
                 block: block.id,
                 kind: BlockKind::Heading(1),
             });
+            let visible = strip_ai_marker(&block.text);
             diff_preview.push(DiffHunk {
                 block: block.id,
-                before: format!("H{level}：{}", block.text),
-                after: format!("H1：{}", block.text),
+                before: format!("H{level}：{visible}"),
+                after: format!("H1：{visible}"),
                 op: DiffOp::KindChange,
             });
         }
@@ -170,6 +171,7 @@ impl AiProvider for MockProvider {
                 model: "mock-m7a".to_owned(),
             },
             created_at: now_utc(),
+            base_content_hash: document_content_hash(document),
         };
         validate_proposal(&proposal)?;
         Ok(Some(proposal))
@@ -214,7 +216,8 @@ commands 仅允许以下操作（只能使用下方列出的块 ID）：
     ));
     user.push_str("块列表：\n");
     for (index, block) in document.blocks.iter().take(MAX_PROMPT_BLOCKS).enumerate() {
-        let text: String = block.text.chars().take(MAX_PROMPT_BLOCK_CHARS).collect();
+        let visible = strip_ai_marker(&block.text);
+        let text: String = visible.chars().take(MAX_PROMPT_BLOCK_CHARS).collect();
         user.push_str(&format!(
             "[{}] block_id={} kind={} text={:?}\n",
             index + 1,
@@ -329,8 +332,9 @@ pub fn parse_proposal_response(
                 if block.kind == kind {
                     continue;
                 }
-                let before = format!("{}：{}", block_kind_label(&block.kind), block.text);
-                let after = format!("{}：{}", block_kind_label(&kind), block.text);
+                let visible = strip_ai_marker(&block.text);
+                let before = format!("{}：{}", block_kind_label(&block.kind), visible);
+                let after = format!("{}：{}", block_kind_label(&kind), visible);
                 commands.push(Command::SetBlockKind {
                     block: block.id,
                     kind,
@@ -356,9 +360,11 @@ pub fn parse_proposal_response(
                 if new_text.chars().count() > MAX_REPLACE_TEXT_CHARS {
                     return Err(AiError::InvalidOutput("replace_text.text 过长".to_owned()));
                 }
-                if new_text == block.text {
+                let visible = strip_ai_marker(&block.text);
+                if new_text == visible {
                     continue;
                 }
+                // 删除整个原始文本（含已有 AI 标记）；非空新文本由接受批次统一重新标记。
                 let old_len = block.text.chars().count();
                 if old_len > 0 {
                     commands.push(Command::DeleteRange {
@@ -381,7 +387,7 @@ pub fn parse_proposal_response(
                         text: new_text.to_owned(),
                     });
                 }
-                let op = if block.text.is_empty() {
+                let op = if visible.is_empty() {
                     DiffOp::Insert
                 } else if new_text.is_empty() {
                     DiffOp::Delete
@@ -390,7 +396,7 @@ pub fn parse_proposal_response(
                 };
                 diff_preview.push(DiffHunk {
                     block: block.id,
-                    before: block.text.clone(),
+                    before: visible.to_owned(),
                     after: new_text.to_owned(),
                     op,
                 });
@@ -407,7 +413,7 @@ pub fn parse_proposal_response(
                 commands.push(Command::DeleteBlock { block: block.id });
                 diff_preview.push(DiffHunk {
                     block: block.id,
-                    before: block.text.clone(),
+                    before: strip_ai_marker(&block.text).to_owned(),
                     after: String::new(),
                     op: DiffOp::Delete,
                 });
@@ -418,7 +424,8 @@ pub fn parse_proposal_response(
                 let offset = obj.get("offset").and_then(Value::as_u64).ok_or_else(|| {
                     AiError::InvalidOutput("split_block.offset 必须是非负整数".to_owned())
                 })? as usize;
-                let chars: Vec<char> = block.text.chars().collect();
+                let visible = strip_ai_marker(&block.text);
+                let chars: Vec<char> = visible.chars().collect();
                 if offset == 0 || offset >= chars.len() {
                     return Err(AiError::InvalidOutput(
                         "split_block.offset 必须位于块文本中间".to_owned(),
@@ -434,7 +441,7 @@ pub fn parse_proposal_response(
                 });
                 diff_preview.push(DiffHunk {
                     block: block.id,
-                    before: block.text.clone(),
+                    before: visible.to_owned(),
                     after: format!("{left}\n{right}"),
                     op: DiffOp::Replace,
                 });
@@ -460,6 +467,7 @@ pub fn parse_proposal_response(
         diff_preview,
         source,
         created_at: now_utc(),
+        base_content_hash: document_content_hash(document),
     };
     validate_proposal(&proposal)?;
     Ok(Some(proposal))
@@ -714,6 +722,7 @@ mod tests {
                 model: "mock".to_owned(),
             },
             created_at: now_utc(),
+            base_content_hash: 0,
         };
         validate_proposal(&base).unwrap();
 
@@ -874,6 +883,113 @@ mod tests {
         assert_eq!(
             parse_proposal_response(same, ProposalId::new(4), source, &doc).unwrap(),
             None
+        );
+    }
+}
+
+#[cfg(test)]
+mod m7c_tests {
+    use super::*;
+    use karst_core::{Block, BlockId, BlockKind, Frontmatter};
+
+    fn marked_doc() -> Document {
+        Document {
+            meta: Frontmatter {
+                title: "标题".to_owned(),
+                ..Frontmatter::default()
+            },
+            blocks: vec![Block {
+                id: BlockId(1),
+                kind: BlockKind::Paragraph,
+                text: "旧文本<!-- karst:ai -->".to_owned(),
+            }],
+        }
+    }
+
+    #[test]
+    fn prompt_and_parser_treat_marker_as_invisible() {
+        let doc = marked_doc();
+        let prompt = build_clip_layout_prompt(&doc);
+        assert!(prompt.user.contains("旧文本"), "{}", prompt.user);
+        assert!(
+            !prompt.user.contains("karst:ai"),
+            "提示词不应包含 AI 标记: {}",
+            prompt.user
+        );
+
+        let response = r#"{"summary":"替换文本","commands":[{"op":"replace_text","block":1,"text":"新文本"}]}"#;
+        let proposal = parse_proposal_response(
+            response,
+            ProposalId::new(1),
+            AiSource::LocalModel {
+                model: "m".to_owned(),
+            },
+            &doc,
+        )
+        .unwrap()
+        .expect("应生成提案");
+        assert_eq!(proposal.base_content_hash, document_content_hash(&doc));
+        assert_eq!(proposal.diff_preview[0].before, "旧文本");
+        assert_eq!(proposal.diff_preview[0].after, "新文本");
+        assert!(proposal.commands.iter().any(|cmd| matches!(
+            cmd,
+            Command::DeleteRange { start, end }
+                if start.block == BlockId(1)
+                    && start.offset == 0
+                    && end.block == BlockId(1)
+                    && end.offset == "旧文本<!-- karst:ai -->".chars().count()
+        )));
+
+        // split_block 偏移按可见文本校验（可见长度 6；6 不是中间偏移）
+        let doc = Document {
+            meta: Frontmatter::default(),
+            blocks: vec![Block {
+                id: BlockId(1),
+                kind: BlockKind::Paragraph,
+                text: "abcdef<!-- karst:ai -->".to_owned(),
+            }],
+        };
+        let ok = parse_proposal_response(
+            r#"{"summary":"拆分","commands":[{"op":"split_block","block":1,"offset":3}]}"#,
+            ProposalId::new(2),
+            AiSource::LocalModel {
+                model: "m".to_owned(),
+            },
+            &doc,
+        )
+        .unwrap()
+        .expect("中间偏移应通过");
+        assert!(ok.commands.iter().any(|cmd| matches!(
+            cmd,
+            Command::SplitBlock { at } if at.block == BlockId(1) && at.offset == 3
+        )));
+        let err = parse_proposal_response(
+            r#"{"summary":"拆分","commands":[{"op":"split_block","block":1,"offset":6}]}"#,
+            ProposalId::new(3),
+            AiSource::LocalModel {
+                model: "m".to_owned(),
+            },
+            &doc,
+        )
+        .unwrap_err();
+        assert!(matches!(err, AiError::InvalidOutput(_)), "err={err:?}");
+    }
+
+    #[test]
+    fn mock_provider_hash_ignores_existing_marker_but_tracks_content() {
+        let doc = marked_doc();
+        let request = AiRequest::new(doc.meta.id.clone(), ProposalId::new(9), doc.clone());
+        let proposal = MockProvider
+            .propose(&request)
+            .unwrap()
+            .expect("应生成演示提案");
+        assert_eq!(proposal.base_content_hash, document_content_hash(&doc));
+        let mut changed = doc.clone();
+        changed.blocks[0].text = "新内容".to_owned();
+        assert_ne!(
+            document_content_hash(&changed),
+            proposal.base_content_hash,
+            "内容变化应改变基线哈希"
         );
     }
 }

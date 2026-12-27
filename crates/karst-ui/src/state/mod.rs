@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use karst_core::{
-    AiProposal, EditorSelectionSnapshot, NoteId, NoteSummary, NotebookInfo, SearchHit,
+    AiProposal, AiSource, EditorSelectionSnapshot, NoteId, NoteSummary, NotebookInfo, ProposalId,
+    SearchHit,
 };
 use karst_editor_egui::EditorView;
 use karst_editor_egui::WindowHost;
@@ -16,6 +17,7 @@ use crate::design::{DesignTokens, Theme};
 
 mod actions;
 mod ai;
+mod ai_panel;
 mod attachments;
 mod format;
 mod init;
@@ -226,9 +228,46 @@ pub struct UiState {
     /// M7b：设置页 AI 配置缓存（打开设置/保存后加载）。
     pub(crate) ai_config: AiConfigView,
     pub(crate) ai_config_loaded: bool,
+    /// M7c：右侧 AI 面板是否展开（默认折叠；开合状态写 session）。
+    pub(crate) right_panel_open: bool,
+    /// M7c：AI 提案历史（全局最多 20 条；只保留摘要/来源/结果状态）。
+    pub(crate) ai_proposal_history: VecDeque<AiProposalHistoryEntry>,
     /// 上一帧是否已有模态打开（用于打开瞬间清除背景焦点）。
     pub(crate) modal_was_open: bool,
 }
+
+/// M7c：AI 提案历史结局状态（待确认中的提案不进入历史，只存在于 pending / active）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AiProposalStatus {
+    Accepted,
+    Rejected,
+    Expired,
+    Invalid,
+}
+
+impl AiProposalStatus {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Accepted => "已接受",
+            Self::Rejected => "已拒绝",
+            Self::Expired => "已过期",
+            Self::Invalid => "无效",
+        }
+    }
+}
+
+/// M7c：AI 提案历史记录（只读展示；重启后清空）。
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct AiProposalHistoryEntry {
+    pub note_id: NoteId,
+    pub proposal_id: ProposalId,
+    pub summary: String,
+    pub source: AiSource,
+    pub status: AiProposalStatus,
+}
+
+/// M7c：全局提案历史容量上限（超出丢弃最旧记录）。
+pub(crate) const AI_PROPOSAL_HISTORY_CAPACITY: usize = 20;
 
 /// M7a：待确认 AI 提案及其基线文档版本（用于检测提案过期）。
 #[derive(Clone, Debug, PartialEq, Eq)]

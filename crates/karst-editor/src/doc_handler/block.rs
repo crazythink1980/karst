@@ -1,6 +1,9 @@
 //! 块类型转换、插入、删除与移动命令。
 
-use karst_core::{Block, BlockId, BlockKind, Command, CommandEffect, Cursor, KarstError};
+use karst_core::{
+    AI_MARKER, Block, BlockId, BlockKind, Command, CommandEffect, Cursor, KarstError,
+    has_ai_marker, kind_supports_ai_marker, strip_ai_marker, visible_char_len,
+};
 
 use super::DocHandler;
 use super::validation::validate_block_shape;
@@ -45,10 +48,16 @@ impl DocHandler {
                     reason: "SetBlockKind 会把含换行的文本转入不支持换行的块".to_owned(),
                 });
             }
-            old_text.clone()
+            if kind_supports_ai_marker(kind) {
+                old_text.clone()
+            } else {
+                // 目标块类型不能携带 AI 标记：剥离标记。
+                strip_ai_marker(&old_text).to_owned()
+            }
         };
 
         let text_changed = new_text != old_text;
+        let new_len = new_text.chars().count();
         let block_ref = &mut self.document.blocks[idx];
         block_ref.kind = kind.clone();
         block_ref.text = new_text;
@@ -64,6 +73,18 @@ impl DocHandler {
             kind: old_kind,
         }];
         if text_changed {
+            if new_len > 0 {
+                inverse.push(Command::DeleteRange {
+                    start: Cursor {
+                        block: *block,
+                        offset: 0,
+                    },
+                    end: Cursor {
+                        block: *block,
+                        offset: new_len,
+                    },
+                });
+            }
             inverse.push(Command::InsertText {
                 at: Cursor {
                     block: *block,
@@ -124,7 +145,7 @@ impl DocHandler {
                 checked,
                 ..
             } => {
-                if !self.document.blocks[idx].text.is_empty() {
+                if visible_char_len(&self.document.blocks[idx].text) != 0 {
                     return Err(KarstError::InvalidCommand {
                         reason: "ExitBlock 只能用于空列表项".to_owned(),
                     });
@@ -149,13 +170,15 @@ impl DocHandler {
                 Ok((effect, inverse))
             }
             BlockKind::Quote { .. } | BlockKind::Table => {
-                let text = self.document.blocks[idx].text.clone();
-                if !text.is_empty() && !text.ends_with('\n') {
+                let raw = self.document.blocks[idx].text.clone();
+                let visible = strip_ai_marker(&raw).to_owned();
+                let had_marker = has_ai_marker(&raw);
+                if !visible.is_empty() && !visible.ends_with('\n') {
                     return Err(KarstError::InvalidCommand {
                         reason: "ExitBlock 的引用/Callout/表格必须以空行结尾".to_owned(),
                     });
                 }
-                if text.is_empty() {
+                if visible.is_empty() {
                     self.document.blocks[idx].kind = BlockKind::Paragraph;
                     let effect = CommandEffect {
                         cursor_hint,
@@ -168,8 +191,12 @@ impl DocHandler {
                     }];
                     return Ok((effect, inverse));
                 }
-                if text == "\n" {
-                    self.document.blocks[idx].text.clear();
+                if visible == "\n" {
+                    self.document.blocks[idx].text = if had_marker {
+                        AI_MARKER.to_owned()
+                    } else {
+                        String::new()
+                    };
                     self.document.blocks[idx].kind = BlockKind::Paragraph;
                     let effect = CommandEffect {
                         cursor_hint,
@@ -191,9 +218,15 @@ impl DocHandler {
                     ];
                     return Ok((effect, inverse));
                 }
-                // 尾随空行：去掉末尾换行，在其后拆出普通段落。
-                self.document.blocks[idx].text.pop();
-                let remaining_len = self.document.blocks[idx].text.chars().count();
+                // 尾随空行：去掉末尾换行，在其后拆出普通段落（保留 AI 标记）。
+                let mut new_visible = visible;
+                new_visible.pop();
+                let remaining_len = new_visible.chars().count();
+                self.document.blocks[idx].text = if had_marker {
+                    format!("{new_visible}{AI_MARKER}")
+                } else {
+                    new_visible
+                };
                 let new_id = self.block_ids.alloc();
                 self.document.blocks.insert(
                     idx + 1,

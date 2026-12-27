@@ -383,7 +383,7 @@ pub fn content_hash(block: &Block) -> u64 {
     fnv1a64(&buf)
 }
 
-fn encode_kind_prefix(kind: &BlockKind, out: &mut Vec<u8>) {
+pub(crate) fn encode_kind_prefix(kind: &BlockKind, out: &mut Vec<u8>) {
     out.push(kind_tag(kind));
     match kind {
         BlockKind::Paragraph | BlockKind::Divider | BlockKind::Table => {}

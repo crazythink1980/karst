@@ -1,6 +1,9 @@
 //! 选区、剪贴板与列表缩进等编辑辅助。
 
-use karst_core::{Block, BlockId, BlockKind, Command, Cursor, EditorSelectionSnapshot, Selection};
+use karst_core::{
+    AI_MARKER, Block, BlockId, BlockKind, Command, Cursor, EditorSelectionSnapshot, Selection,
+    kind_supports_ai_marker, strip_ai_marker, visible_char_len,
+};
 use karst_markdown::parse_fragment;
 
 use super::EditorView;
@@ -21,7 +24,7 @@ impl EditorView {
         let ei = blocks.iter().position(|b| b.id == end.block)?;
         let mut parts: Vec<(BlockKind, String)> = Vec::new();
         for (idx, block) in blocks.iter().enumerate().take(ei + 1).skip(si) {
-            let chars: Vec<char> = block.text.chars().collect();
+            let chars: Vec<char> = strip_ai_marker(&block.text).chars().collect();
             let len = chars.len();
             let lo = if idx == si { start.offset.min(len) } else { 0 };
             let hi = if idx == ei { end.offset.min(len) } else { len };
@@ -290,7 +293,7 @@ impl EditorView {
         };
         let focus = Cursor {
             block: last.id,
-            offset: last.text.chars().count(),
+            offset: visible_char_len(&last.text),
         };
         let snapshot = EditorSelectionSnapshot {
             cursor: Some(focus),
@@ -340,6 +343,16 @@ impl EditorView {
     }
 
     fn set_selection_with_anchor(&mut self, anchor: Cursor, focus: Cursor) -> bool {
+        let clamp = |cursor: Cursor| {
+            self.block_by_id(cursor.block)
+                .map(|block| Cursor {
+                    block: cursor.block,
+                    offset: cursor.offset.min(visible_char_len(&block.text)),
+                })
+                .unwrap_or(cursor)
+        };
+        let anchor = clamp(anchor);
+        let focus = clamp(focus);
         let snapshot = EditorSelectionSnapshot {
             cursor: Some(focus),
             selection: (anchor != focus).then_some(Selection { anchor, focus }),
@@ -359,7 +372,7 @@ impl EditorView {
         let Some(block) = self.block_by_id(cursor.block) else {
             return false;
         };
-        let chars: Vec<char> = block.text.chars().collect();
+        let chars: Vec<char> = strip_ai_marker(&block.text).chars().collect();
         let len = chars.len();
         let offset = cursor.offset.min(len);
         let target_offset = if to_end {
@@ -549,18 +562,22 @@ impl EditorView {
         let Some(cursor) = self.current_cursor() else {
             return changed;
         };
-        let (current_kind, prefix, suffix, old_len) = {
+        let (current_kind, prefix, suffix, old_len, had_marker) = {
             let document = self.session.document();
             let Some(block) = document.blocks.iter().find(|b| b.id == cursor.block) else {
                 return changed;
             };
-            let len = block.text.chars().count();
-            let offset = cursor.offset.min(len);
+            let raw_len = block.text.chars().count();
+            let visible = strip_ai_marker(&block.text);
+            let visible_len = visible.chars().count();
+            let had_marker = raw_len != visible_len;
+            let offset = cursor.offset.min(visible_len);
             (
                 block.kind.clone(),
-                block.text.chars().take(offset).collect::<String>(),
-                block.text.chars().skip(offset).collect::<String>(),
-                len,
+                visible.chars().take(offset).collect::<String>(),
+                visible.chars().skip(offset).collect::<String>(),
+                raw_len,
+                had_marker,
             )
         };
         if matches!(
@@ -674,12 +691,17 @@ impl EditorView {
             last_text_len = parsed_block.text.chars().count();
         }
         if let Some(id) = suffix_id {
+            let suffix_text = if had_marker && kind_supports_ai_marker(&current_kind) {
+                format!("{suffix}{AI_MARKER}")
+            } else {
+                suffix
+            };
             commands.push(Command::InsertBlock {
                 after: Some(last_id),
                 block: Block {
                     id,
                     kind: current_kind,
-                    text: suffix,
+                    text: suffix_text,
                 },
             });
         } else if at_file_end && block_needs_trailing_paragraph(&last_kind) {
@@ -747,7 +769,9 @@ fn ordered_selection(
 
 /// 单个块的 Markdown 源码（不含 frontmatter；去掉 `serialize_body` 追加的末尾换行）。
 fn markdown_for_block(block: &Block) -> String {
-    let mut out = karst_markdown::serialize_body(std::slice::from_ref(block));
+    let mut visible = block.clone();
+    visible.text = strip_ai_marker(&block.text).to_owned();
+    let mut out = karst_markdown::serialize_body(std::slice::from_ref(&visible));
     if out.ends_with('\n') {
         out.pop();
     }

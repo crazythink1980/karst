@@ -1,6 +1,6 @@
 //! 上下方向键的块内/跨块光标移动。
 
-use karst_core::{BlockId, Cursor, Document};
+use karst_core::{BlockId, Cursor, Document, visible_char_len};
 use karst_editor::{LineBox, MemoryLayoutCache};
 
 /// 上下方向键的光标目标（M1）：按行盒垂直移动，保持行内**水平比例**（x/行宽）。
@@ -58,7 +58,11 @@ pub(crate) fn vertical_cursor(
             None
         };
         if let Some(ti) = target {
-            return Some(cursor_on_line(cursor.block, &layout.lines[ti], fraction));
+            let target = cursor_on_line(cursor.block, &layout.lines[ti], fraction);
+            return Some(Cursor {
+                block: target.block,
+                offset: target.offset.min(visible_char_len(&blocks[idx].text)),
+            });
         }
     }
 
@@ -71,7 +75,11 @@ pub(crate) fn vertical_cursor(
             let Some(line) = layout.lines.last() else {
                 continue; // Divider：无行盒，跳过
             };
-            return Some(cursor_on_line(block.id, line, fraction));
+            let target = cursor_on_line(block.id, line, fraction);
+            return Some(Cursor {
+                block: target.block,
+                offset: target.offset.min(visible_char_len(&block.text)),
+            });
         }
     } else {
         for block in &blocks[idx + 1..] {
@@ -81,7 +89,11 @@ pub(crate) fn vertical_cursor(
             let Some(line) = layout.lines.first() else {
                 continue; // Divider
             };
-            return Some(cursor_on_line(block.id, line, fraction));
+            let target = cursor_on_line(block.id, line, fraction);
+            return Some(Cursor {
+                block: target.block,
+                offset: target.offset.min(visible_char_len(&block.text)),
+            });
         }
     }
     None

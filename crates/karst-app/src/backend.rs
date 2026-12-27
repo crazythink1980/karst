@@ -697,7 +697,11 @@ impl Backend for App {
     /// 后台任务：打开笔记 / 搜索 / 刷新列表 / AI 提案（完成时调 Waker 唤醒 UI）。
     fn submit(&self, intent: Intent) {
         let intent = match intent {
-            Intent::RequestAiProposal { note_id, auto } => {
+            Intent::RequestAiProposal {
+                note_id,
+                auto,
+                snapshot,
+            } => {
                 let runtime = crate::ai_provider::AiRuntime {
                     vault: self.vault.clone(),
                     index: self.index.clone(),
@@ -708,7 +712,7 @@ impl Backend for App {
                 };
                 let waker = self.waker.clone();
                 self.rt_handle.spawn(async move {
-                    runtime.handle_request(note_id, auto).await;
+                    runtime.handle_request(note_id, auto, snapshot).await;
                     if let Ok(w) = waker.lock()
                         && let Some(f) = w.as_ref()
                     {

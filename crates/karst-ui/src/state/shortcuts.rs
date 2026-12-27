@@ -16,6 +16,19 @@ pub(crate) fn handle_shortcuts(ctx: &Context, backend: &Arc<dyn Backend>, state:
         }
         return;
     }
+    // M7c：Ctrl/Cmd+Shift+\ 切换右侧 AI 面板（仅右侧面板；Ctrl/Cmd+\ 留待后续）。
+    let toggle_right_panel = ctx.input_mut(|i| {
+        i.consume_key(
+            Modifiers {
+                shift: true,
+                ..Modifiers::COMMAND
+            },
+            Key::Backslash,
+        )
+    });
+    if toggle_right_panel {
+        state.right_panel_open = !state.right_panel_open;
+    }
     // 必须早于命令面板处理：Ctrl/Cmd+Shift+P 不能被 Ctrl/Cmd+P 的 consume_key 吃掉。
     let properties = ctx.input_mut(|i| {
         i.consume_key(

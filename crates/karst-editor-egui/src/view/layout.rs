@@ -125,6 +125,17 @@ impl EditorView {
             ..viewport
         };
         let cursor_block = self.current_cursor().map(|cursor| cursor.block);
+        let ai_marker_block = if self.focused { cursor_block } else { None };
+        if self.layout_ai_marker_block != ai_marker_block {
+            for id in [self.layout_ai_marker_block, ai_marker_block]
+                .into_iter()
+                .flatten()
+            {
+                self.layout_hashes.remove(&id);
+                self.rendered_paints.remove(&id);
+            }
+            self.layout_ai_marker_block = ai_marker_block;
+        }
         let mut processed: std::collections::HashSet<BlockId> = std::collections::HashSet::new();
         // 最多两轮：第一轮按估算高度确定可见块，测量后高度变化可能让新块进入视口。
         for _ in 0..4 {
@@ -199,6 +210,7 @@ impl EditorView {
                     current_reveal
                         .filter(|(id, _, _)| *id == block.id)
                         .map(|(_, start, end)| (start, end)),
+                    ai_marker_block == Some(block.id),
                 ) {
                     self.layout_cache
                         .set_block_layout_deferred(block.id, layout);

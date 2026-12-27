@@ -1,7 +1,8 @@
 //! 草稿/源码模式下的单个块绘制。
 
+use egui::text::{LayoutJob, TextFormat};
 use egui::{Align2, FontId, Painter, Pos2, Rect, Stroke};
-use karst_core::{Block, BlockKind};
+use karst_core::{AI_MARKER, Block, BlockKind, has_ai_marker, strip_ai_marker};
 use karst_editor::{BlockLayout, Style};
 
 use crate::measurer::layout_galley;
@@ -11,6 +12,46 @@ use super::{
     CalloutPalette, RenderColors, callout_colors, font_and_line_height, paint_callout_chrome,
     paint_task_checkbox, task_checkbox_rect, text_offset_x,
 };
+
+/// 当前编辑块（源码布局）的文本 galley：AI 标记后缀用次要文本色显示，其余保持原色。
+fn block_text_galley(
+    ctx: &egui::Context,
+    text: &str,
+    font_id: FontId,
+    line_height: f32,
+    max_width: f32,
+    colors: RenderColors,
+) -> std::sync::Arc<egui::Galley> {
+    if !has_ai_marker(text) {
+        return layout_galley(ctx, text, font_id, line_height, max_width, colors.text);
+    }
+    let visible = strip_ai_marker(text);
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = max_width.max(1.0);
+    if !visible.is_empty() {
+        job.append(
+            visible,
+            0.0,
+            TextFormat {
+                font_id: font_id.clone(),
+                color: colors.text,
+                line_height: Some(line_height),
+                ..Default::default()
+            },
+        );
+    }
+    job.append(
+        AI_MARKER,
+        0.0,
+        TextFormat {
+            font_id,
+            color: colors.text_secondary,
+            line_height: Some(line_height),
+            ..Default::default()
+        },
+    );
+    ctx.fonts_mut(|fonts| fonts.layout_job(job))
+}
 
 /// 绘制一个块（`pos` 为块左上的屏幕坐标；`layout_width` 为文本列总宽）。
 pub(crate) fn paint_block(
@@ -77,7 +118,7 @@ pub(crate) fn paint_block(
             if !block.text.is_empty() {
                 let (font_id, line_height) = font_and_line_height(block, style);
                 let galley =
-                    layout_galley(ctx, &block.text, font_id, line_height, avail_w, colors.text);
+                    block_text_galley(ctx, &block.text, font_id, line_height, avail_w, colors);
                 painter.galley(text_pos, galley, colors.text);
             }
         }
@@ -116,7 +157,7 @@ pub(crate) fn paint_block(
             if !block.text.is_empty() {
                 let (font_id, line_height) = font_and_line_height(block, style);
                 let galley =
-                    layout_galley(ctx, &block.text, font_id, line_height, avail_w, colors.text);
+                    block_text_galley(ctx, &block.text, font_id, line_height, avail_w, colors);
                 painter.galley(text_pos, galley, colors.text);
             }
         }
@@ -153,7 +194,7 @@ pub(crate) fn paint_block(
             if !block.text.is_empty() {
                 let (font_id, line_height) = font_and_line_height(block, style);
                 let galley =
-                    layout_galley(ctx, &block.text, font_id, line_height, avail_w, colors.text);
+                    block_text_galley(ctx, &block.text, font_id, line_height, avail_w, colors);
                 painter.galley(text_pos, galley, colors.text);
             }
         }
@@ -161,7 +202,7 @@ pub(crate) fn paint_block(
             if !block.text.is_empty() {
                 let (font_id, line_height) = font_and_line_height(block, style);
                 let galley =
-                    layout_galley(ctx, &block.text, font_id, line_height, avail_w, colors.text);
+                    block_text_galley(ctx, &block.text, font_id, line_height, avail_w, colors);
                 painter.galley(text_pos, galley, colors.text);
             }
         }

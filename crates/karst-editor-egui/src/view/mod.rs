@@ -7,6 +7,7 @@ use std::sync::Arc;
 use egui::{Pos2, Vec2};
 use karst_core::{
     Block, BlockId, BlockKind, Command, CommandEffect, Cursor, Document, EditorSelectionSnapshot,
+    visible_char_len,
 };
 use karst_editor::{
     BlockIdAllocator, DocumentSession, ImeState, LayoutCache, MemoryLayoutCache, Style,
@@ -83,6 +84,8 @@ pub struct EditorView {
     layout_active: Option<BlockId>,
     /// 上一次布局时正在揭示的行内 run（块 ID + 源码范围）。
     layout_reveal: Option<(BlockId, usize, usize)>,
+    /// 上一次布局时高亮显示 AI 标记的光标块（切换时使该块渲染缓存失效）。
+    layout_ai_marker_block: Option<BlockId>,
     /// 上一次布局使用的渲染调色板（主题切换时使渲染缓存失效）。
     layout_palette: Option<RenderPalette>,
     /// `set_render_style` 发现颜色变化时置位，下一次布局必须清空全部渲染缓存。
@@ -171,6 +174,7 @@ impl EditorView {
             layout_hashes: HashMap::new(),
             layout_active: None,
             layout_reveal: None,
+            layout_ai_marker_block: None,
             layout_palette: None,
             render_style_dirty: false,
             rendered_paints: HashMap::new(),
@@ -223,6 +227,7 @@ impl EditorView {
             self.rendered_paints.clear();
             self.layout_active = None;
             self.layout_reveal = None;
+            self.layout_ai_marker_block = None;
             self.layout_palette = None;
         }
     }
@@ -244,6 +249,7 @@ impl EditorView {
         self.layout_active = None;
         self.layout_selected_code = None;
         self.layout_reveal = None;
+        self.layout_ai_marker_block = None;
         self.layout_palette = None;
         self.render_style_dirty = false;
     }
@@ -383,20 +389,33 @@ impl EditorView {
     /// 会做安全化（M1 起）：`cursor.block` 在文档中不存在（如 session 里的旧 BlockId）
     /// → 回退到首块 offset 0 并清空选区；`offset` 超过块字符数 → 截断到块尾。
     pub fn set_cursor(&mut self, snapshot: EditorSelectionSnapshot) {
-        let sanitized = match snapshot.cursor {
-            Some(cursor) => {
-                let document = self.session.document();
-                match document.blocks.iter().find(|b| b.id == cursor.block) {
-                    Some(block) => {
-                        let len = block.text.chars().count();
-                        EditorSelectionSnapshot {
-                            cursor: Some(Cursor {
-                                block: cursor.block,
-                                offset: cursor.offset.min(len),
-                            }),
-                            selection: snapshot.selection.clone(),
-                        }
-                    }
+        let clamp = |document: &Document, cursor: Cursor| -> Cursor {
+            match document.blocks.iter().find(|b| b.id == cursor.block) {
+                Some(block) => Cursor {
+                    block: cursor.block,
+                    offset: cursor.offset.min(visible_char_len(&block.text)),
+                },
+                None => cursor,
+            }
+        };
+        let sanitized = {
+            let document = self.session.document();
+            let selection = snapshot
+                .selection
+                .as_ref()
+                .map(|selection| karst_core::Selection {
+                    anchor: clamp(document, selection.anchor),
+                    focus: clamp(document, selection.focus),
+                });
+            match snapshot.cursor {
+                Some(cursor) => match document.blocks.iter().find(|b| b.id == cursor.block) {
+                    Some(block) => EditorSelectionSnapshot {
+                        cursor: Some(Cursor {
+                            block: cursor.block,
+                            offset: cursor.offset.min(visible_char_len(&block.text)),
+                        }),
+                        selection,
+                    },
                     None => EditorSelectionSnapshot {
                         cursor: document.blocks.first().map(|b| Cursor {
                             block: b.id,
@@ -404,9 +423,12 @@ impl EditorView {
                         }),
                         selection: None,
                     },
-                }
+                },
+                None => EditorSelectionSnapshot {
+                    cursor: snapshot.cursor,
+                    selection,
+                },
             }
-            None => snapshot,
         };
         self.session.set_cursor(sanitized);
     }
@@ -425,6 +447,14 @@ impl EditorView {
     /// 成功且有变化时把该批次记入待写 journal 队列（`take_journal_records`）。
     pub fn apply_batch(&mut self, cmds: Vec<Command>) -> Result<Vec<CommandEffect>, EditorError> {
         self.session.apply_batch(cmds).map_err(EditorError::from)
+    }
+
+    /// 应用 AI 提案批次（同一个原子撤销记录内为受影响块追加 AI 标记）。
+    pub fn apply_ai_batch(
+        &mut self,
+        cmds: Vec<Command>,
+    ) -> Result<Vec<CommandEffect>, EditorError> {
+        self.session.apply_ai_batch(cmds).map_err(EditorError::from)
     }
 
     /// 撤销一层（`Ok(None)` 表示没有可撤销记录）。
@@ -499,8 +529,8 @@ impl EditorView {
             && let Some(block) = self.block_by_id(c.block)
         {
             // 文档变换（例如 "### " 标记删除）后 handler 光标可能暂时停留在旧 offset；
-            // 必须夹到当前块长度内，否则后续输入会因 offset 越界被静默拒绝。
-            let len = block.text.chars().count();
+            // 必须夹到当前块可见长度（AI 标记之前）内，否则后续输入会因 offset 越界被静默拒绝。
+            let len = visible_char_len(&block.text);
             return Some(Cursor {
                 block: c.block,
                 offset: c.offset.min(len),

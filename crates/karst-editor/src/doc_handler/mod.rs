@@ -1,8 +1,9 @@
 //! `DocHandler`：命令处理器、撤销/重做与文档不变量（DESIGN.md §8）。
 
 use karst_core::{
-    AppliedRecord, BlockId, Command, CommandEffect, CommandHandler, Cursor, Document,
-    EditorSelectionSnapshot, KarstError, now_utc,
+    AI_MARKER, AppliedRecord, BlockId, Command, CommandEffect, CommandHandler, Cursor, Document,
+    EditorSelectionSnapshot, KarstError, has_ai_marker, kind_supports_ai_marker, now_utc,
+    strip_ai_marker, visible_char_len,
 };
 
 use crate::ids::BlockIdAllocator;
@@ -217,6 +218,89 @@ impl DocHandler {
         } else {
             self.undo_stack.push(record);
             self.last_applied = None;
+        }
+        Ok(effects)
+    }
+
+    /// 应用 AI 提案批次：在同一个原子撤销记录中为被 AI 修改/拆出的块追加
+    /// `<!-- karst:ai -->` 标记（仅 Paragraph/Heading/ListItem/Quote 且非空、未带标记）。
+    ///
+    /// 先克隆试算取得每条命令的效果与新建块 ID，再拼上标记命令一次性提交，
+    /// 因此撤销/重做/journal 回放都作为完整批次重现。
+    pub fn apply_ai_batch(
+        &mut self,
+        commands: Vec<Command>,
+    ) -> Result<Vec<CommandEffect>, KarstError> {
+        if commands.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut trial = self.trial();
+        let mut effects = Vec::with_capacity(commands.len());
+        for cmd in &commands {
+            let (effect, _inverse) = trial.apply_one(cmd)?;
+            effects.push(effect);
+        }
+        let mut targets: Vec<BlockId> = Vec::new();
+        let mut add_target = |id: BlockId| {
+            if !targets.contains(&id) {
+                targets.push(id);
+            }
+        };
+        for (cmd, effect) in commands.iter().zip(effects.iter()) {
+            if !effect.content_changed {
+                continue;
+            }
+            match cmd {
+                Command::SetBlockKind { block, .. }
+                | Command::MergeBlock { block }
+                | Command::ExitBlock { block } => add_target(*block),
+                Command::InsertText { at, .. } => add_target(at.block),
+                Command::DeleteRange { start, .. } => add_target(start.block),
+                Command::SplitBlock { at } => {
+                    add_target(at.block);
+                    for id in &effect.created_blocks {
+                        add_target(*id);
+                    }
+                }
+                Command::InsertBlock { block, .. } => add_target(block.id),
+                _ => {}
+            }
+        }
+        let mut marker_commands = Vec::new();
+        for id in targets {
+            let Some(block) = trial.document.blocks.iter().find(|b| b.id == id) else {
+                continue;
+            };
+            if !kind_supports_ai_marker(&block.kind) || has_ai_marker(&block.text) {
+                continue;
+            }
+            let visible = strip_ai_marker(&block.text);
+            if visible.is_empty() {
+                continue;
+            }
+            marker_commands.push(Command::InsertText {
+                at: Cursor {
+                    block: id,
+                    offset: char_count(visible),
+                },
+                text: AI_MARKER.to_owned(),
+            });
+        }
+        let mut final_commands = commands;
+        final_commands.extend(marker_commands);
+        let effects = self.apply_batch(final_commands)?;
+        // 标记命令的 cursor_hint 落在标记之后；把光标夹回可见文本末尾（标记区间不可落光标）。
+        if let Some(cursor) = self.current_cursor.cursor.as_mut()
+            && let Some(block) = self.document.blocks.iter().find(|b| b.id == cursor.block)
+        {
+            cursor.offset = cursor.offset.min(visible_char_len(&block.text));
+        }
+        if let Some(selection) = self.current_cursor.selection.as_mut() {
+            for endpoint in [&mut selection.anchor, &mut selection.focus] {
+                if let Some(block) = self.document.blocks.iter().find(|b| b.id == endpoint.block) {
+                    endpoint.offset = endpoint.offset.min(visible_char_len(&block.text));
+                }
+            }
         }
         Ok(effects)
     }

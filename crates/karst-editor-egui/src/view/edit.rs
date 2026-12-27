@@ -1,6 +1,6 @@
 //! 文本批量输入与行内格式切换辅助。
 
-use karst_core::{Block, BlockId, BlockKind, Command, Cursor};
+use karst_core::{Block, BlockId, BlockKind, Command, Cursor, strip_ai_marker};
 
 use crate::input::block_allows_newline;
 
@@ -15,9 +15,10 @@ impl EditorView {
             .iter()
             .find(|b| b.id == cursor.block)
             .is_some_and(|b| {
+                let visible = strip_ai_marker(&b.text);
                 matches!(b.kind, BlockKind::Paragraph)
-                    && (b.text == "---" || b.text == "***")
-                    && cursor.offset == b.text.chars().count()
+                    && (visible == "---" || visible == "***")
+                    && cursor.offset == visible.chars().count()
             })
     }
 

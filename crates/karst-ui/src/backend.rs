@@ -38,7 +38,7 @@ impl fmt::Display for UiError {
 impl std::error::Error for UiError {}
 
 /// UI 层发往后台的任务意图（M2）。
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Intent {
     /// 全文搜索（`karst-ui` 侧 300ms 防抖后发送；`request_id` 用于丢弃过期结果）
     Search { query: String, request_id: u64 },
@@ -48,8 +48,13 @@ pub enum Intent {
     OpenInitialNote { request_id: u64 },
     /// 重扫 `notes/` 刷新笔记列表（结果经 `BackendEvent::NoteList` 回传）
     RefreshNoteList,
-    /// 为指定笔记生成 AI 排版建议（M7b：按配置选择 Ollama/远程/Mock；auto 表示剪藏自动触发）
-    RequestAiProposal { note_id: NoteId, auto: bool },
+    /// 为指定笔记生成 AI 排版建议（M7c：手动请求携带编辑器快照；auto 表示剪藏自动触发，
+    /// 由后台读取磁盘快照）
+    RequestAiProposal {
+        note_id: NoteId,
+        auto: bool,
+        snapshot: Option<Document>,
+    },
 }
 
 /// 外部文件事件类别（修改包含创建/变更；删除单独区分）。

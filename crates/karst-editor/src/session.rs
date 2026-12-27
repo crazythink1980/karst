@@ -78,6 +78,24 @@ impl DocumentSession {
         Ok(effects)
     }
 
+    /// 应用 AI 提案批次（含同一个原子撤销批次内的 AI 标记写入）。
+    pub fn apply_ai_batch(
+        &mut self,
+        commands: Vec<Command>,
+    ) -> Result<Vec<CommandEffect>, KarstError> {
+        let effects = self.handler.apply_ai_batch(commands)?;
+        if effects.iter().any(|effect| effect.content_changed) {
+            self.revision = self.revision.wrapping_add(1);
+            if let Some(batch) = self.handler.last_applied_batch() {
+                self.journal_pending.push(JournalRecord {
+                    cmds: batch.to_vec(),
+                    next_block_id: self.handler.next_block_id(),
+                });
+            }
+        }
+        Ok(effects)
+    }
+
     pub fn undo(&mut self) -> Result<Option<Vec<CommandEffect>>, KarstError> {
         let result = self.handler.undo()?;
         if let Some(effects) = &result {

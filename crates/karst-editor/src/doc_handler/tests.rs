@@ -2574,3 +2574,241 @@ fn exit_table_block_trims_trailing_empty_line_and_creates_paragraph() {
     assert_eq!(h.document().blocks[1].id, new_id);
     assert_inv(&h);
 }
+
+// ---------- M7c：AI 来源标记 ----------
+
+#[test]
+fn apply_ai_batch_marks_changed_blocks_and_undo_redo_journal_replay() {
+    let mut h = handler(vec![
+        para(1, "alpha"),
+        block(2, BlockKind::Heading(2), "beta"),
+        para(3, "gamma"),
+    ]);
+    let original = h.document().clone();
+    let commands = vec![
+        Command::SetBlockKind {
+            block: BlockId(1),
+            kind: BlockKind::Heading(2),
+        },
+        Command::InsertText {
+            at: cur(1, 5),
+            text: "!".to_owned(),
+        },
+        Command::DeleteBlock { block: BlockId(3) },
+    ];
+    let effects = h.apply_ai_batch(commands.clone()).unwrap();
+    assert!(effects.iter().any(|e| e.content_changed));
+    assert_inv(&h);
+    assert_eq!(
+        h.document().blocks[0].text,
+        "alpha!<!-- karst:ai -->",
+        "被 AI 修改的块应追加标记"
+    );
+    assert_eq!(
+        h.document().blocks[1].text,
+        "beta",
+        "未被 AI 触碰的块不应有标记"
+    );
+    assert_eq!(h.document().blocks.len(), 2, "删除块不产生标记");
+    let applied_batch = h.last_applied_batch().unwrap().to_vec();
+    assert!(
+        applied_batch
+            .iter()
+            .any(|c| matches!(c, Command::InsertText { text, .. } if text == "<!-- karst:ai -->")),
+        "journal 批次应包含标记命令: {applied_batch:?}"
+    );
+
+    // 一次撤销恢复原文与原文类型
+    h.undo().unwrap();
+    assert_eq!(h.document().blocks, original.blocks);
+    assert_inv(&h);
+    // 重做恢复标记
+    h.redo().unwrap();
+    assert_eq!(h.document().blocks[0].text, "alpha!<!-- karst:ai -->");
+    assert_eq!(h.document().blocks.len(), 2);
+
+    // journal 回放：对原始文档重放记录的批次得到相同结果
+    let mut replay = handler(original.blocks.clone());
+    replay.apply_batch(applied_batch).unwrap();
+    assert_eq!(replay.document().blocks, h.document().blocks);
+}
+
+#[test]
+fn apply_ai_batch_dedupes_existing_marker_and_skips_empty_meta_and_unsupported() {
+    // 已有标记：再次 AI 修改不应出现两个标记
+    let mut h = handler(vec![para(1, "ab<!-- karst:ai -->")]);
+    h.apply_ai_batch(vec![Command::InsertText {
+        at: cur(1, 1),
+        text: "X".to_owned(),
+    }])
+    .unwrap();
+    assert_eq!(h.document().blocks[0].text, "aXb<!-- karst:ai -->");
+
+    // 仅元数据：不产生任何标记
+    let mut h = handler(vec![para(1, "plain")]);
+    h.apply_ai_batch(vec![Command::SetMeta {
+        key: "tags".to_owned(),
+        value: serde_json::json!(["ai"]),
+    }])
+    .unwrap();
+    assert_eq!(texts(&h), vec!["plain"]);
+
+    // 目标块类型不支持标记（转为 CodeBlock）：不追加标记
+    let mut h = handler(vec![para(1, "code")]);
+    h.apply_ai_batch(vec![Command::SetBlockKind {
+        block: BlockId(1),
+        kind: BlockKind::CodeBlock { lang: None },
+    }])
+    .unwrap();
+    assert_eq!(h.document().blocks[0].text, "code");
+
+    // 替换为空文本：不追加标记
+    let mut h = handler(vec![para(1, "abc")]);
+    h.apply_ai_batch(vec![Command::DeleteRange {
+        start: cur(1, 0),
+        end: cur(1, 3),
+    }])
+    .unwrap();
+    assert_eq!(h.document().blocks[0].text, "");
+}
+
+#[test]
+fn split_block_marker_semantics_for_user_and_ai_batches() {
+    // 用户拆分带标记的块：原块保留标记，新块不带标记，撤销精确
+    let mut h = handler(vec![para(1, "hello<!-- karst:ai -->")]);
+    let original = h.document().clone();
+    h.apply_batch(vec![Command::SplitBlock { at: cur(1, 2) }])
+        .unwrap();
+    assert_eq!(texts(&h), vec!["he<!-- karst:ai -->", "llo"]);
+    h.undo().unwrap();
+    assert_eq!(h.document().blocks, original.blocks);
+
+    // AI split：原块与新块都带标记（标记块类型允许）
+    let mut h = handler(vec![para(1, "hello")]);
+    let original = h.document().clone();
+    h.apply_ai_batch(vec![Command::SplitBlock { at: cur(1, 2) }])
+        .unwrap();
+    assert_eq!(
+        texts(&h),
+        vec!["he<!-- karst:ai -->", "llo<!-- karst:ai -->"]
+    );
+    assert!(h.document().blocks[1].id.0 != 1);
+    h.undo().unwrap();
+    assert_eq!(h.document().blocks, original.blocks);
+
+    // 已带标记的块被 AI 再拆分：两边各保留一个标记
+    let mut h = handler(vec![para(1, "hello<!-- karst:ai -->")]);
+    h.apply_ai_batch(vec![Command::SplitBlock { at: cur(1, 2) }])
+        .unwrap();
+    assert_eq!(
+        texts(&h),
+        vec!["he<!-- karst:ai -->", "llo<!-- karst:ai -->"]
+    );
+
+    // 在可见文本末尾（标记之前）拆块：相当于块尾拆出空段落，标记留原块
+    let mut h = handler(vec![para(1, "hello<!-- karst:ai -->")]);
+    h.apply_batch(vec![Command::SplitBlock { at: cur(1, 5) }])
+        .unwrap();
+    assert_eq!(texts(&h), vec!["hello<!-- karst:ai -->", ""]);
+}
+
+#[test]
+fn merge_and_cross_block_delete_preserve_single_marker_and_undo() {
+    // 前块带标记
+    let mut h = handler(vec![para(1, "a<!-- karst:ai -->"), para(2, "b")]);
+    let original = h.document().clone();
+    h.apply_batch(vec![Command::MergeBlock { block: BlockId(1) }])
+        .unwrap();
+    assert_eq!(texts(&h), vec!["ab<!-- karst:ai -->"]);
+    h.undo().unwrap();
+    assert_eq!(h.document().blocks, original.blocks);
+
+    // 后块带标记
+    let mut h = handler(vec![para(1, "a"), para(2, "b<!-- karst:ai -->")]);
+    let original = h.document().clone();
+    h.apply_batch(vec![Command::MergeBlock { block: BlockId(1) }])
+        .unwrap();
+    assert_eq!(texts(&h), vec!["ab<!-- karst:ai -->"]);
+    h.undo().unwrap();
+    assert_eq!(h.document().blocks, original.blocks);
+
+    // 两块都带标记：合并后只保留一个
+    let mut h = handler(vec![
+        para(1, "a<!-- karst:ai -->"),
+        para(2, "b<!-- karst:ai -->"),
+    ]);
+    h.apply_batch(vec![Command::MergeBlock { block: BlockId(1) }])
+        .unwrap();
+    assert_eq!(texts(&h), vec!["ab<!-- karst:ai -->"]);
+
+    // 跨块删除：end 块的标记保留在合并结果末尾，撤销精确
+    let mut h = handler(vec![para(1, "abc<!-- karst:ai -->"), para(2, "def")]);
+    let original = h.document().clone();
+    h.apply_batch(vec![Command::DeleteRange {
+        start: cur(1, 1),
+        end: cur(2, 1),
+    }])
+    .unwrap();
+    assert_eq!(texts(&h), vec!["aef<!-- karst:ai -->"]);
+    assert_inv(&h);
+    h.undo().unwrap();
+    assert_eq!(h.document().blocks, original.blocks);
+}
+
+#[test]
+fn insert_text_before_marker_and_reject_inside_marker() {
+    let mut h = handler(vec![para(1, "ab<!-- karst:ai -->")]);
+    h.apply_batch(vec![Command::InsertText {
+        at: cur(1, 2),
+        text: "X".to_owned(),
+    }])
+    .unwrap();
+    assert_eq!(texts(&h), vec!["abX<!-- karst:ai -->"]);
+    let err = h
+        .apply_batch(vec![Command::InsertText {
+            at: cur(1, 5),
+            text: "Y".to_owned(),
+        }])
+        .unwrap_err();
+    assert!(err.to_string().contains("AI 标记"), "err={err}");
+    // 原文本未被破坏
+    assert_eq!(texts(&h), vec!["abX<!-- karst:ai -->"]);
+}
+
+#[test]
+fn set_block_kind_and_exit_block_preserve_or_strip_marker_with_exact_undo() {
+    // 支持标记的类型之间转换：保留标记
+    let mut h = handler(vec![para(1, "x<!-- karst:ai -->")]);
+    h.apply_batch(vec![Command::SetBlockKind {
+        block: BlockId(1),
+        kind: BlockKind::Heading(1),
+    }])
+    .unwrap();
+    assert_eq!(texts(&h), vec!["x<!-- karst:ai -->"]);
+    // 转入不支持标记的类型：剥离标记，撤销恢复
+    let mut h = handler(vec![para(1, "x<!-- karst:ai -->")]);
+    let original = h.document().clone();
+    h.apply_batch(vec![Command::SetBlockKind {
+        block: BlockId(1),
+        kind: BlockKind::CodeBlock { lang: None },
+    }])
+    .unwrap();
+    assert_eq!(texts(&h), vec!["x"]);
+    h.undo().unwrap();
+    assert_eq!(h.document().blocks, original.blocks);
+
+    // 引用块含尾随空行 + 标记：ExitBlock 去掉换行并在后拆出段落，原块保留标记
+    let mut h = handler(vec![block(
+        1,
+        BlockKind::Quote { callout: None },
+        "quoted\n<!-- karst:ai -->",
+    )]);
+    let original = h.document().clone();
+    h.apply_batch(vec![Command::ExitBlock { block: BlockId(1) }])
+        .unwrap();
+    assert_eq!(texts(&h), vec!["quoted<!-- karst:ai -->", ""]);
+    assert!(matches!(h.document().blocks[1].kind, BlockKind::Paragraph));
+    assert_inv(&h);
+    h.undo().unwrap();
+    assert_eq!(h.document().blocks, original.blocks);
+}

@@ -14,7 +14,7 @@ use karst_ai::{
     parse_proposal_response, validate_proposal,
 };
 use karst_core::serde_json::{self, Value, json};
-use karst_core::{AiProposal, AiSource, Document, NoteId, ProposalId};
+use karst_core::{AiProposal, AiSource, Document, NoteId, ProposalId, document_content_hash};
 use karst_index::IndexDb;
 use karst_ui::BackendEvent;
 use karst_vault::{AiSettings, Vault};
@@ -72,6 +72,7 @@ pub(crate) async fn generate_proposal(
     proposal_id: ProposalId,
     document: Document,
 ) -> Result<Option<AiProposal>, AiError> {
+    let expected_base_hash = document_content_hash(&document);
     let result = match provider_from_settings(settings) {
         ProviderChoice::Off => {
             return Err(AiError::Unavailable("AI 未配置".to_owned()));
@@ -91,6 +92,11 @@ pub(crate) async fn generate_proposal(
     match result {
         Ok(Some(proposal)) => {
             validate_proposal(&proposal)?;
+            if proposal.base_content_hash != expected_base_hash {
+                return Err(AiError::InvalidOutput(
+                    "提案基线哈希与生成快照不一致".to_owned(),
+                ));
+            }
             Ok(Some(proposal))
         }
         Ok(None) => Ok(None),
@@ -109,7 +115,14 @@ pub(crate) struct AiRuntime {
 }
 
 impl AiRuntime {
-    pub(crate) async fn handle_request(self, note_id: NoteId, auto: bool) {
+    /// 处理一次 AI 提案请求：`snapshot` 为手动请求携带的编辑器快照（含未保存修改）；
+    /// 自动剪藏请求为 `None`，后台从磁盘读取快照。生成与 diff 试算都基于同一 `Document`。
+    pub(crate) async fn handle_request(
+        self,
+        note_id: NoteId,
+        auto: bool,
+        snapshot: Option<Document>,
+    ) {
         let AiRuntime {
             vault,
             index,
@@ -146,32 +159,40 @@ impl AiRuntime {
             "karst-app: 请求 AI 排版建议"
         );
 
-        let vault_load = vault.clone();
-        let index_load = index.clone();
-        let hashes_load = known_hashes.clone();
-        let startup_load = startup.clone();
-        let note_load = note_id.clone();
-        let load = tokio::task::spawn_blocking(move || -> Result<Document, String> {
-            startup_load.wait().map_err(|err| err.to_string())?;
-            let path = vault_load
-                .note_path_for_id(&note_load)
-                .map_err(|err| err.to_string())?
-                .ok_or_else(|| "找不到笔记".to_owned())?;
-            let (document, _alloc) =
-                crate::backend::load_note(&vault_load, &index_load, &hashes_load, &path)
-                    .map_err(|err| err.to_string())?;
-            Ok(document)
-        })
-        .await;
-        let document = match load {
-            Ok(Ok(document)) => document,
-            Ok(Err(reason)) => {
-                push_unavailable(&events, &note_id, reason);
+        let document = if let Some(document) = snapshot {
+            if document.meta.id != note_id {
+                push_unavailable(&events, &note_id, "编辑器快照与请求笔记不一致".to_owned());
                 return;
             }
-            Err(_) => {
-                push_unavailable(&events, &note_id, "加载笔记任务失败".to_owned());
-                return;
+            document
+        } else {
+            let vault_load = vault.clone();
+            let index_load = index.clone();
+            let hashes_load = known_hashes.clone();
+            let startup_load = startup.clone();
+            let note_load = note_id.clone();
+            let load = tokio::task::spawn_blocking(move || -> Result<Document, String> {
+                startup_load.wait().map_err(|err| err.to_string())?;
+                let path = vault_load
+                    .note_path_for_id(&note_load)
+                    .map_err(|err| err.to_string())?
+                    .ok_or_else(|| "找不到笔记".to_owned())?;
+                let (document, _alloc) =
+                    crate::backend::load_note(&vault_load, &index_load, &hashes_load, &path)
+                        .map_err(|err| err.to_string())?;
+                Ok(document)
+            })
+            .await;
+            match load {
+                Ok(Ok(document)) => document,
+                Ok(Err(reason)) => {
+                    push_unavailable(&events, &note_id, reason);
+                    return;
+                }
+                Err(_) => {
+                    push_unavailable(&events, &note_id, "加载笔记任务失败".to_owned());
+                    return;
+                }
             }
         };
         let proposal_id = ProposalId::new(proposal_seq.fetch_add(1, Ordering::SeqCst));

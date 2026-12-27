@@ -1,7 +1,7 @@
 //! 选区绘制（同块与跨块；文本行内按行，图片/表格等块按块高亮）。
 
 use egui::{Color32, Painter, Rect, Stroke};
-use karst_core::{BlockKind, Document, Selection};
+use karst_core::{BlockKind, Document, Selection, visible_char_len};
 use karst_editor::{MemoryLayoutCache, Style};
 
 use super::text_offset_x;
@@ -60,7 +60,7 @@ pub(crate) fn paint_selection(
         else {
             continue;
         };
-        let len = block.text.chars().count();
+        let len = visible_char_len(&block.text);
         let lo = if idx == si { start.offset.min(len) } else { 0 };
         let hi = if idx == ei { end.offset.min(len) } else { len };
 

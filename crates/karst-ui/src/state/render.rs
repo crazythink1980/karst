@@ -100,6 +100,7 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
     let mut topbar_delete = false;
     let mut topbar_settings = false;
     let mut topbar_help = false;
+    let mut topbar_remove_ai_markers = false;
     let mut empty_new_note = false;
     let mut wikilink_target: Option<String> = None;
     let now = Instant::now();
@@ -184,6 +185,17 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
                             }
                             ui.add_space(12.0);
                         }
+                        if crate::icons::icon_button(
+                            ui,
+                            &state.tokens,
+                            Icon::Star,
+                            "AI 提案面板 (Ctrl/Cmd+Shift+\\)",
+                            topbar_bg,
+                        )
+                        .clicked()
+                        {
+                            state.right_panel_open = !state.right_panel_open;
+                        }
                         let icon = if state.theme == Theme::Dark {
                             Icon::Sun
                         } else {
@@ -234,6 +246,12 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
                                 if widgets::menu_item(ui, &state.tokens, "删除当前笔记").clicked()
                                 {
                                     topbar_delete = true;
+                                    ui.close();
+                                }
+                                if widgets::menu_item(ui, &state.tokens, "移除当前笔记的 AI 标记")
+                                    .clicked()
+                                {
+                                    topbar_remove_ai_markers = true;
                                     ui.close();
                                 }
                                 widgets::menu_separator(ui, &state.tokens);
@@ -350,6 +368,10 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
             state.sidebar_width = width;
         }
 
+        if state.right_panel_open {
+            super::ai_panel::render_ai_panel(ui, backend, state);
+        }
+
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(state.tokens.colors.bg_content))
             .show(ui, |ui| {
@@ -430,6 +452,9 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
         if let Err(e) = state.create_note(backend) {
             state.error_message = Some(format!("新建笔记失败：{e}"));
         }
+    }
+    if topbar_remove_ai_markers && let Err(e) = state.remove_ai_markers() {
+        state.error_message = Some(e.to_string());
     }
     if topbar_new_notebook {
         state.open_new_notebook();

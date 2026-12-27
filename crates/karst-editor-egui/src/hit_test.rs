@@ -11,7 +11,7 @@
 //! - `scroll_y` 为内容坐标系的滚动偏移；`editor_rect.top()` 是视口顶部在屏幕上的 y。
 
 use egui::{Context, Pos2, Rect};
-use karst_core::{Cursor, Document};
+use karst_core::{Cursor, Document, visible_char_len};
 use karst_editor::{MemoryLayoutCache, Style};
 
 use crate::measurer::layout_galley;
@@ -90,7 +90,7 @@ pub fn hit_test_galley(
         return cursor_adjacent_to_divider(document, block_id);
     }
     let layout = cache.block_layout(block_id)?;
-    let text_len = block.text.chars().count();
+    let text_len = visible_char_len(&block.text);
     if text_len == 0 {
         return Some(Cursor {
             block: block_id,
@@ -129,7 +129,7 @@ fn cursor_adjacent_to_divider(
     {
         return Some(Cursor {
             block: prev.id,
-            offset: prev.text.chars().count(),
+            offset: visible_char_len(&prev.text),
         });
     }
     // 否则下一个非 Divider 块开头

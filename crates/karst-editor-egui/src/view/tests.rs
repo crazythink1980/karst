@@ -4536,3 +4536,166 @@ fn validate_batch_does_not_mutate_document_revision_or_history() {
     assert_eq!(v.document().blocks[0].text, "ab");
     assert_eq!(v.document_revision(), revision);
 }
+
+// ---------- M7c：AI 标记渲染与光标 ----------
+
+#[test]
+fn ai_marker_is_hidden_in_rendered_block_and_gray_in_active_source() {
+    let mut v = view(vec![para(1, "**one**"), para(2, "two<!-- karst:ai -->")]);
+    let ctx = egui::Context::default();
+    let screen_rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+    let texts = frame_texts(&ctx, &mut v, screen_rect);
+    assert!(
+        texts.iter().any(|text| text == "**one**"),
+        "当前块应显示源码: {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|text| text == "two"),
+        "非当前块应渲染并剔除 AI 标记: {texts:?}"
+    );
+    assert!(
+        !texts.iter().any(|text| text.contains("karst:ai")),
+        "非当前块不应显示 AI 标记: {texts:?}"
+    );
+
+    // 点击激活第 2 块：源码模式显示完整文本（含灰色标记）
+    let top2 = v.layout_cache.block_top(BlockId(2)).unwrap();
+    let click = pos2(60.0, top2 + 8.0);
+    for pressed in [true, false] {
+        run_editor_frame(
+            &ctx,
+            &mut v,
+            screen_rect,
+            vec![
+                egui::Event::PointerMoved(click),
+                egui::Event::PointerButton {
+                    pos: click,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    let dbg_texts = frame_texts(&ctx, &mut v, screen_rect);
+    eprintln!(
+        "AFTER CLICK TEXTS: {dbg_texts:?} cursor={:?} top2={top2} focus={}",
+        v.cursor().cursor,
+        v.focused
+    );
+    let out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen_rect),
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| {
+            ctx.root_ui(|ui| {
+                let _ = v.show(ui);
+            });
+        },
+    );
+    let mut marker_sections = None;
+    fn find_marker(shape: &egui::Shape, out: &mut Option<usize>) {
+        match shape {
+            egui::Shape::Text(text) if text.galley.text().contains("karst:ai") => {
+                *out = Some(text.galley.job.sections.len());
+            }
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    find_marker(shape, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    for clipped in &out.shapes {
+        find_marker(&clipped.shape, &mut marker_sections);
+    }
+    out.drop_without_applying_deltas();
+    assert_eq!(
+        marker_sections,
+        Some(2),
+        "当前编辑块应以独立颜色段（灰色）绘制 AI 标记"
+    );
+}
+
+#[test]
+fn ai_marker_cursor_skips_marker_and_end_jumps_to_visible_end() {
+    use karst_core::{Cursor, EditorSelectionSnapshot};
+    let mut v = view(vec![para(1, "two<!-- karst:ai -->"), para(2, "next")]);
+    // 设置越界 offset：夹到可见长度（3）而不是原始长度（含标记）
+    v.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(1),
+            offset: 100,
+        }),
+        selection: None,
+    });
+    assert_eq!(
+        v.cursor().cursor,
+        Some(Cursor {
+            block: BlockId(1),
+            offset: 3
+        })
+    );
+
+    // End 跳到可见末尾（标记之前）
+    v.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(1),
+            offset: 0,
+        }),
+        selection: None,
+    });
+    assert!(v.move_cursor_home_end(true, false));
+    assert_eq!(
+        v.cursor().cursor,
+        Some(Cursor {
+            block: BlockId(1),
+            offset: 3
+        })
+    );
+
+    // 右方向键在可见末尾直接跳到下一块（不进入标记区间）
+    let next = crate::input::move_cursor_right(
+        v.document(),
+        &Cursor {
+            block: BlockId(1),
+            offset: 3,
+        },
+    );
+    assert_eq!(
+        next,
+        Some(Cursor {
+            block: BlockId(2),
+            offset: 0
+        })
+    );
+
+    // 左方向键从可见末尾回到可见字符
+    let prev = crate::input::move_cursor_left(
+        v.document(),
+        &Cursor {
+            block: BlockId(1),
+            offset: 3,
+        },
+    );
+    assert_eq!(
+        prev,
+        Some(Cursor {
+            block: BlockId(1),
+            offset: 2
+        })
+    );
+
+    // 点击文本行右侧（标记区之后）也夹到可见末尾
+    let ctx = egui::Context::default();
+    let screen_rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+    let _ = frame_texts(&ctx, &mut v, screen_rect);
+    let top = v.layout_cache.block_top(BlockId(1)).unwrap();
+    let pos = pos2(380.0, top + 8.0);
+    let pointer = v.hit_test_pointer(pos, screen_rect, screen_rect, 0.0, Some(BlockId(1)), &ctx);
+    let (cursor, _) = pointer.expect("应命中文本块");
+    assert_eq!(cursor.offset, 3, "点击标记区之后应夹到可见末尾");
+}

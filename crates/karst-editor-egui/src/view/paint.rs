@@ -191,8 +191,10 @@ impl EditorView {
                         } else if response.double_clicked() && inline_text {
                             // 双击选词（行内文本块）。
                             if let Some(block) = self.block_by_id(c.block) {
-                                let (lo, hi) =
-                                    super::hit_test::word_range_at(&block.text, c.offset);
+                                let (lo, hi) = super::hit_test::word_range_at(
+                                    karst_core::strip_ai_marker(&block.text),
+                                    c.offset,
+                                );
                                 if lo < hi {
                                     let anchor = Cursor {
                                         block: c.block,
@@ -707,7 +709,7 @@ impl EditorView {
         let layout = self.layout_cache.block_layout(block.id)?;
         let x_off = text_left + render::text_offset_x(block);
         let (font_id, line_height) = font_and_line_height(block, &self.style);
-        let offset = cursor.offset.min(block.text.chars().count());
+        let offset = cursor.offset.min(karst_core::visible_char_len(&block.text));
         let caret = if block.text.is_empty() {
             egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(0.0, line_height))
         } else {

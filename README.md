@@ -5,10 +5,10 @@ Karst 是一个本地优先的 Rust 桌面 Markdown 笔记应用：文件系统�
 ## 当前状态
 
 - 9 个 crate 已实现：`karst-core`、`karst-markdown`、`karst-editor`、`karst-editor-egui`、`karst-vault`、`karst-index`、`karst-ui`、`karst-shell`、`karst-app`。
-- `karst-sync` 为后续里程碑的预留空壳；`karst-ai` 已完成 M7a/M7b（确认层 + MockProvider + 提示词/严格 schema + Ollama/远程适配；本地 ONNX/Candle 运行时待依赖确认）。
-- 全工作区 **879 个测试**通过；`scripts/ci.sh`（fmt/clippy/test）与 GitHub Actions 门禁已建立；性能基线见 [docs/BENCH-BASELINE.md](docs/BENCH-BASELINE.md)。
+- `karst-sync` 为后续里程碑的预留空壳；`karst-ai` 已完成 M7a/M7b/M7c（确认层 + MockProvider + 提示词/严格 schema + Ollama/远程适配 + AI 来源标记/右侧 AI 面板/提案竞态收紧；本地 ONNX/Candle 运行时待依赖确认）。
+- 全工作区 **903 个测试**通过；`scripts/ci.sh`（fmt/clippy/test）与 GitHub Actions 门禁已建立；性能基线见 [docs/BENCH-BASELINE.md](docs/BENCH-BASELINE.md)。
 - 2026-12-26 内存/模型收口：拉丁主字体优先小字体、CJK fallback 文泉驿 → Droid → Noto 且只加载一份；笔记本采用扁平顶层文件夹模型（`NoteSummary.notebook`）；note cache 2、undo 256/8MB、图片 LRU 与离屏渲染缓存裁剪。
-- 已完成 M0–M2.5 功能、工程收敛（IO 异步化、渲染性能优化、模块拆分、测试分离、Markdown 扩展结构闭环）、M3 前置整改、M3a（任务列表 + Callout）、M3b（图片 + 附件）、M4 核心（高亮/上下标、脚注、引用式链接/自动链接、HTML 粘贴）与 M5 编辑体验（数学/Wikilink、命令面板、跨块选区、孤儿附件清理、AiProposal 类型、轻量代码语法高亮、脚注跳转/返回、表格单元格编辑、启动/滚动基准）。后续计划见 [docs/ROADMAP.md](docs/ROADMAP.md)：M5.5a/M5.5b 已完成；**M6 剪藏桥（M6a–M6d）已完成**；**M7a 确认层与 M7b 模型适配（Ollama/远程、剪藏自动建议）已完成，本地 ONNX/Candle 运行时待依赖确认**。
+- 已完成 M0–M2.5 功能、工程收敛（IO 异步化、渲染性能优化、模块拆分、测试分离、Markdown 扩展结构闭环）、M3 前置整改、M3a（任务列表 + Callout）、M3b（图片 + 附件）、M4 核心（高亮/上下标、脚注、引用式链接/自动链接、HTML 粘贴）与 M5 编辑体验（数学/Wikilink、命令面板、跨块选区、孤儿附件清理、AiProposal 类型、轻量代码语法高亮、脚注跳转/返回、表格单元格编辑、启动/滚动基准）。后续计划见 [docs/ROADMAP.md](docs/ROADMAP.md)：M5.5a/M5.5b 已完成；**M6 剪藏桥（M6a–M6d）已完成**；**M7a 确认层、M7b 模型适配（Ollama/远程、剪藏自动建议）与 M7c（AI 来源标记、右侧 AI 面板、竞态收紧）已完成，本地 ONNX/Candle 运行时待依赖确认**。
 
 ## 快速开始
 
@@ -47,7 +47,7 @@ cargo bench --offline -p karst-bench --bench baseline
 | `karst-shell` | winit 窗口/事件循环、字体与渲染后端 |
 | `karst-app` | 二进制入口、启动流程、Backend 实现、单写线程 |
 | `karst-clipper` | M6a/M6b/M6c/M6d 已完成：本地剪藏 HTTP 服务（hyper）、ClipSink/MockSink、HTML 清洗、app writer/config/设置页接入、reqwest 图片本地化到附件、截图入库/10 MiB 请求体 |
-| `karst-ai` | M7a/M7b 已完成：确认层校验、MockProvider、diff 卡片/接受拒绝/撤销集成、剪藏排版 prompt 与严格 JSON 命令白名单、Ollama/OpenAI 兼容远程适配（HTTP 在 `karst-app`）；本地 ONNX/Candle 运行时待依赖确认 |
+| `karst-ai` | M7a/M7b/M7c 已完成：确认层校验、MockProvider、diff 卡片/接受拒绝/撤销集成、剪藏排版 prompt 与严格 JSON 命令白名单、Ollama/OpenAI 兼容远程适配（HTTP 在 `karst-app`）、AI 标记辅助与 `document_content_hash`；本地 ONNX/Candle 运行时待依赖确认 |
 | `karst-sync` | Git 同步（后续 M9） |
 | `karst-bench` | 性能基准工具（非产品 crate；4 个基线场景） |
 
@@ -57,6 +57,7 @@ cargo bench --offline -p karst-bench --bench baseline
 
 - [设计文档](docs/DESIGN.md) — 架构、数据模型、命令模型、持久化与里程碑契约
 - [M5.5 与近期优化报告（2026-12-26）](docs/M5.5-REPORT-2026-12-26.md) — M5.5 完成项、性能/体积/字体/粘贴修复、验证结果与 M6 前置事项
+- [M7c 报告（2026-12-27）](docs/M7c-REPORT-2026-12-27.md) — AI 来源标记、右侧 AI 面板、快照/哈希竞态收紧、历史记录、降级三组测试与手工验收模板
 - [M7b 报告（2026-12-27）](docs/M7b-REPORT-2026-12-27.md) — AI 模型适配：prompt/严格 schema、Ollama/远程/Mock、设置页、剪藏自动建议与暂存展示
 - [M7a 报告（2026-12-27）](docs/M7a-REPORT-2026-12-27.md) — AI 确认层：MockProvider/提案校验、克隆文档试算、diff 卡片、接受/拒绝/撤销/journal/自动保存
 - [M6d 报告（2026-12-27）](docs/M6d-REPORT-2026-12-27.md) — 评审跟进与修复：安全边界与 ClipAuthRequest 预留、截图 image_data_url 入库、10 MiB 请求体、图片块解析、HTML 表格转换、UOS 验收清单

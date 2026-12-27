@@ -1,6 +1,6 @@
 //! 行内灰色揭示状态（光标进入 run 时显示源码标记）。
 
-use karst_core::{Block, BlockId, InlineKind};
+use karst_core::{Block, BlockId, InlineKind, strip_ai_marker};
 use karst_markdown::{InlineRunKind, InlineStyle, parse_inline, reveal_run_at};
 
 /// 行内灰色揭示状态（M2.5 / Bear 规则）。
@@ -19,8 +19,9 @@ impl RevealState {
     ///
     /// 仅当光标落在某个 `InlineRun` 的源码范围（含首尾边缘）内时揭示该 run。
     pub fn compute(block: &Block, cursor_offset: usize) -> Self {
-        let runs = parse_inline(&block.text);
-        let source_len = block.text.chars().count();
+        let visible = strip_ai_marker(&block.text);
+        let runs = parse_inline(visible);
+        let source_len = visible.chars().count();
         if let Some(run) = reveal_run_at(&runs, cursor_offset, source_len) {
             let kind = if run.has_style(InlineStyle::CODE) || run.kind == InlineRunKind::Math {
                 Some(InlineKind::Code)

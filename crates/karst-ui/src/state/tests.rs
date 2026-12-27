@@ -5024,6 +5024,7 @@ fn ai_test_proposal() -> AiProposal {
             model: "mock-m7a".to_owned(),
         },
         created_at: now_utc(),
+        base_content_hash: karst_core::document_content_hash(&sample_doc("a.md")),
     }
 }
 
@@ -5348,7 +5349,11 @@ fn clip_import_auto_requests_ai_and_pending_proposal_shows_on_open() {
     assert!(
         state.submitted.iter().any(|intent| matches!(
             intent,
-            Intent::RequestAiProposal { note_id, auto: true } if note_id == &other_id
+            Intent::RequestAiProposal {
+                note_id,
+                auto: true,
+                ..
+            } if note_id == &other_id
         )),
         "剪藏事件应自动请求 AI 建议: {:?}",
         state.submitted
@@ -5578,7 +5583,11 @@ fn palette_ai_entry_matches_without_space_and_requests_proposal() {
     assert!(
         state.submitted.iter().any(|intent| matches!(
             intent,
-            Intent::RequestAiProposal { note_id: id, auto: false } if id == &note_id
+            Intent::RequestAiProposal {
+                note_id: id,
+                auto: false,
+                ..
+            } if id == &note_id
         )),
         "应提交 RequestAiProposal: {:?}",
         state.submitted
@@ -5731,4 +5740,549 @@ fn ai_proposal_with_long_diff_text_stays_inside_window() {
         "接受按钮应在窗口内可见: {:?}",
         accept.1
     );
+}
+
+// ---------- M7c：AI 标记 / 右侧面板 / 双校验过期 / 历史 ----------
+
+fn collect_texts_with_pos(shape: &egui::Shape, out: &mut Vec<(String, Pos2)>) {
+    match shape {
+        egui::Shape::Text(text) => out.push((text.galley.text().to_owned(), text.pos)),
+        egui::Shape::Vec(shapes) => {
+            for shape in shapes {
+                collect_texts_with_pos(shape, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn render_texts(
+    ctx: &egui::Context,
+    backend: &Arc<dyn Backend>,
+    state: &mut UiState,
+    screen: egui::Rect,
+) -> Vec<(String, Pos2)> {
+    let mut texts = Vec::new();
+    for _ in 0..2 {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| render(ctx, backend, state),
+        );
+        out.drop_without_applying_deltas();
+    }
+    let out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        },
+        |ctx| render(ctx, backend, state),
+    );
+    for clipped in &out.shapes {
+        collect_texts_with_pos(&clipped.shape, &mut texts);
+    }
+    out.drop_without_applying_deltas();
+    texts
+}
+
+fn click_text(
+    ctx: &egui::Context,
+    backend: &Arc<dyn Backend>,
+    state: &mut UiState,
+    screen: egui::Rect,
+    target: &str,
+) {
+    let texts = render_texts(ctx, backend, state, screen);
+    let pos = texts
+        .iter()
+        .find(|(text, _)| text == target)
+        .map(|(_, pos)| *pos)
+        .unwrap_or_else(|| {
+            panic!(
+                "找不到按钮文本 {target}: {:?}",
+                texts.iter().map(|(t, _)| t).collect::<Vec<_>>()
+            )
+        });
+    let click = pos + Vec2::new(4.0, 6.0);
+    for pressed in [true, false] {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![
+                    egui::Event::PointerMoved(click),
+                    egui::Event::PointerButton {
+                        pos: click,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                focused: true,
+                ..Default::default()
+            },
+            |ctx| render(ctx, backend, state),
+        );
+        out.drop_without_applying_deltas();
+    }
+}
+
+#[test]
+fn ai_proposal_accept_writes_markers_history_journal_and_undo() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let note_id = state.current_note_id.clone().unwrap();
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::AiProposalReady {
+            note_id: note_id.clone(),
+            proposal: ai_test_proposal(),
+        }],
+    );
+    state.accept_ai_proposal().unwrap();
+    assert_eq!(
+        state.editor.document().blocks[0].text,
+        "a.md<!-- karst:ai -->",
+        "接受的 AI 修改块应追加标记"
+    );
+    assert!(
+        state
+            .ai_proposal_history
+            .iter()
+            .any(|entry| entry.note_id == note_id && entry.status == AiProposalStatus::Accepted),
+        "history={:?}",
+        state.ai_proposal_history
+    );
+    assert!(
+        !state.pending_ai_proposals.contains_key(&note_id),
+        "接受后不能同时留在 pending"
+    );
+
+    // journal 批次包含标记命令（回放可重现）
+    super::persistence::record_journal_batches(&backend, &mut state);
+    let journal = mock.lock().journal.clone();
+    assert!(
+        journal.iter().any(|(id, cmds)| id == &note_id
+            && cmds.iter().any(|cmd| matches!(
+                cmd,
+                Command::InsertText { text, .. } if text == "<!-- karst:ai -->"
+            ))),
+        "journal 应记录标记命令: {journal:?}"
+    );
+
+    // 一次撤销恢复无标记原文
+    state.editor.undo().unwrap();
+    assert_eq!(state.editor.document().blocks[0].text, "a.md");
+    // 重做恢复标记
+    state.editor.redo().unwrap();
+    assert_eq!(
+        state.editor.document().blocks[0].text,
+        "a.md<!-- karst:ai -->"
+    );
+
+    // 再次接受针对当前内容的新提案不会产生重复标记
+    let mut second = ai_test_proposal();
+    second.commands = vec![Command::SetBlockKind {
+        block: BlockId(1),
+        kind: BlockKind::Heading(3),
+    }];
+    second.base_content_hash = karst_core::document_content_hash(state.editor.document());
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::AiProposalReady {
+            note_id: note_id.clone(),
+            proposal: second,
+        }],
+    );
+    state.accept_ai_proposal().unwrap();
+    assert_eq!(
+        state.editor.document().blocks[0].text,
+        "a.md<!-- karst:ai -->",
+        "连续 AI 修改只保留一个标记"
+    );
+    assert_eq!(
+        state.editor.document().blocks[0].kind,
+        BlockKind::Heading(3)
+    );
+}
+
+#[test]
+fn ai_proposal_stale_by_content_hash_is_marked_expired_and_accept_errors() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let note_id = state.current_note_id.clone().unwrap();
+    // 先编辑文档（revision 与内容哈希都变化），再到达提案
+    state
+        .editor
+        .apply_batch(vec![Command::InsertText {
+            at: Cursor {
+                block: BlockId(1),
+                offset: 0,
+            },
+            text: "x".to_owned(),
+        }])
+        .unwrap();
+    let before = state.editor.document().clone();
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::AiProposalReady {
+            note_id: note_id.clone(),
+            proposal: ai_test_proposal(),
+        }],
+    );
+    // 结构合法 → 仍展示卡片（过期标注），不是静默丢弃
+    let pending = state.ai_proposal.clone().expect("过期提案仍应展示卡片");
+    assert!(
+        state.ai_proposal_is_stale(&pending),
+        "内容哈希不一致应标为过期"
+    );
+    let err = state.accept_ai_proposal().unwrap_err();
+    assert!(err.to_string().contains("过期"), "err={err}");
+    assert_eq!(state.editor.document(), &before, "过期提案不得改动文档");
+    assert!(
+        state
+            .ai_proposal_history
+            .iter()
+            .any(|entry| entry.note_id == note_id && entry.status == AiProposalStatus::Expired),
+        "history={:?}",
+        state.ai_proposal_history
+    );
+}
+
+#[test]
+fn ai_proposal_invalid_batch_is_recorded_in_history_not_silently_dropped() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let note_id = state.current_note_id.clone().unwrap();
+    let mut invalid = ai_test_proposal();
+    invalid.commands = vec![Command::SetBlockKind {
+        block: BlockId(999),
+        kind: BlockKind::Heading(2),
+    }];
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::AiProposalReady {
+            note_id: note_id.clone(),
+            proposal: invalid,
+        }],
+    );
+    assert!(state.ai_proposal.is_none());
+    assert!(
+        state
+            .ai_proposal_history
+            .iter()
+            .any(|entry| entry.note_id == note_id && entry.status == AiProposalStatus::Invalid),
+        "history={:?}",
+        state.ai_proposal_history
+    );
+    assert!(
+        state
+            .toasts
+            .iter()
+            .any(|toast| toast.message.contains("AI 建议无效"))
+    );
+}
+
+#[test]
+fn ai_history_capacity_and_pending_history_exclusivity() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let note_id = state.current_note_id.clone().unwrap();
+    for _ in 0..25 {
+        state.handle_backend_events(
+            &backend,
+            vec![BackendEvent::AiProposalReady {
+                note_id: note_id.clone(),
+                proposal: ai_test_proposal(),
+            }],
+        );
+        assert!(state.ai_proposal.is_some());
+        assert!(!state.pending_ai_proposals.contains_key(&note_id));
+        state.reject_ai_proposal();
+        assert!(state.ai_proposal.is_none());
+        assert!(!state.pending_ai_proposals.contains_key(&note_id));
+    }
+    assert_eq!(
+        state.ai_proposal_history.len(),
+        super::AI_PROPOSAL_HISTORY_CAPACITY,
+        "历史容量应为 20"
+    );
+    assert!(
+        state
+            .ai_proposal_history
+            .iter()
+            .all(|entry| entry.status == AiProposalStatus::Rejected)
+    );
+}
+
+#[test]
+fn manual_ai_request_carries_editor_snapshot() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let note_id = state.current_note_id.clone().unwrap();
+    // 模拟未保存编辑：编辑器中内容与磁盘不同
+    state
+        .editor
+        .apply_batch(vec![Command::InsertText {
+            at: Cursor {
+                block: BlockId(1),
+                offset: 4,
+            },
+            text: " 未保存".to_owned(),
+        }])
+        .unwrap();
+    state.request_ai_proposal(&backend);
+    let intent = state
+        .submitted
+        .iter()
+        .rev()
+        .find(|intent| matches!(intent, Intent::RequestAiProposal { .. }))
+        .cloned()
+        .expect("应提交 RequestAiProposal");
+    match intent {
+        Intent::RequestAiProposal {
+            note_id: id,
+            auto,
+            snapshot,
+        } => {
+            assert_eq!(id, note_id);
+            assert!(!auto);
+            let snapshot = snapshot.expect("手动请求应携带编辑器快照");
+            assert_eq!(snapshot.blocks[0].text, "a.md 未保存");
+            assert_eq!(snapshot.meta.id, note_id, "快照应属于当前笔记");
+        }
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn right_panel_renders_current_note_proposals_and_request_button() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.right_panel_open = true;
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 700.0));
+
+    // 无提案时：显示面板标题、请求按钮与空态
+    let texts = render_texts(&ctx, &backend, &mut state, screen);
+    let flat: Vec<&str> = texts.iter().map(|(t, _)| t.as_str()).collect();
+    assert!(flat.contains(&"AI 提案"), "texts={flat:?}");
+    assert!(flat.contains(&"请求 AI 建议"), "texts={flat:?}");
+
+    // 点击手动请求按钮 → 提交 snapshot 意图
+    click_text(&ctx, &backend, &mut state, screen, "请求 AI 建议");
+    assert!(
+        state.submitted.iter().any(|intent| matches!(
+            intent,
+            Intent::RequestAiProposal {
+                auto: false,
+                snapshot: Some(_),
+                ..
+            }
+        )),
+        "submitted={:?}",
+        state.submitted
+    );
+
+    // 过期提案：面板标“已过期”，卡片同样标过期
+    let note_id = state.current_note_id.clone().unwrap();
+    state
+        .editor
+        .apply_batch(vec![Command::InsertText {
+            at: Cursor {
+                block: BlockId(1),
+                offset: 0,
+            },
+            text: "x".to_owned(),
+        }])
+        .unwrap();
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::AiProposalReady {
+            note_id,
+            proposal: ai_test_proposal(),
+        }],
+    );
+    let texts = render_texts(&ctx, &backend, &mut state, screen);
+    let flat: Vec<&str> = texts.iter().map(|(t, _)| t.as_str()).collect();
+    assert!(
+        flat.iter().any(|text| text.contains("已过期")),
+        "面板/卡片应标注已过期: {flat:?}"
+    );
+}
+
+#[test]
+fn right_panel_filters_to_current_note_and_has_palette_marker_removal() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let note_id = state.current_note_id.clone().unwrap();
+    let other_id = NoteId::parse("11111111111111111111111111111111").unwrap();
+    let mut other = ai_test_proposal();
+    other.summary = "其他笔记的提案摘要".to_owned();
+    state.record_ai_history(other_id, &other, AiProposalStatus::Rejected);
+    let mut mine = ai_test_proposal();
+    mine.summary = "当前笔记的提案摘要".to_owned();
+    state.record_ai_history(note_id.clone(), &mine, AiProposalStatus::Accepted);
+
+    state.right_panel_open = true;
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 700.0));
+    let texts = render_texts(&ctx, &backend, &mut state, screen);
+    let all = texts
+        .iter()
+        .map(|(t, _)| t.as_str())
+        .collect::<Vec<_>>()
+        .join("|");
+    assert!(all.contains("当前笔记的提案摘要"), "{all}");
+    assert!(!all.contains("其他笔记的提案摘要"), "{all}");
+
+    // 命令面板移除当前笔记 AI 标记
+    state
+        .editor
+        .apply_batch(vec![Command::InsertText {
+            at: Cursor {
+                block: BlockId(1),
+                offset: 4,
+            },
+            text: "<!-- karst:ai -->".to_owned(),
+        }])
+        .unwrap();
+    assert_eq!(
+        state.editor.document().blocks[0].text,
+        "a.md<!-- karst:ai -->"
+    );
+    state.palette_open = true;
+    state.palette_query = "移除".to_owned();
+    state.palette_selected = 0;
+    let out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            events: vec![egui::Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert_eq!(state.editor.document().blocks[0].text, "a.md");
+    assert!(state.dirty);
+    super::persistence::record_journal_batches(&backend, &mut state);
+    let journal = mock.lock().journal.clone();
+    assert!(
+        journal.iter().any(|(id, cmds)| id == &note_id
+            && cmds.iter().any(|cmd| matches!(
+                cmd,
+                Command::DeleteRange { start, end }
+                    if start.block == BlockId(1)
+                        && start.offset == 4
+                        && end.block == BlockId(1)
+                        && end.offset == 4 + "<!-- karst:ai -->".chars().count()
+            ))),
+        "移除标记应写入 journal: {journal:?}"
+    );
+    state.editor.undo().unwrap();
+    assert_eq!(
+        state.editor.document().blocks[0].text,
+        "a.md<!-- karst:ai -->"
+    );
+}
+
+#[test]
+fn right_panel_regenerate_for_expired_history_requests_new_snapshot() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let note_id = state.current_note_id.clone().unwrap();
+    let mut expired = ai_test_proposal();
+    expired.summary = "过期提案".to_owned();
+    state.record_ai_history(note_id.clone(), &expired, AiProposalStatus::Expired);
+    state.right_panel_open = true;
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 700.0));
+    let texts = render_texts(&ctx, &backend, &mut state, screen);
+    let flat: Vec<&str> = texts.iter().map(|(t, _)| t.as_str()).collect();
+    assert!(
+        flat.iter().any(|text| text.contains("过期提案")),
+        "面板应显示过期历史: {flat:?}"
+    );
+    assert!(flat.iter().any(|text| text.contains("已过期")), "{flat:?}");
+    click_text(&ctx, &backend, &mut state, screen, "重新生成");
+    assert!(
+        state.submitted.iter().any(|intent| matches!(
+            intent,
+            Intent::RequestAiProposal {
+                note_id: id,
+                auto: false,
+                snapshot: Some(_),
+            } if id == &note_id
+        )),
+        "重新生成应以当前文档快照发起手动请求: {:?}",
+        state.submitted
+    );
+    assert!(
+        state
+            .toasts
+            .iter()
+            .any(|toast| toast.message.contains("正在生成 AI 排版建议"))
+    );
+}
+
+#[test]
+fn right_panel_shortcut_and_session_roundtrip() {
+    let mock = mock_with_two_notes();
+    {
+        let mut inner = mock.lock();
+        inner.session = Some(SessionState {
+            active_note_path: Some(PathBuf::from("/vault/notes/a.md")),
+            right_panel_open: true,
+            ..SessionState::default()
+        });
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    assert!(state.right_panel_open, "session 应恢复右侧面板展开状态");
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 700.0));
+    let toggle = |ctx: &egui::Context, state: &mut UiState| {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![egui::Event::Key {
+                    key: Key::Backslash,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers {
+                        shift: true,
+                        ..Modifiers::COMMAND
+                    },
+                }],
+                focused: true,
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, state),
+        );
+        out.drop_without_applying_deltas();
+    };
+    toggle(&ctx, &mut state);
+    assert!(!state.right_panel_open, "Ctrl/Cmd+Shift+\\ 应折叠右侧面板");
+    toggle(&ctx, &mut state);
+    assert!(state.right_panel_open, "再次按下应展开");
+    state.flush(&backend).unwrap();
+    let saved = mock.lock().saved_session.clone().unwrap();
+    assert!(saved.right_panel_open, "flush 应写入 right_panel_open");
 }

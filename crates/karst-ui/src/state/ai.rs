@@ -16,8 +16,7 @@ pub(crate) fn render_ai_proposal(ctx: &Context, state: &mut UiState) {
         return;
     };
     let tokens = state.tokens.clone();
-    let stale = state.current_note_id.as_ref() != Some(&pending.note_id)
-        || state.editor.document_revision() != pending.base_revision;
+    let stale = state.ai_proposal_is_stale(&pending);
     let mut accept = false;
     let mut reject = false;
     let screen = ctx.content_rect();
@@ -79,7 +78,7 @@ pub(crate) fn render_ai_proposal(ctx: &Context, state: &mut UiState) {
                         ui.add(
                             egui::Label::new(
                                 RichText::new(
-                                    "文档已变化，此提案可能已过期；接受前会重新校验并可能被拒绝。",
+                                    "提案已过期：文档已变化，接受会被拒绝；可关闭卡片后在右侧面板重新生成。",
                                 )
                                 .size(12.0)
                                 .color(tokens.colors.warning),
@@ -178,7 +177,7 @@ pub(crate) fn render_ai_proposal(ctx: &Context, state: &mut UiState) {
     }
 }
 
-fn source_label(source: &AiSource) -> String {
+pub(crate) fn source_label(source: &AiSource) -> String {
     match source {
         AiSource::LocalEmbedding => "本地检索".to_owned(),
         AiSource::LocalModel { model } => format!("本地模型（{model}）"),

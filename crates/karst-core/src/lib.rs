@@ -28,7 +28,11 @@ pub mod search;
 pub mod session;
 pub mod yaml_bridge;
 
-pub use ai::{AiProposal, AiSource, DiffHunk, DiffOp, ProposalId};
+pub use ai::{
+    AI_MARKER, AiProposal, AiSource, DiffHunk, DiffOp, ProposalId, append_ai_marker,
+    document_content_hash, has_ai_marker, kind_supports_ai_marker, remove_ai_markers_commands,
+    strip_ai_marker, visible_char_len,
+};
 pub use block::{Block, BlockKind, CalloutKind, content_hash, kind_tag};
 pub use command::{Command, CommandEffect, InlineKind};
 pub use cursor::{Cursor, EditorSelectionSnapshot, Selection};

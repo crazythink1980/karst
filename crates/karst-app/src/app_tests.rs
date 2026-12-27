@@ -1732,6 +1732,7 @@ fn submit_ai_proposal_uses_mock_provider_and_emits_event() {
     app.submit(Intent::RequestAiProposal {
         note_id: fm.id.clone(),
         auto: false,
+        snapshot: None,
     });
     app.rt_handle.block_on(async {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -1853,6 +1854,7 @@ fn auto_ai_request_respects_provider_and_auto_on_clip() {
     app.submit(Intent::RequestAiProposal {
         note_id: fm.id.clone(),
         auto: true,
+        snapshot: None,
     });
     app.rt_handle.block_on(async {
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
@@ -1867,6 +1869,7 @@ fn auto_ai_request_respects_provider_and_auto_on_clip() {
     app.submit(Intent::RequestAiProposal {
         note_id: fm.id.clone(),
         auto: true,
+        snapshot: None,
     });
     app.rt_handle.block_on(async {
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
@@ -1884,6 +1887,7 @@ fn auto_ai_request_respects_provider_and_auto_on_clip() {
     app.submit(Intent::RequestAiProposal {
         note_id: fm.id.clone(),
         auto: true,
+        snapshot: None,
     });
     app.rt_handle.block_on(async {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -1975,6 +1979,7 @@ fn remote_ai_request_roundtrip_through_app_config() {
     app.submit(Intent::RequestAiProposal {
         note_id: fm.id.clone(),
         auto: false,
+        snapshot: None,
     });
     app.rt_handle.block_on(async {
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
@@ -2013,5 +2018,189 @@ fn remote_ai_request_roundtrip_through_app_config() {
         captured[0]
             .to_ascii_lowercase()
             .contains("bearer secret-key")
+    );
+}
+
+#[test]
+fn manual_ai_request_uses_snapshot_and_records_base_content_hash() {
+    let (_tmp, app) = setup();
+    let mut disk_fm = note_meta(ID_A, "disk-note", "2026-12-19T15:00:00Z");
+    disk_fm.tags = vec!["ai-demo".to_owned()];
+    let path = app.vault().note_path(&disk_fm.id);
+    app.vault()
+        .write_note(
+            &path,
+            &disk_fm,
+            &[Block {
+                id: BlockId(0),
+                kind: BlockKind::Heading(1),
+                text: "磁盘版本".to_owned(),
+            }],
+        )
+        .unwrap();
+    app.update_note_index(&path).unwrap();
+    let mut config = karst_vault::AppConfig::default();
+    config.ai.provider = "mock".to_owned();
+    app.vault().config_write(&config).unwrap();
+
+    // 编辑器快照（含未保存修改：H2 且无 ai-demo 标签，磁盘上是 H1 + ai-demo）
+    let snapshot = karst_core::Document {
+        meta: karst_core::Frontmatter {
+            id: disk_fm.id.clone(),
+            ..karst_core::Frontmatter::default()
+        },
+        blocks: vec![Block {
+            id: BlockId(1),
+            kind: BlockKind::Heading(2),
+            text: "编辑器未保存版本".to_owned(),
+        }],
+    };
+    let snapshot_hash = karst_core::document_content_hash(&snapshot);
+    app.submit(Intent::RequestAiProposal {
+        note_id: disk_fm.id.clone(),
+        auto: false,
+        snapshot: Some(snapshot),
+    });
+    app.rt_handle.block_on(async {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    });
+    let events = app.poll_events();
+    let proposal = events
+        .iter()
+        .find_map(|event| match event {
+            BackendEvent::AiProposalReady { note_id, proposal } if note_id == &disk_fm.id => {
+                Some(proposal.clone())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("应产生 AiProposalReady 事件: {events:?}"));
+    assert_eq!(
+        proposal.base_content_hash, snapshot_hash,
+        "base_content_hash 应基于编辑器快照"
+    );
+    assert!(
+        proposal.commands.iter().any(|cmd| matches!(
+            cmd,
+            Command::SetBlockKind {
+                kind: BlockKind::Heading(1),
+                ..
+            }
+        )),
+        "Mock 应基于快照中的 H2 生成建议（磁盘是 H1 不会生成）: {:?}",
+        proposal.commands
+    );
+    assert!(
+        proposal.commands.iter().any(|cmd| matches!(
+            cmd,
+            Command::SetMeta { key, .. } if key == "tags"
+        )),
+        "快照无 ai-demo 标签应生成补标签建议"
+    );
+}
+
+fn run_clip_degrade_case(
+    provider: &str,
+    auto_on_clip: bool,
+    ollama_host: &str,
+) -> (u16, Vec<BackendEvent>, bool) {
+    let tmp = TempDir::new("app-ai-degrade");
+    let vault = Vault::open(tmp.path().join("vault")).unwrap();
+    let mut config = karst_vault::AppConfig::default();
+    config.clipper.enabled = true;
+    config.clipper.token = "test-token".to_owned();
+    config.clipper.port = None;
+    config.ai.provider = provider.to_owned();
+    config.ai.auto_on_clip = auto_on_clip;
+    config.ai.ollama_host = ollama_host.to_owned();
+    vault.config_write(&config).unwrap();
+    let index = IndexDb::open(&tmp.path().join("index.db")).unwrap();
+    let app = App::new(vault, index).unwrap();
+    let _ = app.poll_events();
+    let status = app.clipper_status();
+    assert!(status.running, "剪藏服务应启动: {status:?}");
+    let port = status.port.unwrap();
+    let token = app.clipper_token().unwrap();
+    let (code, body) = http_request(
+        port,
+        "POST",
+        &format!("/notes?token={token}"),
+        r#"{"title":"降级剪藏","body":"<p>降级测试正文</p>","tags":["degrade"]}"#,
+    );
+    assert_eq!(code, 201, "剪藏应成功落盘: {body}");
+    let created: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let id = NoteId::parse(created["id"].as_str().unwrap()).unwrap();
+    let _ = app.poll_events();
+
+    // 模拟 UI 收到 ClipImported 后提交的自动请求
+    app.submit(Intent::RequestAiProposal {
+        note_id: id.clone(),
+        auto: true,
+        snapshot: None,
+    });
+    app.rt_handle.block_on(async {
+        tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    });
+    let events = app.poll_events();
+    let note_exists = app
+        .vault()
+        .note_path_for_id(&id)
+        .unwrap()
+        .is_some_and(|path| path.is_file());
+    // 应用仍可正常读写：剪藏笔记内容可读取
+    if note_exists {
+        let path = app.vault().note_path_for_id(&id).unwrap().unwrap();
+        let (fm, blocks) = app.vault().read_note(&path).unwrap();
+        assert_eq!(fm.title, "降级剪藏");
+        assert!(blocks.iter().any(|b| b.text.contains("降级测试正文")));
+    }
+    (code, events, note_exists)
+}
+
+#[test]
+fn clip_auto_ai_degrades_cleanly_for_off_auto_off_and_ollama_down() {
+    // 1) provider = off：剪藏 201，无提案、无不可用事件，不崩溃
+    let (code, events, exists) = run_clip_degrade_case("off", true, "http://127.0.0.1:11434");
+    assert_eq!(code, 201);
+    assert!(exists, "剪藏笔记应落盘");
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, BackendEvent::AiProposalReady { .. })),
+        "provider off 不应产生提案: {events:?}"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, BackendEvent::AiProposalUnavailable { .. })),
+        "自动请求在 off 时应静默: {events:?}"
+    );
+
+    // 2) auto_on_clip = false（即使配置了 mock）：剪藏 201，无提案
+    let (code, events, exists) = run_clip_degrade_case("mock", false, "http://127.0.0.1:11434");
+    assert_eq!(code, 201);
+    assert!(exists);
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, BackendEvent::AiProposalReady { .. })),
+        "关闭自动建议不应产生提案: {events:?}"
+    );
+
+    // 3) Ollama 未启动（指向未监听端口）：剪藏 201，无提案，事件提示不可用，不崩溃
+    let (code, events, exists) = run_clip_degrade_case("ollama", true, "http://127.0.0.1:1");
+    assert_eq!(code, 201);
+    assert!(exists);
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, BackendEvent::AiProposalReady { .. })),
+        "Ollama 不可用不应产生提案: {events:?}"
+    );
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            BackendEvent::AiProposalUnavailable { reason, .. } if reason.contains("Ollama")
+        )),
+        "应发出 Ollama 不可用事件: {events:?}"
     );
 }

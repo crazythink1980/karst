@@ -921,3 +921,26 @@ fn ordered_list_with_multi_digit_parent_roundtrips_nesting() {
     ];
     assert_roundtrip(&fm, &blocks);
 }
+
+#[test]
+fn roundtrip_preserves_ai_marker_suffix_on_inline_blocks() {
+    let fm = sample_fm();
+    let marker = karst_core::AI_MARKER;
+    let blocks = vec![
+        para(&format!("段落{marker}")),
+        b(BlockKind::Heading(2), &format!("标题{marker}")),
+        b(
+            BlockKind::ListItem {
+                ordered: false,
+                indent: 0,
+                number: 0,
+                checked: None,
+            },
+            &format!("列表项{marker}"),
+        ),
+        b(BlockKind::Quote { callout: None }, &format!("引用{marker}")),
+        // 未带标记的块保持原样
+        para("普通段落"),
+    ];
+    assert_roundtrip(&fm, &blocks);
+}

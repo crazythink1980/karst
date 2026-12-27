@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use egui::text::{LayoutJob, TextFormat};
 use egui::{FontFamily, FontId, Stroke};
-use karst_core::{Block, BlockKind};
+use karst_core::{AI_MARKER, Block, BlockKind, has_ai_marker, strip_ai_marker};
 use karst_editor::{BlockLayout, LineBox, Style};
 use karst_markdown::{
     InlineRun, InlineRunKind, InlineStyle, inline_display, insert_reveal_markers, parse_inline,
@@ -152,15 +152,29 @@ pub(crate) fn inline_layout_and_paint(
     palette: &RenderPalette,
     ctx: &egui::Context,
     reveal: Option<(usize, usize)>,
+    show_ai_marker: bool,
 ) -> (BlockLayout, RenderedPaint) {
-    let text_len = block.text.chars().count();
-    let runs = if matches!(block.kind, BlockKind::Quote { .. }) && block.text.contains('\n') {
-        parse_inline_multiline(&block.text)
+    let visible_text = strip_ai_marker(&block.text);
+    let text_len = visible_text.chars().count();
+    let runs = if matches!(block.kind, BlockKind::Quote { .. }) && visible_text.contains('\n') {
+        parse_inline_multiline(visible_text)
     } else {
-        parse_inline(&block.text)
+        parse_inline(visible_text)
     };
     let mut runs = runs;
-    insert_reveal_markers(&mut runs, &block.text, reveal);
+    insert_reveal_markers(&mut runs, visible_text, reveal);
+    if show_ai_marker && has_ai_marker(&block.text) {
+        // 当前光标所在块：以灰色揭示显示 AI 标记（其他块隐藏）。
+        runs.push(InlineRun {
+            text: AI_MARKER.to_owned(),
+            style: InlineStyle::empty(),
+            kind: InlineRunKind::RevealMarker,
+            image: None,
+            marker: None,
+            source_start: text_len,
+            source_end: text_len + AI_MARKER.chars().count(),
+        });
+    }
     let (display, source_map) = inline_display(&runs, text_len);
     let (base_size, line_height) = match &block.kind {
         BlockKind::Heading(level) => {

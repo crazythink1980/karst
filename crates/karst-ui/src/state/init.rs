@@ -99,6 +99,7 @@ pub fn init(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) -> UiS
         });
         (w, list, notebooks)
     };
+    let right_panel_open = session.as_ref().is_some_and(|s| s.right_panel_open);
     UiState {
         editor,
         theme,
@@ -176,6 +177,8 @@ pub fn init(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) -> UiS
         pending_ai_proposals: std::collections::HashMap::new(),
         ai_config: crate::backend::AiConfigView::default(),
         ai_config_loaded: false,
+        right_panel_open,
+        ai_proposal_history: std::collections::VecDeque::new(),
         modal_was_open: false,
     }
 }
@@ -236,6 +239,7 @@ pub fn init_async(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) 
         path: target_path.clone().unwrap_or_default(),
     });
     let current_note_path = target_path.clone();
+    let right_panel_open = session.as_ref().is_some_and(|s| s.right_panel_open);
     let state = UiState {
         editor,
         theme,
@@ -313,6 +317,8 @@ pub fn init_async(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) 
         pending_ai_proposals: std::collections::HashMap::new(),
         ai_config: crate::backend::AiConfigView::default(),
         ai_config_loaded: false,
+        right_panel_open,
+        ai_proposal_history: std::collections::VecDeque::new(),
         modal_was_open: false,
     };
     match pending_open {

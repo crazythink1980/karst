@@ -1,7 +1,7 @@
 //! 视口坐标换算与命中测试。
 
 use egui::Pos2;
-use karst_core::{BlockId, BlockKind, Cursor};
+use karst_core::{BlockId, BlockKind, Cursor, visible_char_len};
 
 use crate::hit_test::hit_test_galley;
 use crate::render;
@@ -58,13 +58,13 @@ impl EditorView {
                 return Some((
                     Cursor {
                         block: block_id,
-                        offset,
+                        offset: offset.min(visible_char_len(&block.text)),
                     },
                     false,
                 ));
             }
         }
-        let cursor = hit_test_galley(
+        let mut cursor = hit_test_galley(
             pointer,
             text_rect,
             scroll_y,
@@ -73,6 +73,9 @@ impl EditorView {
             ctx,
             &self.style,
         )?;
+        if let Some(block) = self.block_by_id(cursor.block) {
+            cursor.offset = cursor.offset.min(visible_char_len(&block.text));
+        }
         Some((cursor, is_active))
     }
 }

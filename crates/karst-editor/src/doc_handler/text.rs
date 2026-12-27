@@ -1,6 +1,9 @@
 //! 文本插入、删除与拆块/合并命令。
 
-use karst_core::{Block, BlockId, BlockKind, Command, CommandEffect, Cursor, KarstError};
+use karst_core::{
+    AI_MARKER, Block, BlockId, BlockKind, Command, CommandEffect, Cursor, KarstError,
+    has_ai_marker, kind_supports_ai_marker, strip_ai_marker, visible_char_len,
+};
 
 use super::DocHandler;
 use super::validation::{byte_pos, char_count, split_at_char};
@@ -16,6 +19,11 @@ impl DocHandler {
         if self.document.blocks[idx].kind.is_divider() {
             return Err(KarstError::InvalidCommand {
                 reason: "Divider 不能 InsertText".to_owned(),
+            });
+        }
+        if at.offset > visible_char_len(&self.document.blocks[idx].text) {
+            return Err(KarstError::InvalidCommand {
+                reason: "InsertText 不能落在 AI 标记内部".to_owned(),
             });
         }
         let allows_newline = self.document.blocks[idx].kind.allows_newline();
@@ -101,29 +109,43 @@ impl DocHandler {
             return Ok((effect, inverse));
         }
 
-        // 跨块删除：先做不改动的校验与取材
-        let start_allows_newline = self.document.blocks[s_idx].kind.allows_newline();
-        let (prefix, start_rest, end_suffix, removed_blocks) = {
-            let s_block = &self.document.blocks[s_idx];
-            let e_block = &self.document.blocks[e_idx];
-            let (prefix, start_rest) = split_at_char(&s_block.text, start.offset);
-            let (_, end_suffix) = split_at_char(&e_block.text, end.offset);
-            let removed: Vec<Block> = self.document.blocks[s_idx + 1..=e_idx].to_vec();
-            (
-                prefix.to_owned(),
-                start_rest.to_owned(),
-                end_suffix.to_owned(),
-                removed,
-            )
+        // 跨块删除：先做不改动的校验与取材（按去 AI 标记后的可见文本计算，
+        // 保留 AI 标记语义：合并结果末尾最多一个标记，逆操作精确恢复原文本）。
+        let start_kind = self.document.blocks[s_idx].kind.clone();
+        let start_allows_newline = start_kind.allows_newline();
+        let start_raw = self.document.blocks[s_idx].text.clone();
+        let end_raw = self.document.blocks[e_idx].text.clone();
+        let start_visible = strip_ai_marker(&start_raw).to_owned();
+        let end_visible = strip_ai_marker(&end_raw).to_owned();
+        let had_start_marker = has_ai_marker(&start_raw);
+        let had_end_marker = has_ai_marker(&end_raw);
+        let start_offset = start.offset.min(char_count(&start_visible));
+        let end_offset = end.offset.min(char_count(&end_visible));
+        let (prefix, start_rest) = {
+            let (p, r) = split_at_char(&start_visible, start_offset);
+            (p.to_owned(), r.to_owned())
         };
+        let end_suffix = {
+            let (_, s) = split_at_char(&end_visible, end_offset);
+            s.to_owned()
+        };
+        let removed_blocks: Vec<Block> = self.document.blocks[s_idx + 1..=e_idx].to_vec();
         if end_suffix.contains('\n') && !start_allows_newline {
             return Err(KarstError::InvalidCommand {
                 reason: "DeleteRange 合并后会把换行留在不支持换行的块中".to_owned(),
             });
         }
+        let merged_visible = format!("{prefix}{end_suffix}");
+        let merged_has_marker = (had_start_marker || had_end_marker)
+            && kind_supports_ai_marker(&start_kind)
+            && !merged_visible.is_empty();
+        let merged_text = if merged_has_marker {
+            format!("{merged_visible}{AI_MARKER}")
+        } else {
+            merged_visible
+        };
 
-        // 执行：start 块保留 prefix + end_suffix；其后的块（含 end 块）全部移除
-        let merged_text = format!("{prefix}{end_suffix}");
+        // 执行：start 块保留 prefix + end_suffix (+ AI 标记)；其后的块（含 end 块）全部移除
         self.document.blocks[s_idx].text = merged_text;
         self.document.blocks.drain(s_idx + 1..=e_idx);
 
@@ -134,25 +156,31 @@ impl DocHandler {
             removed_blocks: removed_ids,
             cursor_hint: Some(Cursor {
                 block: start_block_id,
-                offset: start.offset,
+                offset: start_offset,
             }),
             content_changed: true,
         };
 
         // 撤销序列（按应用顺序）：
-        // 1) 从 start 块删掉并入的 end 后缀；2) 还原 start 块被删的剩余文本；
-        // 3) 依次把被移除的块（中间块 + end 块）插回原位置（保持原 ID/类型/文本）。
+        // 1) 从 start 块删掉并入的 end 后缀（及合并产生的标记）；
+        // 2) 还原 start 块被删的剩余文本；3) 补回 start 块原有的 AI 标记；
+        // 4) 依次把被移除的块（中间块 + end 块）插回原位置（保持原 ID/类型/文本）。
         let mut inverse = Vec::new();
-        let suffix_chars = char_count(&end_suffix);
+        let suffix_chars = char_count(&end_suffix)
+            + if merged_has_marker {
+                char_count(AI_MARKER)
+            } else {
+                0
+            };
         if suffix_chars > 0 {
             inverse.push(Command::DeleteRange {
                 start: Cursor {
                     block: start_block_id,
-                    offset: start.offset,
+                    offset: start_offset,
                 },
                 end: Cursor {
                     block: start_block_id,
-                    offset: start.offset + suffix_chars,
+                    offset: start_offset + suffix_chars,
                 },
             });
         }
@@ -160,9 +188,18 @@ impl DocHandler {
             inverse.push(Command::InsertText {
                 at: Cursor {
                     block: start_block_id,
-                    offset: start.offset,
+                    offset: start_offset,
                 },
-                text: start_rest,
+                text: start_rest.clone(),
+            });
+        }
+        if had_start_marker {
+            inverse.push(Command::InsertText {
+                at: Cursor {
+                    block: start_block_id,
+                    offset: start_offset + char_count(&start_rest),
+                },
+                text: AI_MARKER.to_owned(),
             });
         }
         let mut prev = start_block_id;
@@ -189,20 +226,27 @@ impl DocHandler {
         }
         let new_id = self.block_ids.alloc();
         let new_kind = crate::block_policy::next_kind_after_split(&original_kind);
-        let right_text = {
-            let block = &mut self.document.blocks[idx];
-            let (left, right) = split_at_char(&block.text, at.offset);
-            let left = left.to_owned();
-            let right = right.to_owned();
-            block.text = left;
-            right
+        let raw = self.document.blocks[idx].text.clone();
+        let visible = strip_ai_marker(&raw).to_owned();
+        let had_marker = raw.len() != visible.len();
+        let offset = at.offset.min(char_count(&visible));
+        let (left, right) = {
+            let (l, r) = split_at_char(&visible, offset);
+            (l.to_owned(), r.to_owned())
         };
+        // 原块保留 AI 标记（它被 AI 修改过）；拆出的新块是用户拆分结果，不带标记。
+        let original_text = if had_marker && kind_supports_ai_marker(&original_kind) {
+            format!("{left}{AI_MARKER}")
+        } else {
+            left.clone()
+        };
+        self.document.blocks[idx].text = original_text;
         self.document.blocks.insert(
             idx + 1,
             Block {
                 id: new_id,
                 kind: new_kind,
-                text: right_text.clone(),
+                text: right.clone(),
             },
         );
 
@@ -215,15 +259,15 @@ impl DocHandler {
             }),
             content_changed: true,
         };
-        // 撤销序列：先把右半文本拼回原块，再删除新块
+        // 撤销序列：把右半可见文本插回原块（位于原标记之前），再删除新块。
         let mut inverse = Vec::new();
-        if !right_text.is_empty() {
+        if !right.is_empty() {
             inverse.push(Command::InsertText {
                 at: Cursor {
                     block: at.block,
-                    offset: at.offset,
+                    offset,
                 },
-                text: right_text,
+                text: right,
             });
         }
         inverse.push(Command::DeleteBlock { block: new_id });
@@ -246,7 +290,11 @@ impl DocHandler {
             });
         }
         let successor = self.document.blocks[idx + 1].clone();
-        let boundary = char_count(&self.document.blocks[idx].text);
+        let first_kind = self.document.blocks[idx].kind.clone();
+        let first_raw = self.document.blocks[idx].text.clone();
+        let first_visible = strip_ai_marker(&first_raw).to_owned();
+        let had_first_marker = has_ai_marker(&first_raw);
+        let boundary = char_count(&first_visible);
         let cursor_hint = Some(Cursor {
             block: *block,
             offset: boundary,
@@ -268,15 +316,25 @@ impl DocHandler {
             return Ok((effect, inverse));
         }
 
-        let block_allows_newline = self.document.blocks[idx].kind.allows_newline();
-        if successor.text.contains('\n') && !block_allows_newline {
+        let successor_visible = strip_ai_marker(&successor.text).to_owned();
+        let had_successor_marker = has_ai_marker(&successor.text);
+        let block_allows_newline = first_kind.allows_newline();
+        if successor_visible.contains('\n') && !block_allows_newline {
             return Err(KarstError::InvalidCommand {
                 reason: "MergeBlock 会把换行带入不支持换行的块".to_owned(),
             });
         }
 
-        let successor_chars = char_count(&successor.text);
-        self.document.blocks[idx].text.push_str(&successor.text);
+        let merged_visible = format!("{first_visible}{successor_visible}");
+        let merged_has_marker = (had_first_marker || had_successor_marker)
+            && kind_supports_ai_marker(&first_kind)
+            && !merged_visible.is_empty();
+        let merged_text = if merged_has_marker {
+            format!("{merged_visible}{AI_MARKER}")
+        } else {
+            merged_visible
+        };
+        self.document.blocks[idx].text = merged_text;
         self.document.blocks.remove(idx + 1);
 
         let effect = CommandEffect {
@@ -285,9 +343,16 @@ impl DocHandler {
             content_changed: true,
             ..CommandEffect::default()
         };
-        // 撤销序列：1) 从合并后的块里删掉追加的后继文本；2) 把后继块插回后面
+        // 撤销序列：1) 从合并后的块里删掉追加的后继可见文本与合并标记；
+        // 2) 恢复前块原有 AI 标记；3) 把后继块（含其原有标记）插回后面。
         let mut inverse = Vec::new();
-        if successor_chars > 0 {
+        let suffix_chars = char_count(&successor_visible)
+            + if merged_has_marker {
+                char_count(AI_MARKER)
+            } else {
+                0
+            };
+        if suffix_chars > 0 {
             inverse.push(Command::DeleteRange {
                 start: Cursor {
                     block: *block,
@@ -295,8 +360,17 @@ impl DocHandler {
                 },
                 end: Cursor {
                     block: *block,
-                    offset: boundary + successor_chars,
+                    offset: boundary + suffix_chars,
                 },
+            });
+        }
+        if had_first_marker {
+            inverse.push(Command::InsertText {
+                at: Cursor {
+                    block: *block,
+                    offset: boundary,
+                },
+                text: AI_MARKER.to_owned(),
             });
         }
         inverse.push(Command::InsertBlock {

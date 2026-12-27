@@ -22,7 +22,9 @@
 //! 直接作为一条 `InsertText` 命令（`s.chars().count() > 1`）。
 
 use egui::Event;
-use karst_core::{Block, BlockId, BlockKind, Command, Cursor, Document};
+use karst_core::{
+    Block, BlockId, BlockKind, Command, Cursor, Document, strip_ai_marker, visible_char_len,
+};
 use karst_editor::{EditorInput, ImeEvent, ImeState, InputContext, translate_input};
 
 /// 行内格式快捷键（M2.5）：Ctrl/Cmd+B/I/E/K、Ctrl/Cmd+Shift+X。
@@ -82,18 +84,30 @@ fn translate_with_context(
 ) -> Option<Vec<Command>> {
     let idx = document.blocks.iter().position(|b| b.id == cursor.block)?;
     let block = &document.blocks[idx];
-    let prev_block = if idx > 0 {
-        Some(&document.blocks[idx - 1])
+    // 输入规则只看可见文本（AI 标记后缀不参与块级拦截/边界判断）；命令偏移仍是
+    // 原文本前缀偏移，对原始文本同样有效。
+    let visible_block = Block {
+        id: block.id,
+        kind: block.kind.clone(),
+        text: strip_ai_marker(&block.text).to_owned(),
+    };
+    let visible_prev = if idx > 0 {
+        let prev = &document.blocks[idx - 1];
+        Some(Block {
+            id: prev.id,
+            kind: prev.kind.clone(),
+            text: strip_ai_marker(&prev.text).to_owned(),
+        })
     } else {
         None
     };
     let context = InputContext {
-        block,
+        block: &visible_block,
         cursor,
         selection: None,
         at_block_start: cursor.offset == 0,
         new_block_id,
-        prev_block,
+        prev_block: visible_prev.as_ref(),
     };
     translate_input(&context, input)
 }
@@ -256,7 +270,7 @@ fn block_index(document: &Document, block: BlockId) -> Option<usize> {
 pub fn move_cursor_left(document: &Document, cursor: &Cursor) -> Option<Cursor> {
     let idx = block_index(document, cursor.block)?;
     let block = document.blocks.get(idx)?;
-    let len = block.text.chars().count();
+    let len = visible_char_len(&block.text);
     let off = cursor.offset.min(len);
     if off > 0 {
         return Some(Cursor {
@@ -264,14 +278,14 @@ pub fn move_cursor_left(document: &Document, cursor: &Cursor) -> Option<Cursor> 
             offset: off - 1,
         });
     }
-    // 块首：跳过 Divider，落到前一个文本块末尾
+    // 块首：跳过 Divider，落到前一个文本块末尾（AI 标记前）
     document.blocks[..idx]
         .iter()
         .rev()
         .find(|b| !matches!(b.kind, BlockKind::Divider))
         .map(|prev| Cursor {
             block: prev.id,
-            offset: prev.text.chars().count(),
+            offset: visible_char_len(&prev.text),
         })
 }
 
@@ -279,7 +293,7 @@ pub fn move_cursor_left(document: &Document, cursor: &Cursor) -> Option<Cursor> 
 pub fn move_cursor_right(document: &Document, cursor: &Cursor) -> Option<Cursor> {
     let idx = block_index(document, cursor.block)?;
     let block = document.blocks.get(idx)?;
-    let len = block.text.chars().count();
+    let len = visible_char_len(&block.text);
     let off = cursor.offset.min(len);
     if off < len {
         return Some(Cursor {

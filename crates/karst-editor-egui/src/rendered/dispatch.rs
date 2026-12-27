@@ -43,10 +43,17 @@ pub(crate) fn rendered_layout_and_paint(
     palette: &RenderPalette,
     ctx: &egui::Context,
     reveal: Option<(usize, usize)>,
+    show_ai_marker: bool,
 ) -> Option<(BlockLayout, RenderedPaint)> {
     match route_for(&block.kind) {
         RenderRoute::Inline => Some(inline_layout_and_paint(
-            block, width, style, palette, ctx, reveal,
+            block,
+            width,
+            style,
+            palette,
+            ctx,
+            reveal,
+            show_ai_marker,
         )),
         RenderRoute::Table => table_layout_and_paint(block, width, style, palette, ctx),
         RenderRoute::SourceOnly => None,

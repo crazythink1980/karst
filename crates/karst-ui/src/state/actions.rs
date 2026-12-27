@@ -5,7 +5,7 @@ use std::time::Instant;
 use egui::Context;
 use karst_core::{
     AiProposal, Block, BlockId, BlockKind, Document, Frontmatter, NoteId, NoteSummary,
-    SessionState, WindowSession,
+    SessionState, WindowSession, document_content_hash, remove_ai_markers_commands,
 };
 use karst_editor::BlockIdAllocator;
 use karst_editor_egui::EditorView;
@@ -16,7 +16,8 @@ use crate::design;
 use super::format::{derive_document_title, filter_notes_by_tags};
 use super::persistence::{save_current_note, save_current_note_async};
 use super::{
-    AUTO_SAVE_DEBOUNCE, AUTO_SAVE_RETRY_DELAY, ConflictState, NOTE_CACHE_CAPACITY,
+    AI_PROPOSAL_HISTORY_CAPACITY, AUTO_SAVE_DEBOUNCE, AUTO_SAVE_RETRY_DELAY,
+    AiProposalHistoryEntry, AiProposalStatus, ConflictState, NOTE_CACHE_CAPACITY,
     PendingAiProposal, PendingOpen, SaveState, UiState, WINDOW_ID,
 };
 
@@ -47,7 +48,7 @@ impl UiState {
             cursor: snapshot.cursor,
             selection: snapshot.selection.clone(),
             sidebar_width: self.sidebar_width,
-            right_panel_open: false,
+            right_panel_open: self.right_panel_open,
             sidebar_scroll: 0.0,
             editor_scroll: self.editor.scroll_y(),
             theme: self.theme.as_str().to_owned(),
@@ -660,6 +661,7 @@ impl UiState {
                         Intent::RequestAiProposal {
                             note_id,
                             auto: true,
+                            snapshot: None,
                         },
                     );
                 }
@@ -697,18 +699,39 @@ impl UiState {
         backend.submit(intent);
     }
 
-    /// M7a：请求为当前笔记生成 AI 排版建议（MockProvider；后台生成后经事件回传）。
+    /// 记录一次 AI 提案结局到全局历史（容量 20；最新在前）。
+    pub(crate) fn record_ai_history(
+        &mut self,
+        note_id: NoteId,
+        proposal: &AiProposal,
+        status: AiProposalStatus,
+    ) {
+        self.ai_proposal_history.push_front(AiProposalHistoryEntry {
+            note_id,
+            proposal_id: proposal.id,
+            summary: proposal.summary.clone(),
+            source: proposal.source.clone(),
+            status,
+        });
+        while self.ai_proposal_history.len() > AI_PROPOSAL_HISTORY_CAPACITY {
+            self.ai_proposal_history.pop_back();
+        }
+    }
+
+    /// M7c：手动请求 AI 排版建议（携带当前编辑器快照，含未保存修改）。
     pub(crate) fn request_ai_proposal(&mut self, backend: &Arc<dyn Backend>) {
         let Some(note_id) = self.current_note_id.clone() else {
             self.push_toast("当前没有打开的笔记", super::ToastLevel::Warn);
             return;
         };
+        let snapshot = self.editor.document().clone();
         self.ai_request = Some((note_id.clone(), self.editor.document_revision()));
         self.submit_intent(
             backend,
             Intent::RequestAiProposal {
                 note_id,
                 auto: false,
+                snapshot: Some(snapshot),
             },
         );
         self.push_toast("正在生成 AI 排版建议…", super::ToastLevel::Info);
@@ -721,6 +744,7 @@ impl UiState {
             || proposal.diff_preview.is_empty()
         {
             self.push_toast("AI 建议无效，已忽略", super::ToastLevel::Error);
+            self.record_ai_history(note_id, &proposal, AiProposalStatus::Invalid);
             return;
         }
         if self.current_note_id.as_ref() == Some(&note_id) {
@@ -745,6 +769,14 @@ impl UiState {
                 format!("AI 建议无效，已忽略：{err}"),
                 super::ToastLevel::Error,
             );
+            if self
+                .ai_request
+                .as_ref()
+                .is_some_and(|(requested, _)| requested == &note_id)
+            {
+                self.ai_request = None;
+            }
+            self.record_ai_history(note_id, &proposal, AiProposalStatus::Invalid);
             return;
         }
         self.close_all_modals();
@@ -771,24 +803,52 @@ impl UiState {
         }
     }
 
-    /// 接受当前 AI 提案：先校验基线版本，再作为一个原子命令批次应用。
+    /// 提案相对当前编辑器是否已过期（revision 与语义内容哈希双校验）。
+    pub(crate) fn ai_proposal_is_stale(&self, pending: &PendingAiProposal) -> bool {
+        self.current_note_id.as_ref() != Some(&pending.note_id)
+            || self.editor.document_revision() != pending.base_revision
+            || document_content_hash(self.editor.document()) != pending.proposal.base_content_hash
+    }
+
+    /// 接受当前 AI 提案：先校验基线与内容哈希，再作为一个原子命令批次应用（含 AI 标记）。
     ///
     /// 成功时进入同一撤销栈、mark dirty 并由既有自动保存/journal 路径落盘；
-    /// 过期或命令失败时零改动（`apply_batch` 原子回滚）。
+    /// 过期或命令失败时零改动（`apply_batch` 原子回滚），并记录历史。
     pub(crate) fn accept_ai_proposal(&mut self) -> Result<(), UiError> {
         let Some(pending) = self.ai_proposal.take() else {
             return Ok(());
         };
+        self.pending_ai_proposals.remove(&pending.note_id);
         if self.current_note_id.as_ref() != Some(&pending.note_id) {
             return Err(UiError::new("提案不属于当前笔记，已丢弃"));
         }
-        if self.editor.document_revision() != pending.base_revision {
+        if self.ai_proposal_is_stale(&pending) {
+            self.record_ai_history(
+                pending.note_id,
+                &pending.proposal,
+                AiProposalStatus::Expired,
+            );
             return Err(UiError::new("提案已过期，请重新生成"));
         }
-        let effects = self
+        let effects = match self
             .editor
-            .apply_batch(pending.proposal.commands.clone())
-            .map_err(|e| UiError::new(format!("应用 AI 建议失败（文档未改变）：{e}")))?;
+            .apply_ai_batch(pending.proposal.commands.clone())
+        {
+            Ok(effects) => effects,
+            Err(e) => {
+                self.record_ai_history(
+                    pending.note_id,
+                    &pending.proposal,
+                    AiProposalStatus::Invalid,
+                );
+                return Err(UiError::new(format!("应用 AI 建议失败（文档未改变）：{e}")));
+            }
+        };
+        self.record_ai_history(
+            pending.note_id,
+            &pending.proposal,
+            AiProposalStatus::Accepted,
+        );
         if effects.iter().any(|effect| effect.content_changed) {
             self.mark_content_changed();
             self.sync_current_note_title();
@@ -815,10 +875,63 @@ impl UiState {
         Ok(())
     }
 
-    /// 拒绝/关闭当前 AI 提案：零改动。
+    /// 拒绝/关闭当前 AI 提案：零改动；已过期的提案记为“已过期”，否则“已拒绝”。
     pub(crate) fn reject_ai_proposal(&mut self) {
-        self.ai_proposal = None;
+        if let Some(pending) = self.ai_proposal.take() {
+            let status = if self.ai_proposal_is_stale(&pending) {
+                AiProposalStatus::Expired
+            } else {
+                AiProposalStatus::Rejected
+            };
+            self.record_ai_history(pending.note_id, &pending.proposal, status);
+        }
         self.editor.request_focus();
+    }
+
+    /// 过期/历史提案“重新生成”：把当前过期待确认提案记入历史后，用当前文档触发新请求。
+    pub(crate) fn regenerate_ai_proposal(&mut self, backend: &Arc<dyn Backend>) {
+        if let Some(pending) = self.ai_proposal.clone()
+            && self.ai_proposal_is_stale(&pending)
+        {
+            self.ai_proposal = None;
+            self.record_ai_history(
+                pending.note_id,
+                &pending.proposal,
+                AiProposalStatus::Expired,
+            );
+        }
+        self.request_ai_proposal(backend);
+    }
+
+    /// 查看当前笔记暂存的待确认提案（右侧面板“查看”）。
+    pub(crate) fn open_pending_ai_proposal(&mut self, note_id: &NoteId) {
+        if self.current_note_id.as_ref() != Some(note_id) {
+            return;
+        }
+        self.maybe_show_pending_ai_proposal();
+    }
+
+    /// 一键移除当前笔记所有 AI 标记（一个可撤销批次，走正常 journal/自动保存）。
+    pub(crate) fn remove_ai_markers(&mut self) -> Result<bool, UiError> {
+        if self.current_note_id.is_none() {
+            return Err(UiError::new("当前没有打开的笔记"));
+        }
+        let commands = remove_ai_markers_commands(&self.editor.document().blocks);
+        if commands.is_empty() {
+            self.push_toast("当前笔记没有 AI 标记", super::ToastLevel::Info);
+            return Ok(false);
+        }
+        let effects = self
+            .editor
+            .apply_batch(commands)
+            .map_err(|e| UiError::new(format!("移除 AI 标记失败：{e}")))?;
+        if effects.iter().any(|effect| effect.content_changed) {
+            self.mark_content_changed();
+            self.push_toast("已移除 AI 标记", super::ToastLevel::Info);
+            self.editor.request_focus();
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     pub(super) fn clear_search(&mut self) {

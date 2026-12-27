@@ -26,6 +26,7 @@ enum PaletteAction {
     Redo,
     CleanOrphans,
     AiProposal,
+    RemoveAiMarkers,
     OpenNote(PathBuf),
 }
 
@@ -88,6 +89,11 @@ fn palette_entries(state: &UiState) -> Vec<PaletteEntry> {
             "AI 排版建议",
             "为当前笔记生成排版建议（需先在设置中配置 Ollama 或远程 API）",
             PaletteAction::AiProposal,
+        ),
+        (
+            "移除当前笔记的 AI 标记",
+            "删除所有块末尾的 <!-- karst:ai --> 标记（可撤销）",
+            PaletteAction::RemoveAiMarkers,
         ),
     ];
     for (label, hint, action) in commands {
@@ -222,6 +228,11 @@ fn run_palette_action(
         },
         PaletteAction::CleanOrphans => super::attachments::start_orphan_cleanup(backend, state),
         PaletteAction::AiProposal => state.request_ai_proposal(backend),
+        PaletteAction::RemoveAiMarkers => {
+            if let Err(e) = state.remove_ai_markers() {
+                state.error_message = Some(e.to_string());
+            }
+        }
         PaletteAction::OpenNote(path) => {
             if let Err(e) = state.switch_note(backend, path) {
                 state.error_message = Some(format!("打开笔记失败：{e}"));
