@@ -506,3 +506,28 @@ fn static_separate_bold_faces_are_loaded_for_cjk_and_latin() {
         "拉丁 strong 应使用独立 Bold face 字节"
     );
 }
+
+#[test]
+fn windows_yahei_regular_and_bold_faces_are_selected() {
+    // 模拟 Windows：Microsoft YaHei Regular + Bold（msyh.ttc / msyhbd.ttc）。
+    let source = MockSource::with_weights(&[
+        ("Segoe UI", 800_000, 400),
+        ("Microsoft YaHei", 15_000_000, 400),
+        ("Microsoft YaHei", 15_500_000, 700),
+    ]);
+    let selected = select_fonts_from(&source, &DefaultFamilies::default(), None);
+    assert_eq!(selected.sans.as_ref().unwrap().family, "Segoe UI");
+    assert_eq!(
+        selected.cjk_fallback.as_ref().unwrap().family,
+        "Microsoft YaHei",
+        "Windows 中文字体应使用微软雅黑"
+    );
+    assert_eq!(
+        selected.cjk_fallback.as_ref().unwrap().weight.0,
+        400,
+        "常规正文使用微软雅黑 Regular"
+    );
+    let bold = selected.cjk_bold.as_ref().unwrap();
+    assert_eq!(bold.family, "Microsoft YaHei");
+    assert_eq!(bold.weight.0, 700, "strong 应使用微软雅黑独立 Bold face");
+}

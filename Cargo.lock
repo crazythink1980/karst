@@ -1002,6 +1002,7 @@ dependencies = [
  "dispatch2",
  "glutin_egl_sys",
  "glutin_glx_sys",
+ "glutin_wgl_sys",
  "libloading",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
@@ -1010,6 +1011,7 @@ dependencies = [
  "once_cell",
  "raw-window-handle",
  "wayland-sys",
+ "windows-sys 0.52.0",
  "x11-dl",
 ]
 

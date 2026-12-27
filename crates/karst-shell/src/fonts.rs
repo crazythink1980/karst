@@ -2,7 +2,8 @@
 //!
 //! 启动时通过 `fontdb` 枚举系统字体：
 //! 1. 比例/等宽主字体优先使用小体积拉丁字体，避免把 30MB 级 CJK TTC 当主字体；
-//! 2. CJK 字体作为独立 fallback 只加载一份，顺序为文泉驿 → Droid → Noto 等；
+//! 2. CJK 字体作为独立 fallback 只加载一份：Windows 优先微软雅黑、macOS 优先苹方、
+//!    其余平台优先文泉驿 → Droid → Noto 等；
 //!    `KARST_CJK_FONT` 可用族名或文件路径覆盖；
 //! 3. 主字体放到 `Proportional` / `Monospace` family 最前面，CJK fallback 追加在其后，
 //!    同一份 CJK `Arc<FontData>` 同时被两个 family 引用，不重复读取字体文件。
@@ -19,7 +20,33 @@ use karst_ui::STRONG_FONT_FAMILY;
 
 use crate::error::ShellError;
 
-/// CJK fallback 查找顺序：优先小体积字体，Noto 等大字体排最后。
+/// CJK fallback 查找顺序：Windows 优先微软雅黑；macOS 优先苹方；其余平台优先小体积字体。
+#[cfg(target_os = "windows")]
+pub(crate) const CJK_CANDIDATES: &[&str] = &[
+    "Microsoft YaHei",
+    "Microsoft YaHei UI",
+    "Noto Sans CJK SC",
+    "Noto Sans SC",
+    "Source Han Sans SC",
+    "WenQuanYi Micro Hei",
+    "WenQuanYi Zen Hei",
+    "Droid Sans Fallback",
+    "PingFang SC",
+];
+
+#[cfg(target_os = "macos")]
+pub(crate) const CJK_CANDIDATES: &[&str] = &[
+    "PingFang SC",
+    "Hiragino Sans GB",
+    "Noto Sans CJK SC",
+    "Noto Sans SC",
+    "Source Han Sans SC",
+    "WenQuanYi Micro Hei",
+    "Droid Sans Fallback",
+    "Microsoft YaHei",
+];
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub(crate) const CJK_CANDIDATES: &[&str] = &[
     "WenQuanYi Micro Hei",
     "WenQuanYi Zen Hei",
@@ -32,6 +59,22 @@ pub(crate) const CJK_CANDIDATES: &[&str] = &[
 ];
 
 /// CJK 粗体 fallback 候选（可变字重或自带 Bold 的字体）；用于 strong family。
+#[cfg(target_os = "windows")]
+pub(crate) const BOLD_CJK_CANDIDATES: &[&str] = &[
+    "Microsoft YaHei",
+    "Microsoft YaHei UI",
+    "Noto Sans CJK SC",
+    "Noto Sans SC",
+    "Source Han Sans SC",
+];
+#[cfg(target_os = "macos")]
+pub(crate) const BOLD_CJK_CANDIDATES: &[&str] = &[
+    "PingFang SC",
+    "Noto Sans CJK SC",
+    "Noto Sans SC",
+    "Source Han Sans SC",
+];
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub(crate) const BOLD_CJK_CANDIDATES: &[&str] =
     &["Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC"];
 
@@ -409,10 +452,11 @@ fn select_fonts_from(
         .clone()
         .or_else(|| bold_capable_font.clone())
         .or_else(|| find_font_by_source(source, CJK_CANDIDATES));
-    let cjk_bold = bold_capable_font
+    // 粗体跟随最终选中的常规 CJK fallback（如 Windows 的 Microsoft YaHei）：
+    // 有独立 Bold face 就使用它，否则沿用常规 face。
+    let cjk_bold = cjk_fallback
         .as_ref()
         .and_then(|font| source.bold_by_family(&font.family))
-        .or(bold_capable_font)
         .or_else(|| cjk_fallback.clone());
 
     let emoji_fallback = find_font_by_source(source, EMOJI_CANDIDATES).filter(|emoji| {

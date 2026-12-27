@@ -42,8 +42,8 @@ winit = "=0.30.13"
 egui-winit = { version = "=0.37.0", default-features = false, features = ["wayland", "x11", "arboard"] }
 egui-wgpu = { version = "=0.37.0", features = ["winit"] }
 egui_glow = "=0.37.0"
-glutin = { version = "=0.32.3", default-features = false, features = ["egl", "glx", "x11", "wayland"] }
-glutin-winit = { version = "=0.5.0", default-features = false, features = ["egl", "glx", "x11", "wayland"] }
+glutin = { version = "=0.32.3", default-features = false, features = ["egl", "glx", "x11", "wayland", "wgl"] }
+glutin-winit = { version = "=0.5.0", default-features = false, features = ["egl", "glx", "x11", "wayland", "wgl"] }
 pollster = "=1.0.3"
 fontdb = { version = "=0.24.0", default-features = false, features = ["std", "fs"] }
 # M2：vault 外部变更监听（M2-D3）、index/app 的异步运行时（M2-D4）

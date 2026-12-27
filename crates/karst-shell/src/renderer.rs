@@ -5,8 +5,10 @@
 //! - 启用 `--features wgpu-backend` 后，只有显式 `KARST_RENDERER=wgpu` 才使用 wgpu；
 //!   其它情况仍默认 glow，保证 UOS/信创与普通桌面行为一致。
 //! - 未知 `KARST_RENDERER` 值告警后使用 glow；环境变量大小写不敏感。
-//! - glow 路径使用 `glutin_winit::DisplayBuilder` 创建显示/配置，再基于已创建的
-//!   winit 窗口创建 GL 上下文、窗口表面与 `egui_glow::Painter`。
+//! - glow 路径在 Linux/macOS 使用 `glutin_winit::DisplayBuilder` 创建显示/配置；
+//!   Windows 使用 WGL（`DisplayApiPreference::Wgl`，传入真实窗口句柄并让配置模板
+//!   兼容该原生窗口），再基于已创建的 winit 窗口创建 GL 上下文、窗口表面与
+//!   `egui_glow::Painter`。
 
 #[cfg(feature = "glow")]
 use std::ffi::CStr;
@@ -21,16 +23,24 @@ use glutin::config::{Config, ConfigTemplateBuilder};
 #[cfg(feature = "glow")]
 use glutin::context::{ContextAttributesBuilder, PossiblyCurrentContext};
 #[cfg(feature = "glow")]
-use glutin::display::{Display, GetGlDisplay};
+use glutin::display::Display;
+#[cfg(all(feature = "glow", target_os = "windows"))]
+use glutin::display::DisplayApiPreference;
+#[cfg(all(feature = "glow", not(target_os = "windows")))]
+use glutin::display::GetGlDisplay;
 #[cfg(feature = "glow")]
 use glutin::prelude::*;
 #[cfg(feature = "glow")]
 use glutin::surface::{Surface, WindowSurface};
 #[cfg(feature = "glow")]
-use glutin_winit::{ApiPreference, DisplayBuilder, GlWindow};
+use glutin_winit::GlWindow;
+#[cfg(all(feature = "glow", not(target_os = "windows")))]
+use glutin_winit::{ApiPreference, DisplayBuilder};
 use winit::event_loop::ActiveEventLoop;
-#[cfg(feature = "glow")]
+#[cfg(all(feature = "glow", not(target_os = "windows")))]
 use winit::raw_window_handle::HasWindowHandle;
+#[cfg(all(feature = "glow", target_os = "windows"))]
+use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::Window;
 
 use crate::error::ShellError;
@@ -251,18 +261,59 @@ fn create_wgpu(
 
 #[cfg(feature = "glow")]
 fn create_glow(event_loop: &ActiveEventLoop, window: &Arc<Window>) -> Result<GlowBackend, String> {
-    // X11 下先走系统默认（GLX→EGL），若驱动只支持 EGL 再强制 EGL 优先。
-    let mut errors = Vec::new();
-    for preference in [ApiPreference::FallbackEgl, ApiPreference::PreferEgl] {
-        match create_glow_with_preference(event_loop, window, preference) {
-            Ok(backend) => return Ok(backend),
-            Err(error) => errors.push(format!("{preference:?}: {error}")),
-        }
+    // Windows 没有 GLX/EGL 系统显示：必须使用 WGL，并把真实窗口句柄交给
+    // WGL 显示与配置模板（否则扩展加载受限/无法创建 GL 上下文）。
+    #[cfg(target_os = "windows")]
+    {
+        let _ = event_loop;
+        create_glow_wgl(window)
     }
-    Err(errors.join("；"))
+    #[cfg(not(target_os = "windows"))]
+    {
+        // X11 下先走系统默认（GLX→EGL），若驱动只支持 EGL 再强制 EGL 优先。
+        let mut errors = Vec::new();
+        for preference in [ApiPreference::FallbackEgl, ApiPreference::PreferEgl] {
+            match create_glow_with_preference(event_loop, window, preference) {
+                Ok(backend) => return Ok(backend),
+                Err(error) => errors.push(format!("{preference:?}: {error}")),
+            }
+        }
+        Err(errors.join("；"))
+    }
 }
 
-#[cfg(feature = "glow")]
+#[cfg(all(feature = "glow", target_os = "windows"))]
+fn create_glow_wgl(window: &Arc<Window>) -> Result<GlowBackend, String> {
+    let raw_window = window
+        .window_handle()
+        .map_err(|e| format!("获取窗口句柄失败：{e}"))?
+        .as_raw();
+    let raw_display = window
+        .display_handle()
+        .map_err(|e| format!("获取显示句柄失败：{e}"))?
+        .as_raw();
+    let template = ConfigTemplateBuilder::new()
+        .with_alpha_size(8)
+        .with_depth_size(0)
+        .with_stencil_size(0)
+        .with_transparency(false)
+        .compatible_with_native_window(raw_window);
+    let gl_display =
+        unsafe { Display::new(raw_display, DisplayApiPreference::Wgl(Some(raw_window))) }
+            .map_err(|e| format!("创建 WGL 显示失败：{e}"))?;
+    let gl_config = unsafe { gl_display.find_configs(template.build()) }
+        .map_err(|e| format!("查找 WGL 配置失败：{e}"))?
+        .min_by_key(|config| {
+            (
+                config.num_samples(),
+                u8::from(!config.hardware_accelerated()),
+            )
+        })
+        .ok_or_else(|| "WGL 未返回任何 GL 配置".to_owned())?;
+    finish_glow_backend(window, gl_display, gl_config)
+}
+
+#[cfg(all(feature = "glow", not(target_os = "windows")))]
 fn create_glow_with_preference(
     event_loop: &ActiveEventLoop,
     window: &Arc<Window>,
@@ -286,8 +337,16 @@ fn create_glow_with_preference(
                 .expect("glutin 未返回任何 GL 配置")
         })
         .map_err(|e| format!("创建 GL 显示失败：{e}"))?;
-
     let gl_display = gl_config.display();
+    finish_glow_backend(window, gl_display, gl_config)
+}
+
+#[cfg(feature = "glow")]
+fn finish_glow_backend(
+    window: &Arc<Window>,
+    gl_display: Display,
+    gl_config: Config,
+) -> Result<GlowBackend, String> {
     let raw_window_handle = window.window_handle().ok().map(|handle| handle.as_raw());
     let context_attributes = ContextAttributesBuilder::new().build(raw_window_handle);
     let not_current = unsafe {
