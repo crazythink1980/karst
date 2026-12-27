@@ -58,7 +58,9 @@ pub(crate) fn render_ai_panel(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, sta
                 });
             });
             ui.add_space(8.0);
-            let busy = state.ai_request.is_some();
+            let busy = current_note_id
+                .as_ref()
+                .is_some_and(|id| state.ai_inflight.contains(id));
             let label = if busy {
                 "正在生成…"
             } else {
@@ -68,6 +70,23 @@ pub(crate) fn render_ai_panel(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, sta
                 && !busy
             {
                 request_new = true;
+            }
+            if !state.ai_inflight.is_empty() {
+                let time = ui.input(|input| input.time) as f32;
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    widgets::loading_three_dots(ui, &tokens, time);
+                    let text = if busy {
+                        "正在为当前笔记生成 AI 建议…".to_owned()
+                    } else {
+                        format!("正在为其他 {} 篇笔记生成 AI 建议…", state.ai_inflight.len())
+                    };
+                    ui.label(
+                        RichText::new(text)
+                            .size(12.0)
+                            .color(tokens.colors.text_secondary),
+                    );
+                });
             }
             ui.add_space(10.0);
             let Some(note_id) = current_note_id.clone() else {

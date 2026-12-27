@@ -179,6 +179,7 @@ pub fn init(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) -> UiS
         ai_config_loaded: false,
         right_panel_open,
         ai_proposal_history: std::collections::VecDeque::new(),
+        ai_inflight: std::collections::HashSet::new(),
         modal_was_open: false,
     }
 }
@@ -319,6 +320,7 @@ pub fn init_async(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) 
         ai_config_loaded: false,
         right_panel_open,
         ai_proposal_history: std::collections::VecDeque::new(),
+        ai_inflight: std::collections::HashSet::new(),
         modal_was_open: false,
     };
     match pending_open {

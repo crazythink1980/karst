@@ -1859,7 +1859,20 @@ fn auto_ai_request_respects_provider_and_auto_on_clip() {
     app.rt_handle.block_on(async {
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
     });
-    assert!(app.poll_events().is_empty(), "未配置模型不应产生事件");
+    let events = app.poll_events();
+    assert!(
+        !events.iter().any(|event| matches!(
+            event,
+            BackendEvent::AiProposalReady { .. } | BackendEvent::AiProposalUnavailable { .. }
+        )),
+        "未配置模型不应产生 AI 提案/错误事件: {events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, BackendEvent::AiRequestFinished { .. })),
+        "静默跳过也应发 AiRequestFinished 以清除生成中指示: {events:?}"
+    );
 
     // 配置 mock 但关闭自动建议：仍然静默 no-op。
     let mut config = karst_vault::AppConfig::default();
@@ -2163,6 +2176,12 @@ fn clip_auto_ai_degrades_cleanly_for_off_auto_off_and_ollama_down() {
     assert_eq!(code, 201);
     assert!(exists, "剪藏笔记应落盘");
     assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, BackendEvent::AiRequestFinished { .. })),
+        "自动请求静默结束也应发 Finished: {events:?}"
+    );
+    assert!(
         !events
             .iter()
             .any(|e| matches!(e, BackendEvent::AiProposalReady { .. })),
@@ -2180,6 +2199,12 @@ fn clip_auto_ai_degrades_cleanly_for_off_auto_off_and_ollama_down() {
     assert_eq!(code, 201);
     assert!(exists);
     assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, BackendEvent::AiRequestFinished { .. })),
+        "auto_on_clip=false 结束也应发 Finished: {events:?}"
+    );
+    assert!(
         !events
             .iter()
             .any(|e| matches!(e, BackendEvent::AiProposalReady { .. })),
@@ -2190,6 +2215,12 @@ fn clip_auto_ai_degrades_cleanly_for_off_auto_off_and_ollama_down() {
     let (code, events, exists) = run_clip_degrade_case("ollama", true, "http://127.0.0.1:1");
     assert_eq!(code, 201);
     assert!(exists);
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, BackendEvent::AiRequestFinished { .. })),
+        "Ollama 失败结束也应发 Finished: {events:?}"
+    );
     assert!(
         !events
             .iter()

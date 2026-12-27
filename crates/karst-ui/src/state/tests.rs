@@ -6400,3 +6400,102 @@ fn palette_note_query_matches_notebook_name() {
         texts.iter().map(|(t, _)| t).collect::<Vec<_>>()
     );
 }
+
+// ---------- AI 生成中持续 UI 指示 ----------
+
+#[test]
+fn ai_generating_indicator_persists_until_request_finishes() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.right_panel_open = true;
+    let note_id = state.current_note_id.clone().unwrap();
+    let other_id = NoteId::parse("11111111111111111111111111111111").unwrap();
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 700.0));
+
+    // 手动请求：进入生成中，顶栏与右侧面板都显示持续指示
+    state.request_ai_proposal(&backend);
+    assert!(state.ai_inflight.contains(&note_id));
+    let texts = render_texts(&ctx, &backend, &mut state, screen);
+    let flat: Vec<&str> = texts.iter().map(|(t, _)| t.as_str()).collect();
+    assert!(
+        flat.iter().any(|text| text.contains("AI 生成中…")),
+        "顶栏应显示持续生成中指示: {flat:?}"
+    );
+    assert!(
+        flat.iter()
+            .any(|text| text.contains("正在为当前笔记生成 AI 建议")),
+        "面板应显示当前笔记生成中状态: {flat:?}"
+    );
+    assert!(
+        flat.contains(&"正在生成…"),
+        "生成中按钮应显示进行时文案: {flat:?}"
+    );
+    assert!(
+        !flat.contains(&"请求 AI 建议"),
+        "生成中不应再显示可点击的请求按钮: {flat:?}"
+    );
+
+    // 请求结束（即使静默结束）：指示消失、按钮恢复
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::AiRequestFinished {
+            note_id: note_id.clone(),
+        }],
+    );
+    assert!(!state.ai_inflight.contains(&note_id));
+    assert!(state.ai_request.is_none());
+    let texts = render_texts(&ctx, &backend, &mut state, screen);
+    let flat: Vec<&str> = texts.iter().map(|(t, _)| t.as_str()).collect();
+    assert!(
+        !flat.iter().any(|text| text.contains("AI 生成中")),
+        "结束后不应继续显示生成中: {flat:?}"
+    );
+    assert!(flat.contains(&"请求 AI 建议"), "结束后按钮应恢复: {flat:?}");
+
+    // 剪藏自动请求（非当前笔记）：顶栏仍显示生成中，面板提示其他笔记
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::ClipImported {
+            note_id: other_id.clone(),
+        }],
+    );
+    assert!(state.ai_inflight.contains(&other_id));
+    let texts = render_texts(&ctx, &backend, &mut state, screen);
+    let flat: Vec<&str> = texts.iter().map(|(t, _)| t.as_str()).collect();
+    assert!(
+        flat.iter().any(|text| text.contains("AI 生成中…")),
+        "自动请求也应显示生成中: {flat:?}"
+    );
+    assert!(
+        flat.iter()
+            .any(|text| text.contains("正在为其他 1 篇笔记生成 AI 建议")),
+        "面板应提示其他笔记正在生成: {flat:?}"
+    );
+
+    // 自动请求结束：清除
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::AiRequestFinished {
+            note_id: other_id.clone(),
+        }],
+    );
+    assert!(state.ai_inflight.is_empty());
+    let texts = render_texts(&ctx, &backend, &mut state, screen);
+    let flat: Vec<&str> = texts.iter().map(|(t, _)| t.as_str()).collect();
+    assert!(!flat.iter().any(|text| text.contains("AI 生成中")));
+
+    // AiProposalReady 同样清除生成中状态
+    state.request_ai_proposal(&backend);
+    assert!(state.ai_inflight.contains(&note_id));
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::AiProposalReady {
+            note_id: note_id.clone(),
+            proposal: ai_test_proposal(),
+        }],
+    );
+    assert!(!state.ai_inflight.contains(&note_id), "Ready 应清除生成中");
+    assert!(state.ai_proposal.is_some());
+}

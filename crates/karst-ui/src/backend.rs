@@ -109,6 +109,8 @@ pub enum BackendEvent {
     },
     /// AI 建议不可用/无建议/生成失败（M7a：Toast 提示，不改变文档）
     AiProposalUnavailable { note_id: NoteId, reason: String },
+    /// 一次 AI 请求已结束（无论成功/失败/静默跳过；M7c 用于清除持续“生成中”指示）
+    AiRequestFinished { note_id: NoteId },
 }
 
 /// 后台任务完成后用于唤醒 UI 重绘的回调（`Shell::run` 注入）。

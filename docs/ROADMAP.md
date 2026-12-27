@@ -28,7 +28,7 @@
 
 **M3b（图片 + 附件）已完成（2026-12-24）**：`BlockKind::Image { url, alt }` 与行内 `InlineRunKind::Image`/`InlineImage`、内容寻址 `store_attachment`（SHA-256）、本地 PNG/JPEG 纹理渲染、缺失/远程占位、拖放与剪贴板图片粘贴均已落地；剪贴板使用 egui-winit 的 `Event::PasteImage`，Linux Wayland 拖放由 `karst-shell` 原生 `wl_data_device` 桥接补齐；基准对比见 `BENCH-BASELINE.md`。
 
-当前门禁：**906 个测试全绿**；`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --all-targets -- -D warnings`、基准可运行。系统基线：见 `docs/BENCH-BASELINE.md`。
+当前门禁：**907 个测试全绿**；`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --all-targets -- -D warnings`、基准可运行。系统基线：见 `docs/BENCH-BASELINE.md`。
 
 **优先级调整说明**：原设计把剪藏桥放在 M3、AI 放在 M4；考虑到 Markdown 扩展结构刚刚闭环且编辑器是当前核心使用路径，新计划先完成 Markdown/编辑体验（M3a/M3b–M5），再进入 UI 产品闭环、剪藏桥、AI、平台与同步（M5.5、M6–M9）。**当前 UI 缺少新建/删除/重命名笔记、标签编辑、属性/设置等基本产品能力，因此 UI 补全（M5.5）必须先于剪藏桥。**
 
@@ -260,7 +260,7 @@
 
 > **M7a 已完成（2026-12-27）**：`karst-ai` 仅依赖 `karst-core`，实现 `AiProvider`/`MockProvider`/`validate_proposal`；`EditorView::validate_batch` 克隆试算；`karst-ui` 实现 `ModalKind::AiProposal` diff 卡片、接受/拒绝、过期/非法提案零改动、journal/自动保存/撤销；`karst-app` 通过 `Intent::RequestAiProposal` + `BackendEvent::AiProposalReady/AiProposalUnavailable` 接 MockProvider；命令面板新增“AI 排版建议”。详见 [M7a-REPORT-2026-12-27.md](M7a-REPORT-2026-12-27.md)。全量 **859** 测试通过。
 >
-> **M7c 已完成（2026-12-27）**：`karst-core` 新增 AI 标记辅助（`AI_MARKER`/`strip_ai_marker`/`visible_char_len`/`append_ai_marker` 去重/`kind_supports_ai_marker`/`remove_ai_markers_commands`）与 `document_content_hash`（去标记；排除 updated/created/extra）；`AiProposal.base_content_hash`；`karst-ai` prompt/diff 使用可见文本并写基线哈希；`karst-editor` `apply_ai_batch` 同批次写标记且 Split/Merge/跨块删除/Exit/SetBlockKind 标记感知；`karst-editor-egui` 非当前块剔除标记、当前块灰色揭示、光标跳过标记区间与 End 跳可见末尾；`karst-ui` 手动请求携带编辑器快照、双校验过期、历史 20 条、右侧可折叠 AI 面板（当前笔记待确认/暂存/历史、请求、查看、重新生成；默认折叠；顶栏按钮/关闭按钮/`Ctrl/Cmd+Shift+\`；session 持久化）、命令面板与顶栏 `…` 菜单“移除当前笔记的 AI 标记”；`karst-app` `AiRuntime` 接受快照并校验 `base_content_hash`，降级三组自动化 mock 测试；全量 **906** 测试通过。真实 Ollama/远程手工验收模板见 [M7c-REPORT-2026-12-27.md](M7c-REPORT-2026-12-27.md)（待用户实测）。本地 ONNX/Candle 运行时仍未实现。
+> **M7c 已完成（2026-12-27）**：`karst-core` 新增 AI 标记辅助（`AI_MARKER`/`strip_ai_marker`/`visible_char_len`/`append_ai_marker` 去重/`kind_supports_ai_marker`/`remove_ai_markers_commands`）与 `document_content_hash`（去标记；排除 updated/created/extra）；`AiProposal.base_content_hash`；`karst-ai` prompt/diff 使用可见文本并写基线哈希；`karst-editor` `apply_ai_batch` 同批次写标记且 Split/Merge/跨块删除/Exit/SetBlockKind 标记感知；`karst-editor-egui` 非当前块剔除标记、当前块灰色揭示、光标跳过标记区间与 End 跳可见末尾；`karst-ui` 手动请求携带编辑器快照、双校验过期、历史 20 条、右侧可折叠 AI 面板（当前笔记待确认/暂存/历史、请求、查看、重新生成；默认折叠；顶栏按钮/关闭按钮/`Ctrl/Cmd+Shift+\`；session 持久化）、命令面板与顶栏 `…` 菜单“移除当前笔记的 AI 标记”；`karst-app` `AiRuntime` 接受快照并校验 `base_content_hash`，降级三组自动化 mock 测试；全量 **907** 测试通过。真实 Ollama/远程手工验收模板见 [M7c-REPORT-2026-12-27.md](M7c-REPORT-2026-12-27.md)（待用户实测）。本地 ONNX/Candle 运行时仍未实现。
 >
 > **M7b 部分完成（2026-12-27）**：已实现 `karst-ai` 剪藏排版 prompt（当前笔记 ≤120 块、每块 ≤2000 字符、明确不可信内容）与严格 JSON 白名单解析（`set_meta`/`set_block_kind`/`replace_text`/`delete_block`/`split_block`，删除需摘要含“删除”、不可删唯一块、split 必须中间偏移）；`karst-vault` `AiSettings` 扩展；`karst-ui` `AiMode`/`AiConfigView`/`AiControl`、设置页 AI 卡片、剪藏 `ClipImported` 自动请求（`auto: true`，不自动应用）、非当前笔记提案暂存并在打开时展示；`karst-app` `ai_provider` 实现 Ollama `/api/tags` 500ms 探测 + `/api/chat`、OpenAI 兼容远程 `/chat/completions`（Bearer）、60s 超时与错误脱敏、HTTP 状态/提供方错误信息透出、缺省 `/v1` 回退；全量 **879** 测试通过。**本地 ONNX/Candle 运行时未实现**：`ort`/`candle-*`/`tokenizers` 未离线缓存且需新增依赖确认；真实 Ollama/远程服务需用户环境手工验收；`<!-- karst:ai -->` 标记与右侧面板已由 M7c 补齐。详见 [M7b-REPORT-2026-12-27.md](M7b-REPORT-2026-12-27.md)。
 

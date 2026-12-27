@@ -232,6 +232,8 @@ pub struct UiState {
     pub(crate) right_panel_open: bool,
     /// M7c：AI 提案历史（全局最多 20 条；只保留摘要/来源/结果状态）。
     pub(crate) ai_proposal_history: VecDeque<AiProposalHistoryEntry>,
+    /// 正在后台生成 AI 建议的笔记集合（用于持续“AI 生成中…”UI 指示）。
+    pub(crate) ai_inflight: std::collections::HashSet<NoteId>,
     /// 上一帧是否已有模态打开（用于打开瞬间清除背景焦点）。
     pub(crate) modal_was_open: bool,
 }

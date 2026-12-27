@@ -117,12 +117,25 @@ pub(crate) struct AiRuntime {
 impl AiRuntime {
     /// 处理一次 AI 提案请求：`snapshot` 为手动请求携带的编辑器快照（含未保存修改）；
     /// 自动剪藏请求为 `None`，后台从磁盘读取快照。生成与 diff 试算都基于同一 `Document`。
+    ///
+    /// 无论结果如何（包括自动请求静默跳过/模型无建议），最后都会发 `AiRequestFinished`，
+    /// 让 UI 的持续“AI 生成中…”状态可靠清除。
     pub(crate) async fn handle_request(
         self,
         note_id: NoteId,
         auto: bool,
         snapshot: Option<Document>,
     ) {
+        let events = self.events.clone();
+        self.handle_request_inner(note_id.clone(), auto, snapshot)
+            .await;
+        events
+            .lock()
+            .expect("events 锁可用")
+            .push(BackendEvent::AiRequestFinished { note_id });
+    }
+
+    async fn handle_request_inner(self, note_id: NoteId, auto: bool, snapshot: Option<Document>) {
         let AiRuntime {
             vault,
             index,

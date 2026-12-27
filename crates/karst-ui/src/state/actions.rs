@@ -656,6 +656,7 @@ impl UiState {
                     self.push_toast("已剪藏", super::ToastLevel::Info);
                     self.submit_intent(backend, Intent::RefreshNoteList);
                     // M7b：剪藏后自动请求排版建议（未配置模型/关闭自动时应用层静默 no-op）
+                    self.ai_inflight.insert(note_id.clone());
                     self.submit_intent(
                         backend,
                         Intent::RequestAiProposal {
@@ -666,9 +667,21 @@ impl UiState {
                     );
                 }
                 BackendEvent::AiProposalReady { note_id, proposal } => {
+                    self.ai_inflight.remove(&note_id);
                     self.handle_ai_proposal_ready(note_id, proposal);
                 }
+                BackendEvent::AiRequestFinished { note_id } => {
+                    self.ai_inflight.remove(&note_id);
+                    if self
+                        .ai_request
+                        .as_ref()
+                        .is_some_and(|(requested, _)| requested == &note_id)
+                    {
+                        self.ai_request = None;
+                    }
+                }
                 BackendEvent::AiProposalUnavailable { note_id, reason } => {
+                    self.ai_inflight.remove(&note_id);
                     let message = format!("AI 建议不可用：{reason}");
                     self.push_toast(message.clone(), super::ToastLevel::Warn);
                     // 生成失败（非"无建议"）同时写入持久错误条，避免 3 秒 Toast 一闪而过
@@ -726,6 +739,7 @@ impl UiState {
         };
         let snapshot = self.editor.document().clone();
         self.ai_request = Some((note_id.clone(), self.editor.document_revision()));
+        self.ai_inflight.insert(note_id.clone());
         self.submit_intent(
             backend,
             Intent::RequestAiProposal {

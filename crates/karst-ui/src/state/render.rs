@@ -185,6 +185,21 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
                             }
                             ui.add_space(12.0);
                         }
+                        if !state.ai_inflight.is_empty() {
+                            let time = ui.input(|input| input.time) as f32;
+                            widgets::loading_three_dots(ui, &state.tokens, time);
+                            let text = if state.ai_inflight.len() > 1 {
+                                format!("AI 生成中（{}）", state.ai_inflight.len())
+                            } else {
+                                "AI 生成中…".to_owned()
+                            };
+                            ui.label(
+                                egui::RichText::new(text)
+                                    .size(12.0)
+                                    .color(state.tokens.colors.text_secondary),
+                            );
+                            ui.add_space(12.0);
+                        }
                         if crate::icons::icon_button(
                             ui,
                             &state.tokens,
