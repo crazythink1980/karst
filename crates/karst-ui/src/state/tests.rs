@@ -6286,3 +6286,117 @@ fn right_panel_shortcut_and_session_roundtrip() {
     let saved = mock.lock().saved_session.clone().unwrap();
     assert!(saved.right_panel_open, "flush 应写入 right_panel_open");
 }
+
+// ---------- 命令面板：仅按查询搜索笔记 + 限量 + 截断 ----------
+
+#[test]
+fn palette_empty_query_lists_commands_only() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.open_palette();
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+    let texts = render_texts(&ctx, &backend, &mut state, screen);
+    let flat: Vec<&str> = texts.iter().map(|(t, _)| t.as_str()).collect();
+    assert!(
+        flat.iter().any(|text| text.starts_with("新建笔记")),
+        "空查询应显示命令: {flat:?}"
+    );
+    assert!(
+        !flat.iter().any(|text| text.starts_with("打开笔记：")),
+        "空查询不应罗列全部笔记: {flat:?}"
+    );
+    assert!(
+        flat.iter()
+            .any(|text| text.contains("输入关键词可搜索笔记")),
+        "应提示输入关键词搜索笔记: {flat:?}"
+    );
+}
+
+#[test]
+fn palette_note_search_caps_matches_and_truncates_long_titles() {
+    let mock = Arc::new(MockBackend::new());
+    {
+        let mut inner = mock.lock();
+        inner.session = Some(SessionState {
+            active_note_path: Some(PathBuf::from("/vault/notes/active.md")),
+            ..SessionState::default()
+        });
+        inner.open = Some(Box::new(|_| {
+            Ok((sample_doc("doc"), BlockIdAllocator::new(5)))
+        }));
+        inner.first = Some(Box::new(|| Ok(PathBuf::from("/vault/notes/active.md"))));
+        for index in 0..25 {
+            inner.note_list.push(NoteSummary {
+                id: NoteId::parse(&format!("{index:032x}")).unwrap(),
+                title: format!(
+                    "周报第{index:02}篇：一个非常非常长的笔记标题用于验证命令面板截断与数量限制"
+                ),
+                path: PathBuf::from(format!("/vault/notes/note-{index}.md")),
+                updated: karst_core::parse_rfc3339_utc("2026-12-19T15:00:00Z").unwrap(),
+                tags: Vec::new(),
+                notebook: None,
+            });
+        }
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.open_palette();
+    state.palette_query = "周报".to_owned();
+    state.palette_selected = 0;
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+    let texts = render_texts(&ctx, &backend, &mut state, screen);
+    let note_entries: Vec<&str> = texts
+        .iter()
+        .map(|(t, _)| t.as_str())
+        .filter(|text| text.starts_with("打开笔记："))
+        .collect();
+    assert_eq!(
+        note_entries.len(),
+        8,
+        "最多显示 8 篇匹配笔记: {note_entries:?}"
+    );
+    assert!(
+        note_entries.iter().all(|text| text.ends_with('…')),
+        "超长笔记标题应截断: {note_entries:?}"
+    );
+    assert!(
+        note_entries.iter().all(|text| text.chars().count() <= 60),
+        "截断后的标签长度应受控: {note_entries:?}"
+    );
+    let all = texts
+        .iter()
+        .map(|(t, _)| t.as_str())
+        .collect::<Vec<_>>()
+        .join("|");
+    assert!(
+        all.contains("还有 17 篇匹配笔记"),
+        "应提示剩余匹配数量: {all}"
+    );
+}
+
+#[test]
+fn palette_note_query_matches_notebook_name() {
+    let mock = mock_with_two_notes();
+    {
+        let mut inner = mock.lock();
+        inner.note_list[1].title = "项目计划".to_owned();
+        inner.note_list[1].notebook = Some("工作".to_owned());
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.open_palette();
+    state.palette_query = "工作".to_owned();
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+    let texts = render_texts(&ctx, &backend, &mut state, screen);
+    assert!(
+        texts
+            .iter()
+            .any(|(text, _)| text.starts_with("打开笔记：") && text.contains("工作 / 项目计划")),
+        "输入笔记本名应匹配该笔记本下的笔记: {:?}",
+        texts.iter().map(|(t, _)| t).collect::<Vec<_>>()
+    );
+}

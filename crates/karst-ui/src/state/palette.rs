@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use egui::{Context, Key, Modifiers};
+use karst_core::NoteSummary;
 
 use crate::backend::Backend;
 use crate::widgets;
@@ -36,7 +37,11 @@ struct PaletteEntry {
     action: PaletteAction,
 }
 
-fn palette_entries(state: &UiState) -> Vec<PaletteEntry> {
+/// 命令面板最多显示的匹配笔记条数（其余用“还有 N 篇”提示，避免大列表）。
+const MAX_PALETTE_NOTE_MATCHES: usize = 8;
+
+/// 返回 `(可选条目, 匹配笔记总数)`；空查询只返回命令，不罗列全部笔记。
+fn palette_entries(state: &UiState) -> (Vec<PaletteEntry>, usize) {
     let query = state.palette_query.trim().to_lowercase();
     let compact_query: String = query.chars().filter(|c| !c.is_whitespace()).collect();
     let matches = |text: &str| {
@@ -104,25 +109,38 @@ fn palette_entries(state: &UiState) -> Vec<PaletteEntry> {
             });
         }
     }
+    if query.is_empty() {
+        return (entries, 0);
+    }
+    // 只有输入查询后才搜索笔记；按“标题/笔记本优先、文件名其次”排序并限量，
+    // 避免几百/几千篇笔记时列表不可用。
+    let mut matched_notes: Vec<(bool, &NoteSummary, String)> = Vec::new();
     for note in &state.note_list {
         let title = if note.title.trim().is_empty() {
             "无标题笔记"
         } else {
             note.title.as_str()
         };
-        let path = note.path.to_string_lossy();
-        if matches(title) || matches(&path) {
-            let display = super::format::note_display_title(note.notebook.as_deref(), title);
-            entries.push(PaletteEntry {
-                label: format!("打开笔记：{display}"),
-                action: PaletteAction::OpenNote(note.path.clone()),
-            });
-            if entries.len() >= 40 {
-                break;
-            }
+        let display = super::format::note_display_title(note.notebook.as_deref(), title);
+        let file_name = note
+            .path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("");
+        let title_hit = matches(title) || matches(&display);
+        if title_hit || matches(file_name) {
+            matched_notes.push((!title_hit, note, display));
         }
     }
-    entries
+    let total = matched_notes.len();
+    matched_notes.sort_by_key(|(path_only, _, _)| *path_only);
+    for (_, note, display) in matched_notes.into_iter().take(MAX_PALETTE_NOTE_MATCHES) {
+        entries.push(PaletteEntry {
+            label: format!("打开笔记：{display}"),
+            action: PaletteAction::OpenNote(note.path.clone()),
+        });
+    }
+    (entries, total)
 }
 
 /// 处理 Ctrl/Cmd+P 打开命令面板（编辑器处理按键前调用）。
@@ -152,7 +170,7 @@ pub(crate) fn handle_palette_modal_keys(
     }
     let down = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown));
     let up = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowUp));
-    let entries = palette_entries(state);
+    let entries = palette_entries(state).0;
     let len = entries.len();
     if len > 0 {
         if down {
@@ -247,7 +265,7 @@ pub(crate) fn render_palette(ctx: &Context, backend: &Arc<dyn Backend>, state: &
         return;
     }
     let tokens = state.tokens.clone();
-    let entries = palette_entries(state);
+    let (entries, note_matches_total) = palette_entries(state);
     let len = entries.len();
     if len == 0 {
         state.palette_selected = 0;
@@ -283,16 +301,53 @@ pub(crate) fn render_palette(ctx: &Context, backend: &Arc<dyn Backend>, state: &
                 ui.label(egui::RichText::new("无匹配结果").color(tokens.colors.text_tertiary));
                 return;
             }
+            // 弹窗固定宽 560，正文两侧各 20 内边距；预留滚动条与列表左内边距。
+            let max_label_width = 478.0;
             egui::ScrollArea::vertical()
                 .max_height(320.0)
                 .show(ui, |ui| {
                     for (index, entry) in entries.iter().enumerate() {
                         let selected = index == state.palette_selected;
-                        if widgets::list_item(ui, &tokens, &entry.label, selected).clicked() {
+                        let mut shown = super::format::truncate_to_width(
+                            ui.ctx(),
+                            &entry.label,
+                            egui::FontId::proportional(13.0),
+                            max_label_width,
+                        );
+                        // 字体缺少 CJK 度量时按宽度截断可能失效；再加一层字符上限兜底。
+                        const MAX_LABEL_CHARS: usize = 36;
+                        if shown.chars().count() > MAX_LABEL_CHARS {
+                            shown = shown.chars().take(MAX_LABEL_CHARS - 1).collect::<String>();
+                            shown.push('…');
+                        }
+                        let resp = widgets::list_item(ui, &tokens, &shown, selected);
+                        let resp = if shown != entry.label {
+                            resp.on_hover_text(&entry.label)
+                        } else {
+                            resp
+                        };
+                        if resp.clicked() {
                             chosen = Some(entry.action.clone());
                         }
                     }
                 });
+            let hidden_notes = note_matches_total.saturating_sub(MAX_PALETTE_NOTE_MATCHES);
+            if hidden_notes > 0 {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "还有 {hidden_notes} 篇匹配笔记，继续输入可缩小范围"
+                    ))
+                    .size(12.0)
+                    .color(tokens.colors.text_tertiary),
+                );
+            }
+            if state.palette_query.trim().is_empty() {
+                ui.label(
+                    egui::RichText::new("输入关键词可搜索笔记（标题/笔记本/文件名）")
+                        .size(12.0)
+                        .color(tokens.colors.text_tertiary),
+                );
+            }
         },
         |ui| {
             if widgets::button(ui, &tokens, "关闭", widgets::ButtonVariant::Secondary).clicked() {
