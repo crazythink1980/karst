@@ -27,6 +27,7 @@ enum PaletteAction {
     Redo,
     CleanOrphans,
     AiProposal,
+    ToggleAiPanel,
     RemoveAiMarkers,
     OpenNote(PathBuf),
 }
@@ -94,6 +95,11 @@ fn palette_entries(state: &UiState) -> (Vec<PaletteEntry>, usize) {
             "AI 排版建议",
             "为当前笔记生成排版建议（需先在设置中配置 Ollama 或远程 API）",
             PaletteAction::AiProposal,
+        ),
+        (
+            "AI 提案面板",
+            "打开/收起右侧 AI 提案面板（Ctrl/Cmd+Shift+\\）",
+            PaletteAction::ToggleAiPanel,
         ),
         (
             "移除当前笔记的 AI 标记",
@@ -246,6 +252,9 @@ fn run_palette_action(
         },
         PaletteAction::CleanOrphans => super::attachments::start_orphan_cleanup(backend, state),
         PaletteAction::AiProposal => state.request_ai_proposal(backend),
+        PaletteAction::ToggleAiPanel => {
+            state.right_panel_open = !state.right_panel_open;
+        }
         PaletteAction::RemoveAiMarkers => {
             if let Err(e) = state.remove_ai_markers() {
                 state.error_message = Some(e.to_string());

@@ -284,6 +284,15 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
                                     state.toggle_theme(ui.ctx());
                                     ui.close();
                                 }
+                                let panel_label = if state.right_panel_open {
+                                    "收起 AI 提案面板"
+                                } else {
+                                    "打开 AI 提案面板"
+                                };
+                                if widgets::menu_item(ui, &state.tokens, panel_label).clicked() {
+                                    state.right_panel_open = !state.right_panel_open;
+                                    ui.close();
+                                }
                                 if widgets::menu_item(ui, &state.tokens, "保存").clicked() {
                                     topbar_save = true;
                                     ui.close();

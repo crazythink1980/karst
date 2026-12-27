@@ -6499,3 +6499,34 @@ fn ai_generating_indicator_persists_until_request_finishes() {
     assert!(!state.ai_inflight.contains(&note_id), "Ready 应清除生成中");
     assert!(state.ai_proposal.is_some());
 }
+
+#[test]
+fn palette_can_toggle_right_ai_panel() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    assert!(!state.right_panel_open, "AI 面板默认折叠");
+    state.open_palette();
+    state.palette_query = "AI 提案面板".to_owned();
+    state.palette_selected = 0;
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 700.0));
+    let out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            events: vec![egui::Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert!(state.right_panel_open, "命令面板应能打开右侧 AI 面板");
+    let _ = render_texts(&ctx, &backend, &mut state, screen);
+}
