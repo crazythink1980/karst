@@ -48,8 +48,8 @@ pub enum Intent {
     OpenInitialNote { request_id: u64 },
     /// 重扫 `notes/` 刷新笔记列表（结果经 `BackendEvent::NoteList` 回传）
     RefreshNoteList,
-    /// 为指定笔记生成 AI 排版建议（M7a：MockProvider；M7b 接真实模型）
-    RequestAiProposal { note_id: NoteId },
+    /// 为指定笔记生成 AI 排版建议（M7b：按配置选择 Ollama/远程/Mock；auto 表示剪藏自动触发）
+    RequestAiProposal { note_id: NoteId, auto: bool },
 }
 
 /// 外部文件事件类别（修改包含创建/变更；删除单独区分）。
@@ -231,8 +231,54 @@ pub trait ClipperControl: Send + Sync {
     }
 }
 
+/// AI 提供方（M7b 设置页；`mock` 仅配置文件/测试使用，不在 UI 暴露）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AiMode {
+    #[default]
+    Off,
+    Ollama,
+    Remote,
+}
+
+/// UI 面向的 AI 配置（M7b；由 `karst-app` 映射到 `config.json` 的 `ai`）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AiConfigView {
+    pub mode: AiMode,
+    pub ollama_host: String,
+    pub ollama_model: String,
+    pub remote_base_url: String,
+    pub remote_model: String,
+    pub remote_api_key: String,
+    pub auto_on_clip: bool,
+}
+
+impl Default for AiConfigView {
+    fn default() -> Self {
+        Self {
+            mode: AiMode::Off,
+            ollama_host: "http://127.0.0.1:11434".to_owned(),
+            ollama_model: String::new(),
+            remote_base_url: String::new(),
+            remote_model: String::new(),
+            remote_api_key: String::new(),
+            auto_on_clip: true,
+        }
+    }
+}
+
+/// AI 配置读写（M7b；`Backend` 的 supertrait；非 AI 后端使用默认不支持实现）。
+pub trait AiControl: Send + Sync {
+    fn ai_config(&self) -> Result<AiConfigView, UiError> {
+        Err(UiError::new("当前后端不支持 AI 配置"))
+    }
+
+    fn set_ai_config(&self, _config: &AiConfigView) -> Result<(), UiError> {
+        Err(UiError::new("当前后端不支持 AI 配置"))
+    }
+}
+
 /// 应用层后端（`karst-app::App` 实现）。
-pub trait Backend: Send + Sync + NoteStore + Annotations + ClipperControl {
+pub trait Backend: Send + Sync + NoteStore + Annotations + ClipperControl + AiControl {
     /// 按路径同步打开一篇笔记：返回文档与初始 `BlockIdAllocator`
     /// （实现以空 old 调 `match_block_ids` 生成全部 BlockId）。
     fn open_note(&self, path: &Path) -> Result<(Document, BlockIdAllocator), UiError>;

@@ -2,19 +2,19 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
-use karst_ai::{AiProvider, AiRequest, MockProvider, validate_proposal};
 use karst_core::{
     Block, BlockId, BlockKind, Command, Document, Frontmatter, NoteId, NoteSummary, NotebookInfo,
-    ParsedNote, ProposalId, SessionState, match_block_ids_with_batch_alloc,
+    ParsedNote, SessionState, match_block_ids_with_batch_alloc,
 };
 use karst_editor::BlockIdAllocator;
 use karst_index::IndexDb;
 use karst_ui::backend::Waker;
-use karst_ui::{Annotations, Backend, BackendEvent, Intent, NoteStore, UiError};
+use karst_ui::{
+    AiConfigView, AiControl, AiMode, Annotations, Backend, BackendEvent, Intent, NoteStore, UiError,
+};
 use karst_vault::{JournalState, Vault, VaultWatcher};
 
 use crate::app::App;
@@ -495,6 +495,71 @@ impl Annotations for App {
     }
 }
 
+impl AiControl for App {
+    fn ai_config(&self) -> Result<AiConfigView, UiError> {
+        let config = self
+            .vault
+            .config_read()
+            .map_err(|err| UiError::new(err.to_string()))?
+            .unwrap_or_default();
+        let ai = config.ai;
+        let mode = match ai.provider.trim().to_ascii_lowercase().as_str() {
+            "ollama" => AiMode::Ollama,
+            "remote" => AiMode::Remote,
+            _ => AiMode::Off,
+        };
+        let ollama_host = if ai.ollama_host.trim().is_empty() {
+            "http://127.0.0.1:11434".to_owned()
+        } else {
+            ai.ollama_host
+        };
+        Ok(AiConfigView {
+            mode,
+            ollama_host,
+            ollama_model: ai.ollama_model,
+            remote_base_url: ai.remote_base_url,
+            remote_model: ai.remote_model,
+            remote_api_key: ai.remote_api_key,
+            auto_on_clip: ai.auto_on_clip,
+        })
+    }
+
+    fn set_ai_config(&self, view: &AiConfigView) -> Result<(), UiError> {
+        if view.mode == AiMode::Ollama && view.ollama_host.trim().is_empty() {
+            return Err(UiError::new("Ollama 服务地址不能为空"));
+        }
+        if view.mode == AiMode::Remote {
+            let base = view.remote_base_url.trim();
+            if base.is_empty() || view.remote_model.trim().is_empty() {
+                return Err(UiError::new("远程 AI 需要填写 Base URL 与模型"));
+            }
+            if !(base.starts_with("http://") || base.starts_with("https://")) {
+                return Err(UiError::new("Base URL 必须以 http:// 或 https:// 开头"));
+            }
+        }
+        let mut config = self
+            .vault
+            .config_read()
+            .map_err(|err| UiError::new(err.to_string()))?
+            .unwrap_or_default();
+        config.ai.provider = match view.mode {
+            AiMode::Off => "off",
+            AiMode::Ollama => "ollama",
+            AiMode::Remote => "remote",
+        }
+        .to_owned();
+        config.ai.ollama_host = view.ollama_host.trim().to_owned();
+        config.ai.ollama_model = view.ollama_model.trim().to_owned();
+        config.ai.remote_base_url = view.remote_base_url.trim().to_owned();
+        config.ai.remote_model = view.remote_model.trim().to_owned();
+        config.ai.remote_api_key = view.remote_api_key.trim().to_owned();
+        config.ai.auto_on_clip = view.auto_on_clip;
+        self.vault
+            .config_write(&config)
+            .map_err(|err| UiError::new(err.to_string()))
+    }
+}
+
 impl Backend for App {
     /// 读笔记并根据 index 恢复 BlockId（M2 核心改进：不再全部重排）。
     fn open_note(&self, path: &Path) -> Result<(Document, BlockIdAllocator), UiError> {
@@ -629,8 +694,31 @@ impl Backend for App {
         self.vault.store_attachment(bytes, ext).map_err(to_ui_error)
     }
 
-    /// 后台任务：打开笔记 / 搜索 / 刷新列表（完成时调 Waker 唤醒 UI）。
+    /// 后台任务：打开笔记 / 搜索 / 刷新列表 / AI 提案（完成时调 Waker 唤醒 UI）。
     fn submit(&self, intent: Intent) {
+        let intent = match intent {
+            Intent::RequestAiProposal { note_id, auto } => {
+                let runtime = crate::ai_provider::AiRuntime {
+                    vault: self.vault.clone(),
+                    index: self.index.clone(),
+                    known_hashes: self.known_hashes.clone(),
+                    startup: self.startup.clone(),
+                    events: self.events.clone(),
+                    proposal_seq: self.proposal_seq.clone(),
+                };
+                let waker = self.waker.clone();
+                self.rt_handle.spawn(async move {
+                    runtime.handle_request(note_id, auto).await;
+                    if let Ok(w) = waker.lock()
+                        && let Some(f) = w.as_ref()
+                    {
+                        f();
+                    }
+                });
+                return;
+            }
+            other => other,
+        };
         let rt_handle = self.rt_handle.clone();
         let events = self.events.clone();
         let waker_lock = self.waker.clone();
@@ -639,7 +727,6 @@ impl Backend for App {
         let known_hashes = self.known_hashes.clone();
         let startup = self.startup.clone();
         let watcher = self.watcher.clone();
-        let proposal_seq = self.proposal_seq.clone();
 
         rt_handle.spawn_blocking(move || {
             match intent {
@@ -689,39 +776,7 @@ impl Backend for App {
                         .expect("events 锁可用")
                         .push(BackendEvent::NoteList(notes));
                 }
-                Intent::RequestAiProposal { note_id } => {
-                    let result = startup.wait().map_err(UiError::new).and_then(|()| {
-                        let path = vault
-                            .note_path_for_id(&note_id)
-                            .map_err(|e| UiError::new(e.to_string()))?
-                            .ok_or_else(|| UiError::new("找不到笔记"))?;
-                        let (document, _alloc) = load_note(&vault, &index, &known_hashes, &path)?;
-                        let proposal_id =
-                            ProposalId::new(proposal_seq.fetch_add(1, Ordering::SeqCst));
-                        let request = AiRequest::new(note_id.clone(), proposal_id, document);
-                        match MockProvider.propose(&request) {
-                            Ok(Some(proposal)) => {
-                                validate_proposal(&proposal)
-                                    .map_err(|e| UiError::new(e.to_string()))?;
-                                Ok(Some(proposal))
-                            }
-                            Ok(None) => Ok(None),
-                            Err(err) => Err(UiError::new(err.to_string())),
-                        }
-                    });
-                    let event = match result {
-                        Ok(Some(proposal)) => BackendEvent::AiProposalReady { note_id, proposal },
-                        Ok(None) => BackendEvent::AiProposalUnavailable {
-                            note_id,
-                            reason: "没有可应用的演示建议".to_owned(),
-                        },
-                        Err(err) => BackendEvent::AiProposalUnavailable {
-                            note_id,
-                            reason: err.to_string(),
-                        },
-                    };
-                    events.lock().expect("events 锁可用").push(event);
-                }
+                Intent::RequestAiProposal { .. } => {}
             }
             // 唤醒 UI
             if let Ok(w) = waker_lock.lock()

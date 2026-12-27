@@ -12,7 +12,8 @@ use karst_editor::BlockIdAllocator;
 use karst_editor_egui::{EditorViewOutput, WindowHost};
 
 use crate::backend::{
-    Backend, BackendEvent, ChangeKind, ClipperControl, ClipperStatus, Intent, UiError,
+    AiConfigView, AiControl, AiMode, Backend, BackendEvent, ChangeKind, ClipperControl,
+    ClipperStatus, Intent, UiError,
 };
 use crate::design::{self};
 
@@ -49,6 +50,8 @@ struct MockInner {
     created_notebooks: Vec<(String, String)>,
     clipper_status: ClipperStatus,
     clipper_token: String,
+    ai_config: AiConfigView,
+    saved_ai_config: Option<AiConfigView>,
 }
 
 struct MockBackend {
@@ -324,6 +327,20 @@ fn sample_doc(text: &str) -> Document {
             kind: BlockKind::Paragraph,
             text: text.to_owned(),
         }],
+    }
+}
+
+impl AiControl for MockBackend {
+    fn ai_config(&self) -> Result<AiConfigView, UiError> {
+        Ok(self.lock().ai_config.clone())
+    }
+
+    fn set_ai_config(&self, config: &AiConfigView) -> Result<(), UiError> {
+        let mut guard = self.lock();
+        guard.calls.push("set_ai_config");
+        guard.ai_config = config.clone();
+        guard.saved_ai_config = Some(config.clone());
+        Ok(())
     }
 }
 
@@ -4456,17 +4473,24 @@ fn settings_dialog_size_is_fixed_across_sections() {
             },
             |ctx| render(ctx, backend, state),
         );
-        fn walk(shape: &egui::Shape) -> Option<Pos2> {
+        fn walk(shape: &egui::Shape, out: &mut Vec<Pos2>) {
             match shape {
-                egui::Shape::Text(text) if text.galley.text() == "关闭" => Some(text.pos),
-                egui::Shape::Vec(shapes) => shapes.iter().find_map(walk),
-                _ => None,
+                egui::Shape::Text(text) if text.galley.text() == "关闭" => out.push(text.pos),
+                egui::Shape::Vec(shapes) => {
+                    for shape in shapes {
+                        walk(shape, out);
+                    }
+                }
+                _ => {}
             }
         }
-        let pos = out
-            .shapes
-            .iter()
-            .find_map(|clipped| walk(&clipped.shape))
+        let mut matches = Vec::new();
+        for clipped in &out.shapes {
+            walk(&clipped.shape, &mut matches);
+        }
+        let pos = matches
+            .into_iter()
+            .max_by(|a, b| a.y.total_cmp(&b.y))
             .expect("应渲染设置弹窗关闭按钮");
         out.drop_without_applying_deltas();
         pos
@@ -5012,7 +5036,7 @@ fn request_ai_proposal_submits_intent() {
     state.request_ai_proposal(&backend);
     assert!(
         state.submitted.iter().any(
-            |intent| matches!(intent, Intent::RequestAiProposal { note_id: id } if id == &note_id)
+            |intent| matches!(intent, Intent::RequestAiProposal { note_id: id, .. } if id == &note_id)
         ),
         "应提交 RequestAiProposal: {:?}",
         state.submitted
@@ -5302,6 +5326,218 @@ fn ai_proposal_unavailable_shows_toast_without_changes() {
             .toasts
             .iter()
             .any(|toast| toast.message.contains("AI 建议不可用")),
+        "toasts={:?}",
+        state.toasts
+    );
+}
+
+#[test]
+fn clip_import_auto_requests_ai_and_pending_proposal_shows_on_open() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let other_id = NoteId::parse("11111111111111111111111111111111").unwrap();
+    let revision = state.editor.document_revision();
+
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::ClipImported {
+            note_id: other_id.clone(),
+        }],
+    );
+    assert!(
+        state.submitted.iter().any(|intent| matches!(
+            intent,
+            Intent::RequestAiProposal { note_id, auto: true } if note_id == &other_id
+        )),
+        "剪藏事件应自动请求 AI 建议: {:?}",
+        state.submitted
+    );
+
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::AiProposalReady {
+            note_id: other_id.clone(),
+            proposal: ai_test_proposal(),
+        }],
+    );
+    assert!(state.ai_proposal.is_none(), "非当前笔记的提案不应直接弹出");
+    assert!(state.pending_ai_proposals.contains_key(&other_id));
+    assert!(
+        state
+            .toasts
+            .iter()
+            .any(|toast| toast.message.contains("打开笔记后查看")),
+        "toasts={:?}",
+        state.toasts
+    );
+    assert_eq!(state.editor.document_revision(), revision);
+    assert!(!state.dirty);
+
+    let doc = Document {
+        meta: Frontmatter {
+            id: other_id.clone(),
+            ..Default::default()
+        },
+        blocks: vec![Block {
+            id: BlockId(1),
+            kind: BlockKind::Paragraph,
+            text: "b.md".to_owned(),
+        }],
+    };
+    state.install_note(
+        PathBuf::from("/vault/notes/b.md"),
+        doc,
+        BlockIdAllocator::new(2),
+    );
+    assert!(state.ai_proposal.is_some(), "打开对应笔记后应展示暂存提案");
+    assert!(!state.pending_ai_proposals.contains_key(&other_id));
+    assert!(
+        state
+            .ai_proposal
+            .as_ref()
+            .is_some_and(|pending| pending.base_revision == state.editor.document_revision())
+    );
+}
+
+#[test]
+fn settings_ai_card_saves_selected_provider() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.open_settings();
+    state.settings_section = SettingsSection::Features;
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+
+    fn collect_texts(shape: &egui::Shape, out: &mut Vec<(String, Pos2)>) {
+        match shape {
+            egui::Shape::Text(text) => out.push((text.galley.text().to_owned(), text.pos)),
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    collect_texts(shape, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    fn run(
+        ctx: &egui::Context,
+        backend: &Arc<dyn Backend>,
+        state: &mut UiState,
+        screen: egui::Rect,
+    ) -> Vec<(String, Pos2)> {
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let out = ctx.run_pass(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ctx| render(ctx, backend, state),
+            );
+            out.drop_without_applying_deltas();
+        }
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| render(ctx, backend, state),
+        );
+        for clipped in &out.shapes {
+            collect_texts(&clipped.shape, &mut texts);
+        }
+        out.drop_without_applying_deltas();
+        texts
+    }
+    fn click(
+        ctx: &egui::Context,
+        backend: &Arc<dyn Backend>,
+        state: &mut UiState,
+        screen: egui::Rect,
+        target: &str,
+    ) {
+        let texts = run(ctx, backend, state, screen);
+        let pos = texts
+            .iter()
+            .find(|(text, _)| text == target)
+            .map(|(_, pos)| *pos)
+            .unwrap_or_else(|| {
+                panic!(
+                    "找不到按钮文本 {target}: {:?}",
+                    texts.iter().map(|(t, _)| t).collect::<Vec<_>>()
+                )
+            });
+        let click = pos + Vec2::new(4.0, 6.0);
+        for pressed in [true, false] {
+            let out = ctx.run_pass(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events: vec![
+                        egui::Event::PointerMoved(click),
+                        egui::Event::PointerButton {
+                            pos: click,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    focused: true,
+                    ..Default::default()
+                },
+                |ctx| render(ctx, backend, state),
+            );
+            out.drop_without_applying_deltas();
+        }
+    }
+
+    let texts = run(&ctx, &backend, &mut state, screen);
+    let has = |target: &str| texts.iter().any(|(text, _)| text == target);
+    assert!(has("Ollama"), "应渲染 AI 提供方选项");
+    assert_eq!(state.ai_config.mode, AiMode::Off);
+    click(&ctx, &backend, &mut state, screen, "Ollama");
+    assert_eq!(state.ai_config.mode, AiMode::Ollama);
+    let pointer = Pos2::new(600.0, 400.0);
+    for _ in 0..8 {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![
+                    egui::Event::PointerMoved(pointer),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: Vec2::new(0.0, -160.0),
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Wheel,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, &mut state),
+        );
+        out.drop_without_applying_deltas();
+    }
+    let texts = run(&ctx, &backend, &mut state, screen);
+    assert!(
+        texts.iter().any(|(text, _)| text == "保存 AI 设置"),
+        "滚动后应渲染保存按钮: {:?}",
+        texts.iter().map(|(t, _)| t).collect::<Vec<_>>()
+    );
+    click(&ctx, &backend, &mut state, screen, "保存 AI 设置");
+    let saved = mock
+        .lock()
+        .saved_ai_config
+        .clone()
+        .expect("应调用 set_ai_config");
+    assert_eq!(saved.mode, AiMode::Ollama);
+    assert!(saved.auto_on_clip);
+    assert!(
+        state
+            .toasts
+            .iter()
+            .any(|toast| toast.message.contains("AI 设置已保存")),
         "toasts={:?}",
         state.toasts
     );

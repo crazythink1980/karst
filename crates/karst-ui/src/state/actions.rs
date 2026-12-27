@@ -147,6 +147,9 @@ impl UiState {
         self.save_state = SaveState::Saved;
         self.last_doc_changed = None;
         self.auto_save_retry_at = None;
+        self.ai_proposal = None;
+        self.ai_request = None;
+        self.maybe_show_pending_ai_proposal();
     }
 
     fn empty_editor(&self) -> EditorView {
@@ -217,6 +220,9 @@ impl UiState {
         };
         self.last_doc_changed = dirty.then(Instant::now);
         self.auto_save_retry_at = None;
+        self.ai_proposal = None;
+        self.ai_request = None;
+        self.maybe_show_pending_ai_proposal();
     }
 
     pub(super) fn install_empty_editor(&mut self) {
@@ -229,6 +235,8 @@ impl UiState {
         self.save_state = SaveState::Saved;
         self.last_doc_changed = None;
         self.auto_save_retry_at = None;
+        self.ai_proposal = None;
+        self.ai_request = None;
     }
 
     /// 处理拖入窗口的文件：图片写入 `attachments/` 并插入图片语法，其它文件写入附件并插入链接。
@@ -643,20 +651,23 @@ impl UiState {
                     }
                     self.error_message = Some(format!("保存失败（{}）：{error}", path.display()));
                 }
-                BackendEvent::ClipImported { note_id: _ } => {
+                BackendEvent::ClipImported { note_id } => {
                     self.push_toast("已剪藏", super::ToastLevel::Info);
                     self.submit_intent(backend, Intent::RefreshNoteList);
+                    // M7b：剪藏后自动请求排版建议（未配置模型/关闭自动时应用层静默 no-op）
+                    self.submit_intent(
+                        backend,
+                        Intent::RequestAiProposal {
+                            note_id,
+                            auto: true,
+                        },
+                    );
                 }
                 BackendEvent::AiProposalReady { note_id, proposal } => {
                     self.handle_ai_proposal_ready(note_id, proposal);
                 }
-                BackendEvent::AiProposalUnavailable { note_id, reason } => {
-                    if self.current_note_id.as_ref() == Some(&note_id) {
-                        self.push_toast(
-                            format!("AI 建议不可用：{reason}"),
-                            super::ToastLevel::Warn,
-                        );
-                    }
+                BackendEvent::AiProposalUnavailable { note_id: _, reason } => {
+                    self.push_toast(format!("AI 建议不可用：{reason}"), super::ToastLevel::Warn);
                 }
             }
         }
@@ -674,16 +685,18 @@ impl UiState {
             return;
         };
         self.ai_request = Some((note_id.clone(), self.editor.document_revision()));
-        self.submit_intent(backend, Intent::RequestAiProposal { note_id });
+        self.submit_intent(
+            backend,
+            Intent::RequestAiProposal {
+                note_id,
+                auto: false,
+            },
+        );
         self.push_toast("正在生成 AI 排版建议…", super::ToastLevel::Info);
     }
 
-    /// 处理后台 AI 提案：只对当前笔记生效；结构或命令非法时丢弃且零改动。
+    /// 处理后台 AI 提案：当前笔记校验后展示卡片；非当前笔记暂存，打开时再校验展示。
     pub(crate) fn handle_ai_proposal_ready(&mut self, note_id: NoteId, proposal: AiProposal) {
-        if self.current_note_id.as_ref() != Some(&note_id) {
-            // M7a 首版约束：提案只能应用到当前打开的笔记；非当前笔记直接丢弃。
-            return;
-        }
         if proposal.summary.trim().is_empty()
             || proposal.commands.is_empty()
             || proposal.diff_preview.is_empty()
@@ -691,6 +704,23 @@ impl UiState {
             self.push_toast("AI 建议无效，已忽略", super::ToastLevel::Error);
             return;
         }
+        if self.current_note_id.as_ref() == Some(&note_id) {
+            self.show_ai_proposal_for_current(note_id, proposal);
+            return;
+        }
+        // M7b：剪藏自动生成的提案通常属于新笔记（非当前）；暂存到打开该笔记时展示。
+        self.pending_ai_proposals.insert(
+            note_id.clone(),
+            PendingAiProposal {
+                note_id,
+                proposal,
+                base_revision: 0,
+            },
+        );
+        self.push_toast("AI 排版建议已生成，打开笔记后查看", super::ToastLevel::Info);
+    }
+
+    fn show_ai_proposal_for_current(&mut self, note_id: NoteId, proposal: AiProposal) {
         if let Err(err) = self.editor.validate_batch(&proposal.commands) {
             self.push_toast(
                 format!("AI 建议无效，已忽略：{err}"),
@@ -710,6 +740,16 @@ impl UiState {
             proposal,
             base_revision,
         });
+    }
+
+    /// 当前笔记加载/切换完成后，展示为该笔记暂存的 AI 提案（M7b 剪藏自动建议）。
+    fn maybe_show_pending_ai_proposal(&mut self) {
+        let Some(note_id) = self.current_note_id.clone() else {
+            return;
+        };
+        if let Some(pending) = self.pending_ai_proposals.remove(&note_id) {
+            self.show_ai_proposal_for_current(note_id, pending.proposal);
+        }
     }
 
     /// 接受当前 AI 提案：先校验基线版本，再作为一个原子命令批次应用。

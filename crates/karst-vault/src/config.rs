@@ -35,12 +35,38 @@ pub struct ClipperSettings {
     pub enabled: bool,
 }
 
-/// AI 配置占位（M7 再接入；未知字段保留）。
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+/// AI 配置（M7b：Ollama / OpenAI 兼容远程；未知字段保留）。
+///
+/// `provider`: `"off"`（默认）/ `"mock"`（测试演示）/ `"ollama"` / `"remote"`。
+/// 远程模式必须由用户在设置页显式选择（opt-in）；API key 明文存于 0600 config.json。
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AiSettings {
+    pub provider: String,
+    pub ollama_host: String,
+    pub ollama_model: String,
+    pub remote_base_url: String,
+    pub remote_model: String,
+    pub remote_api_key: String,
+    /// 剪藏成功后自动生成排版建议（只生成提案，不自动应用）。
+    pub auto_on_clip: bool,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Default for AiSettings {
+    fn default() -> Self {
+        Self {
+            provider: "off".to_owned(),
+            ollama_host: "http://127.0.0.1:11434".to_owned(),
+            ollama_model: String::new(),
+            remote_base_url: String::new(),
+            remote_model: String::new(),
+            remote_api_key: String::new(),
+            auto_on_clip: true,
+            extra: serde_json::Map::new(),
+        }
+    }
 }
 
 impl Vault {

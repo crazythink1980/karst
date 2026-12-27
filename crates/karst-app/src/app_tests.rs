@@ -7,8 +7,8 @@ use karst_core::{Block, BlockKind, Command, Frontmatter, NoteId, ParsedNote};
 use karst_index::IndexDb;
 use karst_ui::backend::Waker;
 use karst_ui::{
-    Annotations, Backend, BackendEvent, ChangeKind, ClipperControl, ClipperStatus, Intent,
-    NoteStore, UiError,
+    AiConfigView, AiControl, AiMode, Annotations, Backend, BackendEvent, ChangeKind,
+    ClipperControl, ClipperStatus, Intent, NoteStore, UiError,
 };
 use karst_vault::{FileEvent, Vault, VaultWatcher};
 
@@ -1725,9 +1725,13 @@ fn submit_ai_proposal_uses_mock_provider_and_emits_event() {
         )
         .unwrap();
     app.update_note_index(&path).unwrap();
+    let mut config = karst_vault::AppConfig::default();
+    config.ai.provider = "mock".to_owned();
+    app.vault().config_write(&config).unwrap();
 
     app.submit(Intent::RequestAiProposal {
         note_id: fm.id.clone(),
+        auto: false,
     });
     app.rt_handle.block_on(async {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -1759,4 +1763,137 @@ fn submit_ai_proposal_uses_mock_provider_and_emits_event() {
         proposal.source,
         karst_core::AiSource::LocalModel { ref model } if model == "mock-m7a"
     ));
+}
+
+#[test]
+fn ai_control_roundtrips_config_and_validates_inputs() {
+    let (_tmp, app) = setup();
+    let defaults = app.ai_config().unwrap();
+    assert_eq!(defaults.mode, AiMode::Off);
+    assert_eq!(defaults.ollama_host, "http://127.0.0.1:11434");
+    assert!(defaults.auto_on_clip);
+
+    let remote = AiConfigView {
+        mode: AiMode::Remote,
+        ollama_host: "http://127.0.0.1:11434".to_owned(),
+        ollama_model: String::new(),
+        remote_base_url: "https://api.example.com/v1".to_owned(),
+        remote_model: "example-model".to_owned(),
+        remote_api_key: "sk-test-secret".to_owned(),
+        auto_on_clip: false,
+    };
+    app.set_ai_config(&remote).unwrap();
+    let stored = app.vault().config_read().unwrap().unwrap();
+    assert_eq!(stored.ai.provider, "remote");
+    assert_eq!(stored.ai.remote_base_url, "https://api.example.com/v1");
+    assert_eq!(stored.ai.remote_model, "example-model");
+    assert_eq!(stored.ai.remote_api_key, "sk-test-secret");
+    assert!(!stored.ai.auto_on_clip);
+    assert_eq!(app.ai_config().unwrap(), remote);
+
+    let bad_remote = AiConfigView {
+        remote_base_url: "file:///etc/passwd".to_owned(),
+        ..remote.clone()
+    };
+    assert!(app.set_ai_config(&bad_remote).is_err());
+    assert_eq!(
+        app.vault()
+            .config_read()
+            .unwrap()
+            .unwrap()
+            .ai
+            .remote_base_url,
+        "https://api.example.com/v1"
+    );
+
+    let empty_ollama = AiConfigView {
+        mode: AiMode::Ollama,
+        ollama_host: "   ".to_owned(),
+        ..remote.clone()
+    };
+    assert!(app.set_ai_config(&empty_ollama).is_err());
+    assert_eq!(
+        app.vault().config_read().unwrap().unwrap().ai.provider,
+        "remote"
+    );
+
+    let ollama = AiConfigView {
+        mode: AiMode::Ollama,
+        ollama_host: "http://127.0.0.1:11435".to_owned(),
+        ollama_model: "qwen2.5:3b".to_owned(),
+        ..remote
+    };
+    app.set_ai_config(&ollama).unwrap();
+    assert_eq!(app.ai_config().unwrap(), ollama);
+    assert_eq!(
+        app.vault().config_read().unwrap().unwrap().ai.provider,
+        "ollama"
+    );
+}
+
+#[test]
+fn auto_ai_request_respects_provider_and_auto_on_clip() {
+    let (_tmp, app) = setup();
+    let fm = note_meta(ID_A, "ai-auto", "2026-12-19T15:00:00Z");
+    let path = app.vault().note_path(&fm.id);
+    app.vault()
+        .write_note(
+            &path,
+            &fm,
+            &[Block {
+                id: BlockId(0),
+                kind: BlockKind::Heading(2),
+                text: "标题".to_owned(),
+            }],
+        )
+        .unwrap();
+    app.update_note_index(&path).unwrap();
+
+    // 未配置模型：自动请求静默 no-op。
+    app.submit(Intent::RequestAiProposal {
+        note_id: fm.id.clone(),
+        auto: true,
+    });
+    app.rt_handle.block_on(async {
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    });
+    assert!(app.poll_events().is_empty(), "未配置模型不应产生事件");
+
+    // 配置 mock 但关闭自动建议：仍然静默 no-op。
+    let mut config = karst_vault::AppConfig::default();
+    config.ai.provider = "mock".to_owned();
+    config.ai.auto_on_clip = false;
+    app.vault().config_write(&config).unwrap();
+    app.submit(Intent::RequestAiProposal {
+        note_id: fm.id.clone(),
+        auto: true,
+    });
+    app.rt_handle.block_on(async {
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    });
+    assert!(
+        !app.poll_events()
+            .iter()
+            .any(|event| matches!(event, BackendEvent::AiProposalReady { .. })),
+        "关闭自动建议不应产生 AI 提案"
+    );
+
+    // 开启自动建议后，剪藏式自动请求应产生提案。
+    config.ai.auto_on_clip = true;
+    app.vault().config_write(&config).unwrap();
+    app.submit(Intent::RequestAiProposal {
+        note_id: fm.id.clone(),
+        auto: true,
+    });
+    app.rt_handle.block_on(async {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    });
+    let events = app.poll_events();
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            BackendEvent::AiProposalReady { note_id, .. } if note_id == &fm.id
+        )),
+        "应产生自动提案事件: {events:?}"
+    );
 }

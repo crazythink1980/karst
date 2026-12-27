@@ -1,6 +1,6 @@
 //! `karst-ui`：单栏编辑界面、侧边栏、搜索、自动保存、冲突处理与界面状态。
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -11,7 +11,7 @@ use karst_core::{
 use karst_editor_egui::EditorView;
 use karst_editor_egui::WindowHost;
 
-use crate::backend::Intent;
+use crate::backend::{AiConfigView, Intent};
 use crate::design::{DesignTokens, Theme};
 
 mod actions;
@@ -221,6 +221,11 @@ pub struct UiState {
     pub(crate) ai_proposal: Option<PendingAiProposal>,
     /// M7a：已发出、等待后台返回的 AI 请求基线版本（note_id, revision）。
     pub(crate) ai_request: Option<(NoteId, u64)>,
+    /// M7b：非当前笔记的待查看 AI 提案（剪藏自动生成后打开该笔记时展示）。
+    pub(crate) pending_ai_proposals: HashMap<NoteId, PendingAiProposal>,
+    /// M7b：设置页 AI 配置缓存（打开设置/保存后加载）。
+    pub(crate) ai_config: AiConfigView,
+    pub(crate) ai_config_loaded: bool,
     /// 上一帧是否已有模态打开（用于打开瞬间清除背景焦点）。
     pub(crate) modal_was_open: bool,
 }
@@ -288,6 +293,7 @@ impl UiState {
         self.clipper_port_input.clear();
         self.clipper_token_loaded = false;
         self.clipper_regenerate_confirm = false;
+        self.ai_config_loaded = false;
     }
 
     /// 打开快捷键与帮助独立弹窗（先关闭其它弹窗）。

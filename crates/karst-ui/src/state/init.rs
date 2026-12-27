@@ -173,6 +173,9 @@ pub fn init(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) -> UiS
         help_open: false,
         ai_proposal: None,
         ai_request: None,
+        pending_ai_proposals: std::collections::HashMap::new(),
+        ai_config: crate::backend::AiConfigView::default(),
+        ai_config_loaded: false,
         modal_was_open: false,
     }
 }
@@ -307,6 +310,9 @@ pub fn init_async(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) 
         help_open: false,
         ai_proposal: None,
         ai_request: None,
+        pending_ai_proposals: std::collections::HashMap::new(),
+        ai_config: crate::backend::AiConfigView::default(),
+        ai_config_loaded: false,
         modal_was_open: false,
     };
     match pending_open {

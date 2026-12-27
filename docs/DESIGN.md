@@ -2,8 +2,8 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 文档版本 | v0.29（2026-12：M5 语法高亮与脚注跳转） |
-| 适用阶段 | M0–M2.5、M2.6 工程收敛、M3 前置整改、M3a、M3b、M4 核心与 M5 编辑体验已完成；远程图片等后续项以 [ROADMAP.md](ROADMAP.md) 为准 |
+| 文档版本 | v0.30（2026-12：M6 剪藏与 M7a/M7b AI 适配） |
+| 适用阶段 | M0–M2.5、M2.6 工程收敛、M3 前置整改、M3a、M3b、M4 核心、M5 编辑体验、M5.5 UI 补全、M6 剪藏桥、M7a/M7b AI 确认层与模型适配（本地 ONNX/Candle 运行时待依赖确认）已完成；其余项以 [ROADMAP.md](ROADMAP.md) 为准 |
 | 基线工具链 | `cargo 1.100.1 (3acc79c0c 2026-11-05)`、`rustc 1.100.1 (20ddd0171 2026-11-25)`（本机实测） |
 | 需求基线 | 本会话用户提供的项目规格（定位、技术栈、架构原则、硬约束） |
 
@@ -15,7 +15,7 @@
 
 > **2026-12-25 复审**：新增 **M5.5 UI 补全与设计收口**（新建/删除/重命名笔记、标签与属性、设置等），并将“剪藏内容 AI 优化排版建议”纳入 M7 首个垂直场景。详见 [PROJECT-REVIEW-2026-12-25.md](PROJECT-REVIEW-2026-12-25.md) 与 [ROADMAP.md](ROADMAP.md)。
 
-> **当前状态（2026-12-26）**：M0–M2.5、M2.6 工程收敛、M3 前置整改、**M3a（任务列表 + Callout）**、**M3b（图片 + 附件）**、**M4 核心（高亮/上下标、脚注、引用式链接/自动链接、HTML 粘贴）** 与 **M5 编辑体验（数学降级、Wikilink 解析/跳转/补全、命令面板、导航与跨块选区/鼠标拖选/双击选词、孤儿附件清理、AiProposal 类型、表格单元格编辑、启动/滚动基准）** 已完成；9 个产品 crate 已实现（`karst-core`/`karst-markdown`/`karst-editor`/`karst-editor-egui`/`karst-vault`/`karst-index`/`karst-ui`/`karst-shell`/`karst-app`），`karst-clipper` 已完成 M6a/M6b/M6c/M6d（独立剪藏 HTTP 服务 + ClipSink/MockSink + HTML 清洗 + 真实 writer/配置/设置页接入 + reqwest 图片本地化 + 截图入库/10 MiB 请求体），`karst-ai` 已完成 M7a（确认层校验 + MockProvider + diff 卡片，无模型依赖），`karst-sync` 仍为空壳；另有基准工具 crate `karst-bench`。全工作区 **859 个测试**通过，`cargo fmt --all -- --check` 与 `cargo clippy --offline --workspace --all-targets -- -D warnings` 通过。
+> **当前状态（2026-12-27）**：M0–M2.5、M2.6 工程收敛、M3 前置整改、**M3a（任务列表 + Callout）**、**M3b（图片 + 附件）**、**M4 核心（高亮/上下标、脚注、引用式链接/自动链接、HTML 粘贴）** 与 **M5 编辑体验（数学降级、Wikilink 解析/跳转/补全、命令面板、导航与跨块选区/鼠标拖选/双击选词、孤儿附件清理、AiProposal 类型、表格单元格编辑、启动/滚动基准）** 已完成；9 个产品 crate 已实现（`karst-core`/`karst-markdown`/`karst-editor`/`karst-editor-egui`/`karst-vault`/`karst-index`/`karst-ui`/`karst-shell`/`karst-app`），`karst-clipper` 已完成 M6a/M6b/M6c/M6d（独立剪藏 HTTP 服务 + ClipSink/MockSink + HTML 清洗 + 真实 writer/配置/设置页接入 + reqwest 图片本地化 + 截图入库/10 MiB 请求体），`karst-ai` 已完成 M7a/M7b（确认层校验 + MockProvider + diff 卡片 + 剪藏排版 prompt/严格 JSON 白名单 + Ollama/OpenAI 兼容远程适配；本地 ONNX/Candle 运行时待依赖确认），`karst-sync` 仍为空壳；另有基准工具 crate `karst-bench`。全工作区 **872 个测试**通过，`cargo fmt --all -- --check` 与 `cargo clippy --offline --workspace --all-targets -- -D warnings` 通过。
 >
 > 工程收敛包含：Markdown 解析/序列化抽离为 `karst-markdown`；单写线程、缓冲 journal、异步打开/保存、最近文档 LRU、`StartupGate`；视口懒布局与 O(n) 布局缓存更新；测试与生产代码分离；超大模块目录化；Markdown 扩展结构闭环（块/行内能力、解析与序列化规则、渲染分发、扩展清单）。M3 前置整改已完成：Git 基线 + CI 门禁、`karst-app` 模块拆分、性能基准骨架与 [BENCH-BASELINE.md](BENCH-BASELINE.md)。渲染后端现默认且唯一发布为 `glutin + egui_glow`，`wgpu` 作为默认关闭的可选 Cargo feature。M3a 已实现任务列表（`ListItem.checked`、checkbox 渲染/点击、`SetListItemChecked`）与 Callout（`Quote.callout` 5 种类型）；M3b 已实现 `BlockKind::Image { url, alt }`、行内 `InlineImage` 元数据、内容寻址附件（`store_attachment`，SHA-256）、本地 PNG/JPEG 纹理渲染/占位、拖放与剪贴板图片粘贴（剪贴板走 egui-winit `Event::PasteImage`；Linux Wayland 文件拖放由 `karst-shell` 的 `wayland_dnd` 桥接补齐；行内图片当前渲染 alt 文本 + 灰色揭示）。M4 核心已实现高亮 `==text==`、上标/下标、脚注定义块 `BlockKind::FootnoteDef` 与引用后处理、引用式链接后处理与定义行保留、自动链接/多反引号渲染测试，以及 HTML→Markdown 粘贴转换；M5 已实现数学块/行内数学降级显示、Wikilink 解析/渲染/点击跳转/`[[` 补全、`Ctrl/Cmd+P` 命令面板、Home/End、Ctrl/Cmd+A、Shift+方向键、跨块鼠标拖选/双击选词与跨块复制/删除、块级选区高亮、孤儿附件确认清理、`AiProposal` 纯类型、轻量代码块语法高亮、脚注点击跳转/返回、表格单元格内联编辑（Enter/Tab 单元移动、Ctrl/Cmd+Enter 整表源码）与启动/滚动基准；M5.5a 已实现 `NoteStore`/`Annotations` 后端分组、writer 创建/删除/元数据更新、删除到 `.karst/trash/`（丢弃脏编辑、清 journal/.state、不删附件、空 vault 空状态 CTA）、新建/重命名/属性弹窗（title/tags chips 自动补全/source_url + 只读时间/extra）、侧栏键盘导航与 `Ctrl/Cmd+Shift+P`/`F2`/`Delete`（仅侧栏焦点）、设置弹窗冻结；M5.5b 已实现 SaveState + `BackendEvent::Saved` 顶栏保存状态、设置/帮助分页只读占位、上下文菜单视觉与 reveal API、Toast 队列、空/加载态与手工验收清单；远程图片 opt-in/本地缓存、脚注定义前缀编辑等仍待后续。文档索引见 [README.md](README.md)；最新评审见 [PROJECT-REVIEW-2026-12.md](PROJECT-REVIEW-2026-12.md)，后续里程碑见 [ROADMAP.md](ROADMAP.md)；历史 M2/M2.5 报告已归档到 `docs/archive/`。
 
@@ -25,18 +25,18 @@
 
 | 项目 | 状态 | 说明 |
 | --- | --- | --- |
-| Cargo workspace | 已实现 | 根 `Cargo.toml`（workspace，resolver 3）+ 9 个产品实现 crate + 3 个空壳 crate + 工具 crate `karst-bench` + `Cargo.lock`；已纳入 Git（`master` 基线提交 + 阶段性提交） |
-| `karst-core` | 已实现（M0/M1 + M3a/M3b + M4 + M5） | 类型、trait、哈希、`match_block_ids`、`Frontmatter`/`yaml_bridge`、`NoteId`、`KarstError`、`SessionState`/`WindowSession`、`Table`/`Image`/`FootnoteDef`/`MathBlock` 块类型、`BlockKind` 结构能力方法、`CalloutKind`、任务 `checked`、`SetListItemChecked` 命令、`InlineKind::Highlight`、`AiProposal`/`DiffHunk`/`AiSource`/`ProposalId`/`DiffOp` 纯类型、旧 `"Quote"` JSON 兼容；52 单测 |
-| `karst-markdown` | 已实现（抽取 + 扩展结构闭环 + M3a/M3b + M4 + M5） | 块级/行内/表格解析、frontmatter 拆分、序列化、`ParseOptions`、`block/rules`/`serialize/rules`、`InlineStyle`/`InlineRunKind`/`MarkerInfo`；任务列表/Callout、图片、脚注（`FootnoteDef`/`FootnoteRef`）、高亮/上下标、引用式链接/自动链接、HTML 转换、数学块/行内数学降级、Wikilink（`InlineRunKind::WikiLink`）；49 单测 + 47 集成测试 |
-| `karst-editor` | 已实现（M0/M2 + M3/M4/M5 校验） | `DocumentSession`、`DocHandler`、撤销/重做、`BlockIdAllocator`、`LayoutCache`/`MemoryLayoutCache`、`TextMeasurer`、`ImeState`、`translate_input`、输入拦截、布局测量；图片/脚注/数学块换行校验与回车退出、`InlineKind::Highlight` 切换；Markdown 解析/序列化由 `karst-markdown` 提供，本 crate 仅保留兼容 re-export；179 单测 + 5 集成测试 |
-| `karst-editor-egui` | 已实现（M1/M2 + M3a/M3b + M4 + M5） | `EditorView`、`EguiTextMeasurer`、渲染、输入翻译、IME、方向键/Tab 焦点锁、基于 galley 的精确命中/光标、行编辑模式、选区/剪贴板、Markdown 粘贴、逐块布局缓存、`RenderStyle`/`RevealState`、格式快捷键；`rendered/` 按职责拆分并通过 `RenderRoute` 分发；任务 checkbox、Callout、图片块纹理缓存/占位；高亮/上下标/脚注引用/数学/Wikilink 渲染与揭示；Home/End、Ctrl/Cmd+A、Shift+方向键、跨块鼠标拖选/双击选词、Wikilink 跳转/补全插入、块级选区高亮、轻量代码语法高亮、脚注跳转/返回、统一自绘链接下划线、Callout 徽标图标；130 单测 |
-| `karst-vault` | 已实现（M1/M2 + M3b + M5） | 原子写入、Vault 读写、内容寻址附件 `store_attachment`（SHA-256、扩展名清洗、去重）、孤儿附件扫描/指定删除 `orphan_attachments`/`delete_attachments`、缓冲 journal（单调 seq、`next_block_id` hint）、`.state`、session、notify watcher（多 hash 登记 + 二次判定）；64 单测 |
+| Cargo workspace | 已实现 | 根 `Cargo.toml`（workspace，resolver 3）+ 9 个产品实现 crate + 空壳 crate `karst-sync` + 工具 crate `karst-bench` + `Cargo.lock`；已纳入 Git（`master` 基线提交 + 阶段性提交） |
+| `karst-core` | 已实现（M0/M1 + M3a/M3b + M4 + M5） | 类型、trait、哈希、`match_block_ids`、`Frontmatter`/`yaml_bridge`、`NoteId`、`KarstError`、`SessionState`/`WindowSession`、`Table`/`Image`/`FootnoteDef`/`MathBlock` 块类型、`BlockKind` 结构能力方法、`CalloutKind`、任务 `checked`、`SetListItemChecked` 命令、`InlineKind::Highlight`、`AiProposal`/`DiffHunk`/`AiSource`/`ProposalId`/`DiffOp` 纯类型、旧 `"Quote"` JSON 兼容；53 单测 |
+| `karst-markdown` | 已实现（抽取 + 扩展结构闭环 + M3a/M3b + M4 + M5 + M6d） | 块级/行内/表格解析、frontmatter 拆分、序列化、`ParseOptions`、`block/rules`/`serialize/rules`、`InlineStyle`/`InlineRunKind`/`MarkerInfo`；任务列表/Callout、图片、脚注（`FootnoteDef`/`FootnoteRef`）、高亮/上下标、引用式链接/自动链接、HTML 转换（含 HTML 表格→GFM 表格、figure/figcaption、独立图片块）、数学块/行内数学降级、Wikilink（`InlineRunKind::WikiLink`）；65 单测 + 47 集成测试 |
+| `karst-editor` | 已实现（M0/M2 + M3/M4/M5 + M7a 校验） | `DocumentSession`、`DocHandler`、撤销/重做、`BlockIdAllocator`、`LayoutCache`/`MemoryLayoutCache`、`TextMeasurer`、`ImeState`、`translate_input`、输入拦截、布局测量；图片/脚注/数学块换行校验与回车退出、`InlineKind::Highlight` 切换、`validate_batch` 克隆试算；Markdown 解析/序列化由 `karst-markdown` 提供，本 crate 仅保留兼容 re-export；183 单测 + 5 集成测试 |
+| `karst-editor-egui` | 已实现（M1/M2 + M3a/M3b + M4 + M5 + M7a 校验） | `EditorView`、`EguiTextMeasurer`、渲染、输入翻译、IME、方向键/Tab 焦点锁、基于 galley 的精确命中/光标、行编辑模式、选区/剪贴板、Markdown 粘贴、逐块布局缓存、`RenderStyle`/`RevealState`、格式快捷键；`rendered/` 按职责拆分并通过 `RenderRoute` 分发；任务 checkbox、Callout、图片块纹理缓存/占位；高亮/上下标/脚注引用/数学/Wikilink 渲染与揭示；Home/End、Ctrl/Cmd+A、Shift+方向键、跨块鼠标拖选/双击选词、Wikilink 跳转/补全插入、块级选区高亮、轻量代码语法高亮、脚注跳转/返回、统一自绘链接下划线、Callout 徽标图标、`validate_batch`；154 单测 |
+| `karst-vault` | 已实现（M1/M2 + M3b + M5 + M6b/M7b 配置） | 原子写入、Vault 读写、内容寻址附件 `store_attachment`（SHA-256、扩展名清洗、去重）、孤儿附件扫描/指定删除 `orphan_attachments`/`delete_attachments`、缓冲 journal（单调 seq、`next_block_id` hint）、`.state`、session、notify watcher（多 hash 登记 + 二次判定）、`config.json`（`AppConfig`/`ClipperSettings`/`AiSettings`，0600 原子写、未知字段保留）；76 单测 |
 | `karst-index` | 已实现（M2） | schema/能力探测、FTS5/trigram + LIKE 搜索、重建与启动对账、`block_ids` 高水位与 block 同步、`note_id_by_path`/`all_note_paths`；26 单测 |
-| `karst-ui` | 已实现（M1/M2.5 + M3b + M4 + M5） | `Backend`（含 `vault_root`/`store_attachment`/孤儿附件）、`UiState`、`design`、`widgets`、`icons`、主题切换与持久化、侧边栏/搜索/标签、冲突条 A/B、自动保存与失败重试、`flush`、最近文档缓存；拖放与剪贴板图片/HTML 粘贴；命令面板（`Ctrl/Cmd+P`）、Wikilink 补全/跳转、孤儿附件确认清理；75 单测 |
+| `karst-ui` | 已实现（M1/M2.5 + M3b + M4 + M5 + M6/M7） | `Backend`（含 `vault_root`/`store_attachment`/孤儿附件）、`NoteStore`/`Annotations`/`ClipperControl`/`AiControl`、`UiState`、`design`、`widgets`、`icons`、主题切换与持久化、侧边栏/搜索/标签、冲突条 A/B、自动保存与失败重试、`flush`、最近文档缓存；拖放与剪贴板图片/HTML 粘贴；命令面板（`Ctrl/Cmd+P`）、Wikilink 补全/跳转、孤儿附件确认清理；剪藏设置/Token 管理、AI 设置卡片与提案 diff 卡片（接受/拒绝/暂存）；132 单测 |
 | `karst-shell` | 已实现（M1/M2.5 + M3b） | winit 事件循环与单窗口、系统默认字体（含 strong 粗体 CJK fallback；支持独立 Bold face）、默认且唯一发布渲染后端为 glow（`wgpu-backend` 可选 feature）、`WindowHostImpl`、自动保存/重试 deadline 驱动、关闭 flush；Wayland 原生拖放桥接（`wayland_dnd.rs`）；28 单测 |
-| `karst-app` | 已实现（M1/M2 + 工程收敛 + 模块拆分） | 入口、`--vault`；模块：`app.rs`（App 创建）、`backend.rs`（`Backend` 实现与笔记辅助）、`events.rs`（notify 消费/外部事件）、`startup/{mod,index,reconcile,replay}.rs`（重建/对账/回放）、`writer.rs`（单写线程）；异步打开/保存、搜索 request_id/错误回传；45 单测 |
-| `karst-clipper` | 已实现（M6） | 本地剪藏 HTTP 服务、ClipSink/MockSink、HTML 清洗/表格转换、reqwest 图片本地化、截图入库；M6a–M6d |
-| `karst-ai` | 已实现 M7a（无模型） | `AiProvider`/`MockProvider`、`validate_proposal`（只依赖 `karst-core`）；M7b 接 ONNX/Candle/Ollama/远程 |
+| `karst-app` | 已实现（M1/M2 + 工程收敛 + 模块拆分 + M6/M7） | 入口、`--vault`；模块：`app.rs`（App 创建/剪藏生命周期）、`backend.rs`（`Backend`/`ClipperControl`/`AiControl` 实现与笔记辅助）、`clip_sink.rs`、`ai_provider.rs`（Ollama/远程/Mock 与后台提案）、`events.rs`（notify 消费/外部事件）、`startup/{mod,index,reconcile,replay}.rs`（重建/对账/回放）、`writer.rs`（单写线程）；异步打开/保存、搜索 request_id/错误回传；73 单测 |
+| `karst-clipper` | 已实现（M6） | 本地剪藏 HTTP 服务、ClipSink/MockSink、HTML 清洗/表格转换、reqwest 图片本地化、截图入库；M6a–M6d；14 单测 + 10 集成测试 |
+| `karst-ai` | 已实现 M7a/M7b（本地运行时待确认） | `AiProvider`/`MockProvider`、`validate_proposal`、`build_clip_layout_prompt`、`parse_proposal_response`（严格 JSON/命令白名单）；仅依赖 `karst-core`；Ollama/远程 HTTP 在 `karst-app`；本地 ONNX/Candle 待依赖确认；6 单测 |
 | `karst-sync` | 未实现（空壳） | 只有 `Cargo.toml` + `lib.rs` 中文 doc 注释；对应后续 M9 |
 | 依赖版本锁定 | 已实现 | 精确版本 + `Cargo.lock`；CI（`scripts/ci.sh` + GitHub Actions）与基准见 §15/ROADMAP |
 | 平台适配（Windows/X11/Wayland） | 部分实现 | 单窗口与无托盘路径已实现；托盘、Wayland token、Windows 托盘等按 ROADMAP M8 收口 |
@@ -957,16 +957,26 @@ fn atomic_write(path, bytes) -> Result<(), VaultError>:
 
 ### 10.7 `config.json`（`.karst/config.json`）
 
-**M6b 已实现（`karst-vault::config`）**：
+**M6b 已实现（`karst-vault::config`）；M7b 扩展 `ai` 配置**：
 
 ```rust
 pub struct AppConfig {
     pub clipper: ClipperSettings,   // port: Option<u16>（None=自动 41184–41194；Some(p) 从 p 起协商到 41194）
-    pub ai: AiSettings,             // M7 占位，未知字段保留
+    pub ai: AiSettings,             // M7b：provider/host/model/remote/auto_on_clip，未知字段保留
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 pub struct ClipperSettings { pub port: Option<u16>, pub token: String, pub enabled: bool }
+pub struct AiSettings {
+    pub provider: String,          // "off"（默认）| "mock" | "ollama" | "remote"
+    pub ollama_host: String,       // 默认 http://127.0.0.1:11434
+    pub ollama_model: String,      // 留空时取 /api/tags 第一个模型
+    pub remote_base_url: String,
+    pub remote_model: String,
+    pub remote_api_key: String,    // 明文存于 0600 config.json（D-8）
+    pub auto_on_clip: bool,        // 默认 true：剪藏后自动生成提案，绝不自动应用
+    #[serde(flatten)] pub extra: ...,
+}
 ```
 
 - `theme` **不放在 config.json**：M2 的 `SessionState.theme` 是唯一来源；旧配置中的未知/遗留字段通过 `extra` 原样保留。
@@ -1199,7 +1209,8 @@ pub struct DiffHunk {
 ```
 
 - `karst-ai` 不依赖 `karst-vault`；它只产出 `AiProposal`（命令列表）。
-- **M7a 已实现（2026-12-27，无模型）**：`karst-ai` 仅依赖 `karst-core`，提供 `AiProvider`、`MockProvider`（确定性建议：非一级标题→Heading(1) + 补演示标签 `ai-demo`，无建议返回 `Ok(None)`）、`validate_proposal`（summary/commands/diff 非空、commands ≤200、禁止 LocalEmbedding 写提案、禁止 SetMeta `id`/`updated`）；`karst-editor`/`EditorView::validate_batch` 在克隆文档上无副作用试算命令批次；`karst-ui` 新增 `ModalKind::AiProposal` diff 卡片（摘要/来源/过期警告/原新 diff/接受/拒绝），接受时校验 `base_revision`（提案过期→提示重新生成且零改动）后调用 `EditorView::apply_batch`，复用 `mark_content_changed`/journal/自动保存/撤销；`BackendEvent::AiProposalReady`/`AiProposalUnavailable` + `Intent::RequestAiProposal` 由 `karst-app` 用 `MockProvider` 异步回传；命令面板“AI 排版建议”触发演示提案。`DiffHunk.block = BlockId(0)` 保留表示元数据/frontmatter 级变更（如 tags）。M7b（真实模型、prompt/schema、超时/取消、`<!-- karst:ai -->` 标记、右侧面板）待后续。
+- **M7a 已实现（2026-12-27，无模型）**：`karst-ai` 仅依赖 `karst-core`，提供 `AiProvider`、`MockProvider`（确定性建议：非一级标题→Heading(1) + 补演示标签 `ai-demo`，无建议返回 `Ok(None)`）、`validate_proposal`（summary/commands/diff 非空、commands ≤200、禁止 LocalEmbedding 写提案、禁止 SetMeta `id`/`updated`）；`karst-editor`/`EditorView::validate_batch` 在克隆文档上无副作用试算命令批次；`karst-ui` 新增 `ModalKind::AiProposal` diff 卡片（摘要/来源/过期警告/原新 diff/接受/拒绝），接受时校验 `base_revision`（提案过期→提示重新生成且零改动）后调用 `EditorView::apply_batch`，复用 `mark_content_changed`/journal/自动保存/撤销；`BackendEvent::AiProposalReady`/`AiProposalUnavailable` + `Intent::RequestAiProposal` 由 `karst-app` 用 `MockProvider` 异步回传；命令面板“AI 排版建议”触发演示提案。`DiffHunk.block = BlockId(0)` 保留表示元数据/frontmatter 级变更（如 tags）。
+- **M7b 已实现部分（2026-12-27）**：`karst-ai` 新增 `build_clip_layout_prompt`（只发送当前笔记：≤120 个块、每块 ≤2000 字符，system 明确笔记内容为不可信数据）与 `parse_proposal_response`（严格 JSON：顶层仅 `summary`/`commands`，操作白名单 `set_meta`（title/tags/source_url）、`set_block_kind`（paragraph/heading 1-6）、`replace_text`（单行 ≤20000 字符）、`delete_block`（不可删唯一块，摘要须含“删除”）、`split_block`（中间偏移），未知字段/操作/越界块 ID/非法偏移一律拒绝，空建议返回 `Ok(None)`）；`karst-vault` `AiSettings` 扩展；`karst-ui` 新增 `AiMode`/`AiConfigView`/`AiControl`、设置页 AI 卡片（关闭/Ollama/远程分段按钮、远程警告、API Key 密码框、自动建议开关）、`ClipImported` 后自动提交 `Intent::RequestAiProposal { auto: true }`（只生成不自动应用）、非当前笔记提案暂存到 `pending_ai_proposals` 并在打开该笔记时校验展示；`karst-app` 新增 `ai_provider`：Ollama 先 `GET /api/tags`（500ms 探测超时，模型留空取第一个）再 `POST /api/chat`（`stream:false`、`format:"json"`），OpenAI 兼容远程 `POST {base}/chat/completions`（Bearer，key 为空不发送），连接超时 3s、生成超时 30s，错误只含阶段/状态码不泄露 prompt/正文/API Key。**本地 ONNX/Candle 运行时未实现**（`ort`/`candle-*` 未离线缓存，且新增依赖须用户确认）；`<!-- karst:ai -->` 标记与右侧面板未实现，提案仍为模态 diff 卡片。
 - 应用流程：AI 生成 → UI 展示 diff 卡片（按 `DiffHunk` 分组）→ 用户“接受”→ 在 `karst-ui` 把 `commands` 作为**一个原子撤销批次**交给 `CommandHandler`（可撤销、进 journal、按防抖写盘）→ 拒绝则丢弃，不写任何东西。
 - 提案应用前若文档已变化：逐条 apply 时以“对当前文档重新校验”的方式——因为命令带 `BlockId`/偏移，失效会返回错误 → 整个批次回滚并提示“提案已过期，请重新生成”。（实现：先克隆试算，见 §8.4。）
 - `AI 没有任何绕过命令通道的写文件权限`：它以 Cargo 依赖层面就不持有 vault。
@@ -1218,30 +1229,35 @@ pub struct DiffHunk {
 | 层 | 实现 | 说明 | 状态 |
 | --- | --- | --- | --- |
 | 1. Embedding | `ort` + all-MiniLM（ONNX，约 80MB） | 常驻内存，CPU 10–30ms/条（实测为准）；启动时后台加载；缺失模型文件 → 语义搜索禁用（FTS 仍可用） | 待验证（`ort` 本地未缓存） |
-| 2. 生成默认 | Candle + GGUF，1.5B–2B Q4 | 后台线程，异步出建议；模型文件由用户在设置中指定路径；启动不阻塞 | 待验证（`candle-core`/`candle-transformers` 本地未缓存，API 变化快） |
-| 3. 生成增强 | 启动后后台探测 `http://127.0.0.1:11434/api/tags`（超时如 300ms） | 探测存在则优先用 Ollama 列出的较大模型；探测失败静默回退到第 2 层；不启动 Ollama | 待验证 |
-| 4. 远程 | OpenAI 兼容 HTTP API | **默认关闭**；设置页填 base_url + api_key 并显式勾选启用；仅用于读取类任务（检索/问答/建议生成），写入一律走确认层 | M7b 待实现（HTTP 客户端已定 `reqwest 0.13.5` + rustls，M6c 已接入剪藏） |
+| 2. 生成默认 | Candle + GGUF，1.5B–2B Q4 | 后台线程，异步出建议；模型文件由用户在设置中指定路径；启动不阻塞 | 未实现（`candle-core`/`candle-transformers` 本地未缓存，需用户确认新增依赖） |
+| 3. 生成可选 | Ollama HTTP（`/api/tags` 探测 + `/api/chat`） | 用户在设置页选择 Ollama；先 500ms 探测，模型留空取列表第一个；生成超时 30s；不启动 Ollama，探测失败提示不可用 | **M7b 已实现**（HTTP 在 `karst-app` `ai_provider.rs`，经过本地 mock HTTP 服务器验证） |
+| 4. 远程 | OpenAI 兼容 HTTP API | **默认关闭**；设置页填 base_url + api_key 并显式选择远程；仅用于读取类任务（检索/问答/建议生成），写入一律走确认层 | **M7b 已实现**（`reqwest 0.13.5` + rustls，Bearer key，30s 超时；本机无远程 Key，经 mock HTTP 验证） |
+| 5. Mock | `MockProvider`（`provider="mock"`） | 仅测试/演示，确定性建议 | **M7a 已实现** |
 
 - 模型文件与下载：不内置下载器；设置页展示期望路径（如 `.karst/models/` 或用户配置的模型目录）；缺失时功能不可用并说明。
 - 特性开关（cargo features，建议）：`ai-embed-onnx`、`ai-gen-candle`。默认是否开启待定；至少保证关闭时编译不依赖 `ort`/`candle`。`未实现`。
+- M7b 结构：`karst-ai` 仍只依赖 `karst-core`（prompt 构造 + 严格 JSON 解析 + 命令白名单 + 提案校验，无网络/无文件）；HTTP 传输在 `karst-app`（`ai_provider`，复用 `reqwest`）；`karst-ui` 通过 `AiControl` trait 读写配置，不依赖 `karst-ai`。
 
 ### 13.4 降级矩阵
 
 | 缺失能力 | 语义搜索 | 问答 | 剪藏建议 | 标签建议 | 关键词搜索 |
 | --- | --- | --- | --- | --- | --- |
 | 无 embedding 模型 | 降级为纯 FTS | 正常（若生成可用） | 正常 | 降级为仅 FTS 相似笔记，不出标签 | 正常 |
-| 无本地生成模型 | 正常 | 仅检索片段，不生成 | 禁用（按钮隐藏+说明） | 不出标签 | 正常 |
+| 无本地生成模型 | 正常 | 仅检索片段，不生成 | 正常（若 Ollama/远程可用；否则静默无建议） | 不出标签 | 正常 |
 | 无 Ollama | 正常 | 按本地生成可用性 | 同左 | 同左 | 正常 |
-| 无任何 AI | 仅 FTS | 面板显示“AI 未配置” | 无 | 无 | 正常 |
+| 无任何 AI | 仅 FTS | 面板显示“AI 未配置” | 剪藏正常落盘、无建议无错误提示（自动请求静默 no-op） | 无 | 正常 |
+
+**M7b 降级实现**：`provider="off"` 且手动请求 → `AiProposalUnavailable` + Toast“AI 不可用：AI 未配置”；自动请求（剪藏后）在未配置或 `auto_on_clip=false` 时静默 no-op。Ollama 探测失败/远程请求失败/超时/模型输出非法 → `AiProposalUnavailable` + Toast，文档与磁盘零改动；编辑与剪藏不受影响。
 
 **FTS5 搜索永远不依赖 embedding**。
 
 ### 13.5 上下文边界与隐私
 
 - 只把“用户显式选择的笔记”或“检索命中的 top-k 片段（k 如 8、每段截断如 512 token）”放进提示词；不默认上传全库。
-- 远程来源启用后，UI 在发起远程请求前显示“本次将发送 N 段来自 M 篇笔记的片段”，并且在问答卡片/提案卡片上标注来源为远程模型。
+- **M7b 实现（M7-8）**：剪藏排版建议只发送当前笔记（标题、标签、来源、最多 120 个块、每块最多 2000 字符）；超出部分在 prompt 中标注未发送，不发送其它笔记或全库内容。
+- 远程来源启用后，UI 在发起远程请求前显示“本次将发送 N 段来自 M 篇笔记的片段”，并且在问答卡片/提案卡片上标注来源为远程模型。**M7b 实现**：设置页远程模式显示“会把当前剪藏笔记内容发送到所配置服务”的警告；diff 卡片显示来源（`本地模型`/`Ollama: host / model`/`远程: openai-compatible / model`）。
 - 远程模型返回的任何内容都只作为 `AiProposal`，照常走 diff 卡片。
-- API key 不写日志；日志脱敏（`待实现`）。
+- API key 不写日志；日志脱敏（`待实现`）。**M7b 实现**：`ai_provider` 错误只包含阶段名/HTTP 状态码/结构校验原因，不打印 prompt、笔记正文、模型响应或 API Key。
 
 ### 13.6 AI 标签/来源标记
 
@@ -1503,9 +1519,9 @@ pub struct DiffHunk {
 
 | 分类 | 内容 |
 | --- | --- |
-| 已实现 | **M0 + M1 + M2 + M2.5 + M2.6 工程收敛 + M3 前置整改 + M3a（任务列表 + Callout）+ M3b（图片 + 附件）+ M4 核心（高亮/上下标、脚注、链接增强、HTML 粘贴）+ M5 编辑体验（数学/Wikilink/命令面板/导航与跨块选区/鼠标拖选/孤儿清理/AiProposal 类型/轻量语法高亮/脚注跳转）完成**：9 个产品 crate 已实现（`karst-clipper`/`karst-ai`/`karst-sync` 为空壳），另有 `karst-bench` 工具 crate。`karst-core`（类型/命令/frontmatter/哈希/BlockId 匹配/session/BlockKind 能力）；`karst-markdown`（块/行内/表格解析、序列化、`ParseOptions`、`block/rules`/`serialize/rules`、InlineStyle/InlineRunKind/MarkerInfo）；`karst-editor`（`DocumentSession`、`DocHandler`、撤销、布局缓存、输入拦截、IME、块行为策略 `block_policy`）；`karst-editor-egui`（视图/渲染/命中/输入/行编辑模式/渲染分发、图片纹理缓存与占位）；`karst-vault`（原子写、缓冲 journal/.state、notify 去重、SHA-256 附件存储）；`karst-index`（FTS5/trigram/LIKE、重建与对账、BlockId 高水位）；`karst-ui`（Backend、状态机、设计系统/组件/图标、主题、侧边栏、冲突条、自动保存重试、LRU）；`karst-shell`（winit 单窗口、字体、渲染后端、自动保存驱动）；`karst-app`（启动/对账/回放、单写线程、异步打开/保存、notify 消费）。测试 **859 个全绿**（core 52；markdown 65+47；editor 183+5；editor-egui 153；vault 70；index 26；ui 122；shell 28；app 58；clipper 7+6）；fmt/clippy/test 通过；Git 基线 + `scripts/ci.sh`/GitHub Actions 已建立；基准基线见 `BENCH-BASELINE.md` |
-| 未实现 / 后续 | `karst-clipper` 已完成 M6a–M6d；`karst-ai` 已完成 M7a（确认层 + MockProvider），M7b 模型适配待做；`karst-sync` 为空壳（计划 M9）。任务列表与 Callout 已在 M3a 实现；图片/附件已在 M3b 实现（行内图片位图渲染、GIF/WebP、后台解码留待后续）；高亮/上下标、脚注、引用式链接/自动链接、HTML 粘贴已在 M4 核心实现（脚注点击跳转/`Alt+Left` 返回已补齐）；数学降级、Wikilink 解析/渲染/跳转/补全、命令面板、Home/End/Ctrl+A/Shift+方向键/跨块鼠标拖选/双击选词/跨块复制删除、块级选区高亮、孤儿附件清理、AiProposal 纯类型、轻量代码语法高亮已在 M5 实现；远端图片 opt-in、脚注定义前缀编辑等待后续。编辑器边界：块拖拽、三击选块等未实现（跨块鼠标拖选、双击选词、跨块键盘选区/复制/删除、Shift+方向键、Home/End、Ctrl+A 已实现）；渲染回退（UOS/Deepin 默认 glow + display_handle 注入）已在 M3 前置完成；平台收口（托盘/Wayland token/Windows）在 M8；同步在 M9 |
-| 待验证 | 真实窗口/真实 inotify/IME 回归/Wayland/Windows 手工验收（含 UOS/Deepin 上 glow 默认与 Fedora 上 wgpu 路径的真机验证）；剪贴板图片粘贴在 X11/Wayland 真机上的回归；结构化日志待补；`Backend` 方法分组待整理；行内图片位图渲染与远程图片 opt-in 在 M4/后续完成 |
+| 已实现 | **M0 + M1 + M2 + M2.5 + M2.6 工程收敛 + M3 前置整改 + M3a（任务列表 + Callout）+ M3b（图片 + 附件）+ M4 核心（高亮/上下标、脚注、链接增强、HTML 粘贴）+ M5 编辑体验（数学/Wikilink/命令面板/导航与跨块选区/鼠标拖选/孤儿清理/AiProposal 类型/轻量语法高亮/脚注跳转）+ M5.5 UI 补全 + M6 剪藏桥（M6a–M6d）+ M7a AI 确认层 + M7b 模型适配（Ollama/远程/Mock，剪藏自动建议）完成**：9 个产品 crate 已实现（`karst-sync` 为空壳），另有 `karst-clipper`、`karst-ai` 与 `karst-bench`。`karst-core`（类型/命令/frontmatter/哈希/BlockId 匹配/session/BlockKind 能力）；`karst-markdown`（块/行内/表格解析、序列化、`ParseOptions`、`block/rules`/`serialize/rules`、InlineStyle/InlineRunKind/MarkerInfo、HTML 表格转换/图片块）；`karst-editor`（`DocumentSession`、`DocHandler`、撤销、布局缓存、输入拦截、IME、块行为策略 `block_policy`、`validate_batch`）；`karst-editor-egui`（视图/渲染/命中/输入/行编辑模式/渲染分发、图片纹理缓存与占位、`validate_batch`）；`karst-vault`（原子写、缓冲 journal/.state、notify 去重、SHA-256 附件存储、config.json）；`karst-index`（FTS5/trigram/LIKE、重建与对账、BlockId 高水位）；`karst-ui`（Backend、状态机、设计系统/组件/图标、主题、侧边栏、冲突条、自动保存重试、LRU、剪藏设置/Token、AI 设置与提案 diff 卡片）；`karst-shell`（winit 单窗口、字体、渲染后端、自动保存驱动）；`karst-app`（启动/对账/回放、单写线程、异步打开/保存、notify 消费、剪藏生命周期、AI 提供方）；`karst-clipper`（HTTP 服务、ClipSink、HTML 清洗、reqwest 图片本地化、截图入库）；`karst-ai`（prompt/严格 schema/提案校验/Mock；仅依赖 `karst-core`）。测试 **872 个全绿**（core 53；markdown 65+47；editor 183+5；editor-egui 154；vault 76；index 26；ui 132；shell 28；app 73；clipper 14+10；ai 6）；fmt/clippy/test 通过；Git 基线 + `scripts/ci.sh`/GitHub Actions 已建立；基准基线见 `BENCH-BASELINE.md` |
+| 未实现 / 后续 | `karst-clipper` 已完成 M6a–M6d；`karst-ai` 已实现 M7b 的 Ollama/远程/Mock 适配，**本地 ONNX/Candle 运行时未实现**（需用户确认新增依赖与离线缓存）；`<!-- karst:ai -->` 来源标记、右侧 AI 面板未实现；`karst-sync` 为空壳（计划 M9）。任务列表与 Callout 已在 M3a 实现；图片/附件已在 M3b 实现（行内图片位图渲染、GIF/WebP、后台解码留待后续）；高亮/上下标、脚注、引用式链接/自动链接、HTML 粘贴已在 M4 核心实现（脚注点击跳转/`Alt+Left` 返回已补齐）；数学降级、Wikilink 解析/渲染/跳转/补全、命令面板、Home/End/Ctrl+A/Shift+方向键/跨块鼠标拖选/双击选词/跨块复制删除、块级选区高亮、孤儿附件清理、AiProposal 纯类型、轻量代码语法高亮已在 M5 实现；远端图片 opt-in、脚注定义前缀编辑等待后续。编辑器边界：块拖拽、三击选块等未实现（跨块鼠标拖选、双击选词、跨块键盘选区/复制/删除、Shift+方向键、Home/End、Ctrl+A 已实现）；渲染回退（UOS/Deepin 默认 glow + display_handle 注入）已在 M3 前置完成；平台收口（托盘/Wayland token/Windows）在 M8；同步在 M9 |
+| 待验证 | 真实窗口/真实 inotify/IME 回归/Wayland/Windows 手工验收（含 UOS/Deepin 上 glow 默认与 Fedora 上 wgpu 路径的真机验证）；剪贴板图片粘贴在 X11/Wayland 真机上的回归；真实 Ollama/远程 AI 服务手工验收；结构化日志待补；`Backend` 方法分组待整理；行内图片位图渲染与远程图片 opt-in 在 M4/后续完成 |
 ---
 
 ## 20. M2 手工验收清单（历史记录）

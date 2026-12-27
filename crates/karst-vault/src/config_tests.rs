@@ -127,3 +127,36 @@ fn read_note_body_returns_original_body_without_frontmatter() {
     let missing = NoteId::parse("11111111111111111111111111111111").unwrap();
     assert!(vault.note_path_for_id(&missing).unwrap().is_none());
 }
+
+#[test]
+fn ai_settings_defaults_and_roundtrip_preserve_unknown_fields() {
+    let (_tmp, vault) = temp_vault("ai-config");
+    let defaults = AiSettings::default();
+    assert_eq!(defaults.provider, "off");
+    assert_eq!(defaults.ollama_host, "http://127.0.0.1:11434");
+    assert!(defaults.auto_on_clip);
+
+    let mut config = AppConfig {
+        ai: AiSettings {
+            provider: "ollama".to_owned(),
+            ollama_model: "qwen2.5:3b".to_owned(),
+            auto_on_clip: false,
+            ..AiSettings::default()
+        },
+        ..Default::default()
+    };
+    config
+        .ai
+        .extra
+        .insert("future_flag".to_owned(), serde_json::json!({"a": 1}));
+    vault.config_write(&config).unwrap();
+    let read = vault.config_read().unwrap().unwrap();
+    assert_eq!(read.ai.provider, "ollama");
+    assert_eq!(read.ai.ollama_host, "http://127.0.0.1:11434");
+    assert_eq!(read.ai.ollama_model, "qwen2.5:3b");
+    assert!(!read.ai.auto_on_clip);
+    assert_eq!(
+        read.ai.extra.get("future_flag"),
+        Some(&serde_json::json!({"a": 1}))
+    );
+}

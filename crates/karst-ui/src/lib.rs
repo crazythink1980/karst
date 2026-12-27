@@ -25,8 +25,8 @@ pub mod state;
 pub mod widgets;
 
 pub use backend::{
-    Annotations, Backend, BackendEvent, ChangeKind, ClipperControl, ClipperStatus, Intent,
-    NoteStore, UiError,
+    AiConfigView, AiControl, AiMode, Annotations, Backend, BackendEvent, ChangeKind,
+    ClipperControl, ClipperStatus, Intent, NoteStore, UiError,
 };
 pub use icons::{Icon, icon_button, paint_icon};
 pub use karst_core::NotebookInfo;

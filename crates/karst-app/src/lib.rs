@@ -14,6 +14,7 @@
 //! 不依赖 `egui`/`winit`/`eframe`；不依赖 `clipper`/`ai`/`sync`（M3+）。
 //! `main.rs` 只调用 [`run`]，把错误打印到 stderr 并以退出码 1 结束。
 
+mod ai_provider;
 pub mod app;
 pub mod args;
 mod backend;

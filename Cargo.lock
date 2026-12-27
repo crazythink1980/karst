@@ -1541,6 +1541,7 @@ dependencies = [
  "karst-shell",
  "karst-ui",
  "karst-vault",
+ "reqwest",
  "tokio",
  "tracing",
  "tracing-subscriber",

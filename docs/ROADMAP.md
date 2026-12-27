@@ -28,7 +28,7 @@
 
 **M3b（图片 + 附件）已完成（2026-12-24）**：`BlockKind::Image { url, alt }` 与行内 `InlineRunKind::Image`/`InlineImage`、内容寻址 `store_attachment`（SHA-256）、本地 PNG/JPEG 纹理渲染、缺失/远程占位、拖放与剪贴板图片粘贴均已落地；剪贴板使用 egui-winit 的 `Event::PasteImage`，Linux Wayland 拖放由 `karst-shell` 原生 `wl_data_device` 桥接补齐；基准对比见 `BENCH-BASELINE.md`。
 
-当前门禁：**859 个测试全绿**；`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --all-targets -- -D warnings`、基准可运行。系统基线：见 `docs/BENCH-BASELINE.md`。
+当前门禁：**872 个测试全绿**；`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --all-targets -- -D warnings`、基准可运行。系统基线：见 `docs/BENCH-BASELINE.md`。
 
 **优先级调整说明**：原设计把剪藏桥放在 M3、AI 放在 M4；考虑到 Markdown 扩展结构刚刚闭环且编辑器是当前核心使用路径，新计划先完成 Markdown/编辑体验（M3a/M3b–M5），再进入 UI 产品闭环、剪藏桥、AI、平台与同步（M5.5、M6–M9）。**当前 UI 缺少新建/删除/重命名笔记、标签编辑、属性/设置等基本产品能力，因此 UI 补全（M5.5）必须先于剪藏桥。**
 
@@ -46,7 +46,7 @@
 | **M5.5b** ✅ 已完成 | UI 补全与设计收口 | 设置页扩展、帮助/快捷键说明、保存状态指示、上下文菜单视觉、空/错误/加载态打磨、手工验收清单 | M5.5a |
 | **M6** ✅ 已完成 | 剪藏桥 | hyper 本地 HTTP 服务、端口协商、token、Joplin 剪藏子集、确定性 HTML 清洗；M6b：ClipSinkImpl/writer CreateNoteFromClip/ReplaceNoteFromClip、journal 409、config.json（0600）、App 自动启停、ClipperControl/设置页、ClipImported、notify 去重与 tracing；M6c：reqwest 图片本地化到 `attachments/` | M5.5；`Backend` API 分组；依赖边界确认 |
 | **M7a** ✅ 已完成 | AI 确认层基础设施 | MockProvider/提案校验、克隆文档试算、diff 卡片、接受/拒绝、journal/撤销/自动保存（无模型依赖） | `karst-core` 提案类型、M5.5 UI |
-| **M7b** ⏳ 待确认 | AI 模型适配 + 剪藏排版建议 | ONNX/Candle/Ollama/远程（M7-1/4/6 待确认）、prompt/schema、超时/取消/降级、`<!-- karst:ai -->` 标记 | M7a |
+| **M7b** 🔶 部分完成 | AI 模型适配 + 剪藏排版建议 | 已完成：prompt/严格 JSON schema、Ollama/远程/Mock、设置页、剪藏自动建议（不自动应用）、非当前笔记提案暂存；**待依赖确认：本地 ONNX/Candle 运行时**；`<!-- karst:ai -->` 标记/右侧面板未实现 | M7a |
 | **M8** | 平台收口 | Wayland 销毁重建/token、托盘、Windows、无托盘环境 | 先做托盘依赖探测；渲染回退已在 M3 前置完成 |
 | **M9** | 同步 | git2 提交/时间线/确认式合并 | M7 的确认式写入模式 |
 
@@ -259,7 +259,7 @@
 
 > **M7a 已完成（2026-12-27）**：`karst-ai` 仅依赖 `karst-core`，实现 `AiProvider`/`MockProvider`/`validate_proposal`；`EditorView::validate_batch` 克隆试算；`karst-ui` 实现 `ModalKind::AiProposal` diff 卡片、接受/拒绝、过期/非法提案零改动、journal/自动保存/撤销；`karst-app` 通过 `Intent::RequestAiProposal` + `BackendEvent::AiProposalReady/AiProposalUnavailable` 接 MockProvider；命令面板新增“AI 排版建议”。详见 [M7a-REPORT-2026-12-27.md](M7a-REPORT-2026-12-27.md)。全量 **859** 测试通过。
 >
-> **M7b 待确认**：M7-1（模型运行时：本地 ONNX/Candle 优先，Ollama 探测，远程 opt-in）、M7-4（真实异步生成时机/超时/取消）、M7-6（结构化 prompt/schema 约束）待用户确认；M7-5 不内置下载器、M7-7 配置模型时自动生成不自动应用、M7-8 仅当前笔记上下文按此前建议执行。
+> **M7b 部分完成（2026-12-27）**：已实现 `karst-ai` 剪藏排版 prompt（当前笔记 ≤120 块、每块 ≤2000 字符、明确不可信内容）与严格 JSON 白名单解析（`set_meta`/`set_block_kind`/`replace_text`/`delete_block`/`split_block`，删除需摘要含“删除”、不可删唯一块、split 必须中间偏移）；`karst-vault` `AiSettings` 扩展；`karst-ui` `AiMode`/`AiConfigView`/`AiControl`、设置页 AI 卡片、剪藏 `ClipImported` 自动请求（`auto: true`，不自动应用）、非当前笔记提案暂存并在打开时展示；`karst-app` `ai_provider` 实现 Ollama `/api/tags` 500ms 探测 + `/api/chat`、OpenAI 兼容远程 `/chat/completions`（Bearer）、30s 超时与错误脱敏；全量 **872** 测试通过。**本地 ONNX/Candle 运行时未实现**：`ort`/`candle-*`/`tokenizers` 未离线缓存且需新增依赖确认；真实 Ollama/远程服务需用户环境手工验收；`<!-- karst:ai -->` 标记与右侧面板未实现。详见 [M7b-REPORT-2026-12-27.md](M7b-REPORT-2026-12-27.md)。
 
 **范围**：
 

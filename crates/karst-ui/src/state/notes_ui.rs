@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use egui::Context;
 
-use crate::backend::Backend;
+use crate::backend::{AiMode, Backend};
 use crate::design::{DesignTokens, Theme};
 use crate::icons::Icon;
 use crate::widgets;
@@ -325,8 +325,13 @@ pub(crate) fn render_settings(ctx: &Context, backend: &Arc<dyn Backend>, state: 
     let mut apply_clipper_port = false;
     let mut regenerate_clipper_token = false;
     let mut copy_clipper_token = false;
+    let mut save_ai_config = false;
 
     let clipper_status = backend.clipper_status();
+    if !state.ai_config_loaded {
+        state.ai_config = backend.ai_config().unwrap_or_default();
+        state.ai_config_loaded = true;
+    }
     if !state.clipper_token_loaded {
         state.clipper_token = backend.clipper_token().unwrap_or_default();
         state.clipper_token_loaded = true;
@@ -702,15 +707,129 @@ pub(crate) fn render_settings(ctx: &Context, backend: &Arc<dyn Backend>, state: 
                                                     ui,
                                                     &tokens,
                                                     "AI 排版建议",
-                                                    Some("M7 即将支持"),
+                                                    Some("M7b"),
                                                     |ui| {
+                                                        settings_field(ui, &tokens, "提供方", |ui| {
+                                                            widgets::form_value(ui, |ui| {
+                                                                ui.horizontal(|ui| {
+                                                                    for (mode, label) in [
+                                                                        (AiMode::Off, "关闭"),
+                                                                        (AiMode::Ollama, "Ollama"),
+                                                                        (AiMode::Remote, "远程"),
+                                                                    ] {
+                                                                        if theme_segment(
+                                                                            ui,
+                                                                            &tokens,
+                                                                            label,
+                                                                            state.ai_config.mode == mode,
+                                                                        )
+                                                                        .clicked()
+                                                                        {
+                                                                            state.ai_config.mode = mode;
+                                                                        }
+                                                                    }
+                                                                });
+                                                            });
+                                                        });
+                                                        match state.ai_config.mode {
+                                                            AiMode::Off => {
+                                                                ui.label(
+                                                                    egui::RichText::new(
+                                                                        "未启用 AI 排版建议；剪藏与编辑不受影响。",
+                                                                    )
+                                                                    .size(12.0)
+                                                                    .color(tokens.colors.text_tertiary),
+                                                                );
+                                                            }
+                                                            AiMode::Ollama => {
+                                                                settings_field(ui, &tokens, "服务地址", |ui| {
+                                                                    ui.add(
+                                                                        egui::TextEdit::singleline(
+                                                                            &mut state.ai_config.ollama_host,
+                                                                        )
+                                                                        .id(egui::Id::unique("karst_ai_ollama_host"))
+                                                                        .hint_text("http://127.0.0.1:11434")
+                                                                        .desired_width(f32::INFINITY),
+                                                                    );
+                                                                });
+                                                                settings_field(ui, &tokens, "模型", |ui| {
+                                                                    ui.add(
+                                                                        egui::TextEdit::singleline(
+                                                                            &mut state.ai_config.ollama_model,
+                                                                        )
+                                                                        .id(egui::Id::unique("karst_ai_ollama_model"))
+                                                                        .hint_text("例如 qwen2.5:3b（留空自动选第一个）")
+                                                                        .desired_width(f32::INFINITY),
+                                                                    );
+                                                                });
+                                                            }
+                                                            AiMode::Remote => {
+                                                                ui.label(
+                                                                    egui::RichText::new(
+                                                                        "远程模式会把当前剪藏笔记内容发送到所配置服务；仅在你明确信任该服务时启用。",
+                                                                    )
+                                                                    .size(12.0)
+                                                                    .color(tokens.colors.warning),
+                                                                );
+                                                                settings_field(ui, &tokens, "Base URL", |ui| {
+                                                                    ui.add(
+                                                                        egui::TextEdit::singleline(
+                                                                            &mut state.ai_config.remote_base_url,
+                                                                        )
+                                                                        .id(egui::Id::unique("karst_ai_remote_base"))
+                                                                        .hint_text("https://api.openai.com/v1")
+                                                                        .desired_width(f32::INFINITY),
+                                                                    );
+                                                                });
+                                                                settings_field(ui, &tokens, "模型", |ui| {
+                                                                    ui.add(
+                                                                        egui::TextEdit::singleline(
+                                                                            &mut state.ai_config.remote_model,
+                                                                        )
+                                                                        .id(egui::Id::unique("karst_ai_remote_model"))
+                                                                        .hint_text("例如 gpt-4o-mini")
+                                                                        .desired_width(f32::INFINITY),
+                                                                    );
+                                                                });
+                                                                settings_field(ui, &tokens, "API Key", |ui| {
+                                                                    ui.add(
+                                                                        egui::TextEdit::singleline(
+                                                                            &mut state.ai_config.remote_api_key,
+                                                                        )
+                                                                        .id(egui::Id::unique("karst_ai_remote_key"))
+                                                                        .password(true)
+                                                                        .hint_text("Bearer API Key（保存在 0600 config.json）")
+                                                                        .desired_width(f32::INFINITY),
+                                                                    );
+                                                                });
+                                                            }
+                                                        }
+                                                        settings_field(ui, &tokens, "自动建议", |ui| {
+                                                            widgets::form_value(ui, |ui| {
+                                                                ui.checkbox(
+                                                                    &mut state.ai_config.auto_on_clip,
+                                                                    "剪藏后自动生成排版建议（不自动应用）",
+                                                                );
+                                                            });
+                                                        });
                                                         ui.label(
                                                             egui::RichText::new(
-                                                                "剪藏内容的标题/标签建议、段落与表格/代码块规范化将在 M7 提供；AI 来源与隐私说明届时开放配置。",
+                                                                "本地 ONNX/Candle 模型运行时待依赖确认；当前支持 Ollama 与 OpenAI 兼容远程 API。",
                                                             )
                                                             .size(12.0)
                                                             .color(tokens.colors.text_tertiary),
                                                         );
+                                                        ui.add_space(6.0);
+                                                        if widgets::button(
+                                                            ui,
+                                                            &tokens,
+                                                            "保存 AI 设置",
+                                                            widgets::ButtonVariant::Secondary,
+                                                        )
+                                                        .clicked()
+                                                        {
+                                                            save_ai_config = true;
+                                                        }
                                                     },
                                                 );
                                             }
@@ -834,6 +953,12 @@ pub(crate) fn render_settings(ctx: &Context, backend: &Arc<dyn Backend>, state: 
                     state.push_toast(format!("复制 Token 失败：{e}"), super::ToastLevel::Error)
                 }
             }
+        }
+    }
+    if save_ai_config {
+        match backend.set_ai_config(&state.ai_config) {
+            Ok(()) => state.push_toast("AI 设置已保存", super::ToastLevel::Info),
+            Err(e) => state.error_message = Some(format!("保存 AI 设置失败：{e}")),
         }
     }
     if open_help {

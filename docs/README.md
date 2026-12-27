@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | [DESIGN.md](DESIGN.md) | 架构主文档：crate 边界、数据模型、命令模型、持久化、索引、线程/窗口设计 | 架构或契约变更时 |
 | [UOS-ACCEPTANCE.md](UOS-ACCEPTANCE.md) | UOS/信创实机验收清单：渲染/字体/CPU、剪藏扩展、图片本地化、reqwest/aws-lc 构建等 | 发布前/目标环境验证时 |
+| [M7b-REPORT-2026-12-27.md](M7b-REPORT-2026-12-27.md) | M7b AI 模型适配报告：prompt/严格 schema、Ollama/远程/Mock、设置页、剪藏自动建议与暂存展示、本地运行时待确认 | 每次大阶段结束后 |
 | [M7a-REPORT-2026-12-27.md](M7a-REPORT-2026-12-27.md) | M7a AI 确认层报告：MockProvider/提案校验、克隆文档试算、diff 卡片、接受/拒绝/撤销/journal/自动保存 | 每次大阶段结束后 |
 | [M6d-REPORT-2026-12-27.md](M6d-REPORT-2026-12-27.md) | M6d 评审跟进与修复报告：/auth 安全边界与 ClipAuthRequest 预留、截图 image_data_url 入库、10 MiB 请求体、图片块解析、HTML 表格转换 | 每次大阶段结束后 |
 | [M6c-REPORT-2026-12-27.md](M6c-REPORT-2026-12-27.md) | M6c 剪藏图片本地化报告：reqwest+rustls 下载、HTML 图片提取改写、SSRF/限额、附件入库与验证 | 每次大阶段结束后 |
@@ -35,13 +36,13 @@
 | [archive/M2-FINAL-REPORT.md](archive/M2-FINAL-REPORT.md) | M2 最终报告（Phase A+B+C 与手工反馈修复） |
 | [archive/M2.5-REPORT.md](archive/M2.5-REPORT.md) | M2.5 设计系统、行内揭示、快捷键与 UI 重构报告 |
 
-历史报告中的测试数量、文件路径和结论只代表当时状态；例如 M2 报告中的 397–543 个测试已不代表当前门禁（当前为 859 个）。
+历史报告中的测试数量、文件路径和结论只代表当时状态；例如 M2 报告中的 397–543 个测试已不代表当前门禁（当前为 872 个）。
 
 ## 当前基线（2026-12-25 复审）
 
 - 已实现产品 crate（9）：`karst-core`、`karst-markdown`、`karst-editor`、`karst-editor-egui`、`karst-vault`、`karst-index`、`karst-ui`、`karst-shell`、`karst-app`；另有基准工具 crate `karst-bench`。
-- 空壳（1）：`karst-sync`；`karst-clipper` 已完成 M6a/M6b/M6c/M6d；`karst-ai` 已完成 M7a（确认层 + MockProvider，无模型）。
-- 测试：859 个全绿；`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --all-targets -- -D warnings` 通过；Git 基线 + `scripts/ci.sh`/GitHub Actions 已建立。
+- 空壳（1）：`karst-sync`；`karst-clipper` 已完成 M6a/M6b/M6c/M6d；`karst-ai` 已完成 M7a/M7b（确认层 + MockProvider + 提示词/严格 schema + Ollama/远程适配；本地 ONNX/Candle 运行时待依赖确认）。
+- 测试：872 个全绿；`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --all-targets -- -D warnings` 通过；Git 基线 + `scripts/ci.sh`/GitHub Actions 已建立。
 - 工程收敛已完成：Markdown crate 抽取、单写线程与异步保存/打开、缓冲 journal、视口懒布局与 O(log n) 查询、测试与生产代码分离、超大模块目录化、Markdown 扩展结构闭环、`karst-app` 模块拆分、UOS/Deepin glow 默认 + display_handle 注入、性能基准基线。
 - M3a 已完成：任务列表（`checked`、checkbox 交互、`SetListItemChecked`）与 Callout（5 种核心类型）。
 - M3b 已完成：独立图片块与行内图片 run、内容寻址附件（SHA-256）、本地 PNG/JPEG 纹理渲染与缺失/远程占位、拖放与剪贴板图片粘贴（剪贴板走 egui-winit `Event::PasteImage`；Wayland 拖放由 `karst-shell` 原生桥接补齐）；行内图片当前渲染 alt 文本 + 灰色揭示（行内位图绘制留待后续）。
