@@ -39,6 +39,23 @@ impl Converter {
                     self.push_text(&html[text_start..i]);
                 }
                 if let Some((end, inner)) = parse_tag(html, i) {
+                    if self.skip.is_none()
+                        && self.pre_depth == 0
+                        && self.list_stack.is_empty()
+                        && let Some((tag, closing, attrs)) = split_tag(inner)
+                        && tag == "table"
+                        && !closing
+                        && !attrs.trim_end().ends_with('/')
+                        && let Some(table_end) = find_matching_table_end(html, end + 1)
+                        && let Some(markdown) = convert_table_html(&html[i..=table_end])
+                    {
+                        self.block_break();
+                        self.out.push_str(&markdown);
+                        self.block_break();
+                        i = table_end + 1;
+                        text_start = i;
+                        continue;
+                    }
                     self.handle_tag(inner);
                     i = end + 1;
                 } else {
@@ -304,6 +321,225 @@ impl Converter {
             }
         }
     }
+}
+
+fn split_tag(inner: &str) -> Option<(String, bool, &str)> {
+    let inner = inner.trim();
+    if inner.is_empty() || inner.starts_with('!') || inner.starts_with('?') {
+        return None;
+    }
+    let closing = inner.starts_with('/');
+    let body = inner.trim_start_matches('/').trim_start();
+    let mut parts = body.splitn(2, char::is_whitespace);
+    let raw_name = parts.next()?;
+    let tag = raw_name.trim_end_matches('/').to_ascii_lowercase();
+    if tag.is_empty() {
+        return None;
+    }
+    let attrs = parts.next().unwrap_or("");
+    Some((tag, closing, attrs))
+}
+
+fn find_matching_table_end(html: &str, from: usize) -> Option<usize> {
+    let mut depth = 1usize;
+    let mut i = from;
+    while let Some(rel) = html[i..].find('<') {
+        let start = i + rel;
+        let Some((end, inner)) = parse_tag(html, start) else {
+            i = start + 1;
+            continue;
+        };
+        if let Some((tag, closing, _)) = split_tag(inner)
+            && tag == "table"
+        {
+            if closing {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(end);
+                }
+            } else {
+                depth += 1;
+            }
+        }
+        i = end + 1;
+    }
+    None
+}
+
+fn convert_table_html(table_html: &str) -> Option<String> {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut current_row: Option<Vec<String>> = None;
+    let mut cell_start: Option<usize> = None;
+    let mut cell_colspan = 1usize;
+    let mut cell_nested_tables = 0usize;
+    let mut caption: Option<String> = None;
+    let mut caption_start: Option<usize> = None;
+    let mut pos = 0usize;
+
+    let finish_cell = |current_row: &mut Option<Vec<String>>,
+                       html: &str,
+                       start: usize,
+                       end: usize,
+                       colspan: usize| {
+        let content = convert_cell_html(&html[start..end]);
+        let row = current_row.get_or_insert_with(Vec::new);
+        row.push(content);
+        for _ in 1..colspan {
+            row.push(String::new());
+        }
+    };
+
+    while let Some(rel) = table_html[pos..].find('<') {
+        let tag_start = pos + rel;
+        let Some((tag_end, inner)) = parse_tag(table_html, tag_start) else {
+            break;
+        };
+        let Some((name, closing, attrs)) = split_tag(inner) else {
+            pos = tag_end + 1;
+            continue;
+        };
+        if let Some(start) = caption_start {
+            if closing && name == "caption" {
+                let text = convert_cell_html(&table_html[start..tag_start]);
+                if !text.is_empty() {
+                    caption = Some(text);
+                }
+                caption_start = None;
+            }
+            pos = tag_end + 1;
+            continue;
+        }
+        if let Some(start) = cell_start {
+            if name == "table" {
+                if closing {
+                    cell_nested_tables = cell_nested_tables.saturating_sub(1);
+                } else {
+                    cell_nested_tables += 1;
+                }
+                pos = tag_end + 1;
+                continue;
+            }
+            if cell_nested_tables == 0 && closing && (name == "td" || name == "th") {
+                finish_cell(&mut current_row, table_html, start, tag_start, cell_colspan);
+                cell_start = None;
+                cell_colspan = 1;
+            } else if cell_nested_tables == 0 && closing && name == "tr" {
+                finish_cell(&mut current_row, table_html, start, tag_start, cell_colspan);
+                cell_start = None;
+                cell_colspan = 1;
+                if let Some(row) = current_row.take()
+                    && !row.is_empty()
+                {
+                    rows.push(row);
+                }
+            }
+            pos = tag_end + 1;
+            continue;
+        }
+        match (name.as_str(), closing) {
+            ("caption", false) => caption_start = Some(tag_end + 1),
+            ("tr", false) => {
+                if let Some(row) = current_row.take()
+                    && !row.is_empty()
+                {
+                    rows.push(row);
+                }
+                current_row = Some(Vec::new());
+            }
+            ("tr", true) => {
+                if let Some(row) = current_row.take()
+                    && !row.is_empty()
+                {
+                    rows.push(row);
+                }
+            }
+            ("td" | "th", false) => {
+                if current_row.is_none() {
+                    current_row = Some(Vec::new());
+                }
+                cell_start = Some(tag_end + 1);
+                cell_colspan = parse_colspan(attrs);
+                cell_nested_tables = 0;
+            }
+            _ => {}
+        }
+        pos = tag_end + 1;
+    }
+
+    if let Some(start) = cell_start {
+        finish_cell(
+            &mut current_row,
+            table_html,
+            start,
+            table_html.len(),
+            cell_colspan,
+        );
+    }
+    if let Some(row) = current_row.take()
+        && !row.is_empty()
+    {
+        rows.push(row);
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    let max_cols = rows.iter().map(Vec::len).max().unwrap_or(0);
+    if max_cols == 0 {
+        return None;
+    }
+    let mut out = String::new();
+    if let Some(caption) = caption {
+        out.push_str(&caption.replace("\\|", "|"));
+        out.push_str("\n\n");
+    }
+    write_table_row(&mut out, &rows[0], max_cols);
+    out.push('|');
+    for _ in 0..max_cols {
+        out.push_str(" --- |");
+    }
+    out.push('\n');
+    for row in rows.iter().skip(1) {
+        write_table_row(&mut out, row, max_cols);
+    }
+    while out.ends_with('\n') {
+        out.pop();
+    }
+    Some(out)
+}
+
+fn write_table_row(out: &mut String, row: &[String], max_cols: usize) {
+    out.push('|');
+    for col in 0..max_cols {
+        out.push(' ');
+        if let Some(cell) = row.get(col) {
+            out.push_str(cell);
+        }
+        out.push_str(" |");
+    }
+    out.push('\n');
+}
+
+fn parse_colspan(attrs: &str) -> usize {
+    attr_value(attrs, "colspan")
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .unwrap_or(1)
+        .clamp(1, 20)
+}
+
+fn convert_cell_html(inner: &str) -> String {
+    let markdown = html_to_markdown(inner);
+    let mut flattened = String::new();
+    for line in markdown.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if !flattened.is_empty() {
+            flattened.push(' ');
+        }
+        flattened.push_str(line);
+    }
+    flattened.replace('|', "\\|")
 }
 
 fn is_hidden_element(attrs: &str) -> bool {
@@ -666,5 +902,46 @@ script:alert(2)">obfuscated</a><a href="data:text/html,<script>x</script>">data-
             !md.contains("`fn main() {}`"),
             "pre 内 code 不应再包裹反引号: md={md}"
         );
+    }
+
+    #[test]
+    fn converts_html_table_to_markdown_table() {
+        let html = r#"<table><thead><tr><th>名称</th><th>值</th></tr></thead><tbody><tr><td>A</td><td>1</td></tr><tr><td>B</td><td>2</td></tr></tbody></table>"#;
+        let md = html_to_markdown(html);
+        assert!(md.contains("| 名称 | 值 |"), "md={md}");
+        assert!(md.contains("| --- | --- |"), "md={md}");
+        assert!(md.contains("| A | 1 |"), "md={md}");
+        assert!(md.contains("| B | 2 |"), "md={md}");
+        let blocks = crate::parse_fragment(&md);
+        assert_eq!(blocks.len(), 1, "blocks={blocks:?}");
+        assert_eq!(blocks[0].kind, karst_core::BlockKind::Table);
+    }
+
+    #[test]
+    fn table_cells_support_inline_markdown_and_escape_pipes() {
+        let html = r#"<table><tr><th>H</th></tr><tr><td><strong>bold</strong> <a href="https://example.com">link</a></td></tr><tr><td>a | b</td></tr></table>"#;
+        let md = html_to_markdown(html);
+        assert!(
+            md.contains("| **bold** [link](https://example.com) |"),
+            "md={md}"
+        );
+        assert!(md.contains("| a \\| b |"), "md={md}");
+    }
+
+    #[test]
+    fn table_with_caption_colspan_and_br() {
+        let html = r#"<table><caption>说明</caption><tr><th>列一</th><th>列二</th></tr><tr><td colspan="2">跨列<br>换行</td></tr></table>"#;
+        let md = html_to_markdown(html);
+        assert!(md.contains("说明\n\n| 列一 | 列二 |"), "md={md}");
+        assert!(md.contains("| --- | --- |"), "md={md}");
+        assert!(md.contains("| 跨列 换行 |  |"), "md={md}");
+    }
+
+    #[test]
+    fn table_with_paragraphs_and_nested_formatting_flattens_cells() {
+        let html =
+            r#"<table><tr><td><p>第一段</p><p>第二段</p></td><td><code>x</code></td></tr></table>"#;
+        let md = html_to_markdown(html);
+        assert!(md.contains("| 第一段 第二段 | `x` |"), "md={md}");
     }
 }

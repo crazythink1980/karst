@@ -369,7 +369,7 @@ pub enum CalloutKind { Note, Tip, Warning, Important, Caution }
 - Markdown 源粘贴：已实现（解析为块，单批次）。
 - 复制为 Markdown：已实现（选区源文）。
 - 图片粘贴：M3。
-- HTML 粘贴 → Markdown：M4 核心已实现——`karst-markdown::html_to_markdown` 保守转换常见富文本标签（标题/段落/粗体/斜体/代码/链接/图片/列表/引用/分隔线/换行；未知标签剥离标签保留文本，`script`/`style` 内容丢弃）；`karst-ui` 在粘贴事件时读取系统 `text/html` 剪贴板并替换 `Event::Paste` 文本，读取失败或转换结果为空时保留纯文本。
+- HTML 粘贴 → Markdown：M4 核心已实现——`karst-markdown::html_to_markdown` 保守转换常见富文本标签（标题/段落/粗体/斜体/代码/链接/图片/列表/引用/分隔线/换行/顶层表格（M6d：首行表头 + `| --- |`，支持 `<caption>`、`colspan`、单元格内 `<br>`/`<p>` 折叠与 `|` 转义）；未知标签剥离标签保留文本，`script`/`style` 内容丢弃）；`karst-ui` 在粘贴事件时读取系统 `text/html` 剪贴板并替换 `Event::Paste` 文本，读取失败或转换结果为空时保留纯文本。
 
 ### 6.5 拖放
 
