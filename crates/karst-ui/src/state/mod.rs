@@ -27,6 +27,7 @@ mod notes_ui;
 mod palette;
 mod persistence;
 mod render;
+mod search_query;
 mod shortcuts;
 mod sidebar;
 mod wikilink;
@@ -160,6 +161,12 @@ pub struct UiState {
     pub search_deadline: Option<Instant>,
     /// 搜索框本帧是否持有焦点（IME 允许状态需要，见 render 末尾）
     pub search_focused: bool,
+    /// 搜索 `@`/`#` 自动补全当前选中项。
+    pub(crate) search_suggestion_selected: usize,
+    /// 用户按 Esc 关闭本次补全弹窗；查询再次变化时重置。
+    pub(crate) search_completion_dismissed: bool,
+    /// 上一帧补全弹窗是否可见（用于首次出现时请求一次重绘）。
+    pub(crate) search_completion_visible: bool,
     /// 顶栏主题按钮矩形（测试定位用）
     theme_button_rect: Option<egui::Rect>,
     /// 搜索框矩形（逻辑像素，供 IME 候选窗定位）

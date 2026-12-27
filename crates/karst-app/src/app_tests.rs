@@ -499,6 +499,7 @@ fn submit_search_returns_results_via_poll_events() {
     app.submit(Intent::Search {
         query: "unique".to_owned(),
         request_id: 42,
+        allowed_note_ids: None,
     });
 
     // 等 tokio 任务完成（阻塞在 runtime handle 上）
@@ -2234,4 +2235,72 @@ fn clip_auto_ai_degrades_cleanly_for_off_auto_off_and_ollama_down() {
         )),
         "应发出 Ollama 不可用事件: {events:?}"
     );
+}
+
+#[test]
+fn submit_filtered_search_returns_only_allowed_note_ids() {
+    let (_tmp, app) = setup();
+    let id_a = NoteId::parse(ID_A).unwrap();
+    let id_b = NoteId::parse("11111111111111111111111111111111").unwrap();
+    for (id, title) in [(&id_a, "filter-a"), (&id_b, "filter-b")] {
+        let mut fm = note_meta(id.as_str(), title, "2026-12-19T15:00:00Z");
+        fm.id = id.clone();
+        let path = app.vault().note_path(&fm.id);
+        app.vault()
+            .write_note(
+                &path,
+                &fm,
+                &[Block {
+                    id: BlockId(0),
+                    kind: BlockKind::Paragraph,
+                    text: "shared keyword".to_owned(),
+                }],
+            )
+            .unwrap();
+        app.update_note_index(&path).unwrap();
+    }
+
+    app.submit(Intent::Search {
+        query: "shared".to_owned(),
+        request_id: 7,
+        allowed_note_ids: Some(vec![id_b.clone()]),
+    });
+    app.rt_handle.block_on(async {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    });
+    let events = app.poll_events();
+    let hits = events
+        .iter()
+        .find_map(|event| match event {
+            BackendEvent::SearchResults {
+                request_id: 7,
+                result,
+            } => Some(result.clone().expect("搜索应成功")),
+            _ => None,
+        })
+        .expect("应收到 SearchResults");
+    assert_eq!(hits.len(), 1, "只应返回白名单内的笔记: {hits:?}");
+    assert_eq!(hits[0].note_id, id_b);
+
+    // 空白名单直接返回空结果
+    app.submit(Intent::Search {
+        query: "shared".to_owned(),
+        request_id: 8,
+        allowed_note_ids: Some(Vec::new()),
+    });
+    app.rt_handle.block_on(async {
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    });
+    let events = app.poll_events();
+    let hits = events
+        .iter()
+        .find_map(|event| match event {
+            BackendEvent::SearchResults {
+                request_id: 8,
+                result,
+            } => Some(result.clone().expect("搜索应成功")),
+            _ => None,
+        })
+        .expect("应收到 SearchResults");
+    assert!(hits.is_empty());
 }

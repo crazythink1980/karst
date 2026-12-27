@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use karst_core::{NoteId, SearchHit};
+use rusqlite::types::Value;
 
 use crate::db::IndexDb;
 use crate::error::IndexError;
@@ -29,23 +30,53 @@ pub fn escape_like(query: &str) -> String {
 impl IndexDb {
     /// 搜索笔记：FTS5 优先；短查询（<3 chars）或 FTS5 不可用时走 LIKE。
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>, IndexError> {
+        self.search_with_filter(query, limit, None)
+    }
+
+    /// 搜索笔记，可选按 note_id 白名单先过滤再取前 `limit` 条（用于 `@笔记本` / `#标签` 过滤）。
+    pub fn search_with_filter(
+        &self,
+        query: &str,
+        limit: usize,
+        allowed_note_ids: Option<&[NoteId]>,
+    ) -> Result<Vec<SearchHit>, IndexError> {
         if query.trim().is_empty() || limit == 0 {
             return Ok(Vec::new());
         }
+        let allowed: Option<Vec<String>> = match allowed_note_ids {
+            Some(ids) => {
+                if ids.is_empty() {
+                    return Ok(Vec::new());
+                }
+                Some(ids.iter().map(|id| id.as_str().to_owned()).collect())
+            }
+            None => None,
+        };
 
         let use_like = should_use_like(self.capabilities(), query);
         let rows: Vec<(String, String, String, f32)> = if use_like {
             let pattern = format!("%{}%", escape_like(query));
-            let mut stmt = self.conn.prepare(
+            let mut values: Vec<Value> = vec![Value::Text(pattern)];
+            let mut sql = String::from(
                 "SELECT note_id, path, title, 0.0 AS score
                    FROM notes
-                  WHERE title LIKE ?1 ESCAPE '\\'
-                     OR note_id IN (
-                          SELECT note_id FROM blocks WHERE text LIKE ?1 ESCAPE '\\'
-                     )
-                  LIMIT ?2",
-            )?;
-            let mapped = stmt.query_map(rusqlite::params![pattern, limit as i64], |row| {
+                  WHERE (title LIKE ?1 ESCAPE '\\'
+                         OR note_id IN (
+                              SELECT note_id FROM blocks WHERE text LIKE ?1 ESCAPE '\\'
+                         ))",
+            );
+            if let Some(ids) = &allowed {
+                sql.push_str(&format!(
+                    " AND note_id IN ({})",
+                    id_placeholders(ids.len(), 2)
+                ));
+                values.extend(ids.iter().cloned().map(Value::Text));
+            }
+            let limit_index = values.len() + 1;
+            sql.push_str(&format!(" LIMIT ?{limit_index}"));
+            values.push(Value::Integer(limit as i64));
+            let mut stmt = self.conn.prepare(&sql)?;
+            let mapped = stmt.query_map(rusqlite::params_from_iter(values.iter()), |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
@@ -60,24 +91,36 @@ impl IndexDb {
             out
         } else {
             let fts_query = escape_fts_query(query);
-            let mut stmt = self.conn.prepare(
-                "SELECT rowid, bm25(notes_fts) AS score
+            let mut values: Vec<Value> = vec![Value::Text(fts_query)];
+            let mut sql = String::from(
+                "SELECT notes.rowid, bm25(notes_fts) AS score, notes.note_id, notes.path, notes.title
                    FROM notes_fts
-                  WHERE notes_fts MATCH ?1
-                  ORDER BY score ASC
-                  LIMIT ?2",
-            )?;
-            let mapped = stmt.query_map(rusqlite::params![fts_query, limit as i64], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, f64>(1)? as f32))
+                   JOIN notes ON notes.rowid = notes_fts.rowid
+                  WHERE notes_fts MATCH ?1",
+            );
+            if let Some(ids) = &allowed {
+                sql.push_str(&format!(
+                    " AND notes.note_id IN ({})",
+                    id_placeholders(ids.len(), 2)
+                ));
+                values.extend(ids.iter().cloned().map(Value::Text));
+            }
+            let limit_index = values.len() + 1;
+            sql.push_str(&format!(" ORDER BY score ASC LIMIT ?{limit_index}"));
+            values.push(Value::Integer(limit as i64));
+            let mut stmt = self.conn.prepare(&sql)?;
+            let mapped = stmt.query_map(rusqlite::params_from_iter(values.iter()), |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, f64>(1)? as f32,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
             })?;
             let mut out = Vec::new();
             for row in mapped {
-                let (rowid, score) = row?;
-                let (note_id, path, title): (String, String, String) = self.conn.query_row(
-                    "SELECT note_id, path, title FROM notes WHERE rowid = ?1",
-                    [rowid],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                )?;
+                let (_rowid, score, note_id, path, title) = row?;
                 out.push((note_id, path, title, score));
             }
             out
@@ -134,6 +177,13 @@ impl IndexDb {
         }
         Ok(bodies)
     }
+}
+
+fn id_placeholders(count: usize, first_index: usize) -> String {
+    (0..count)
+        .map(|i| format!("?{}", first_index + i))
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// 从拼接正文中按字符截取命中片段（前后各约 50 字符）。

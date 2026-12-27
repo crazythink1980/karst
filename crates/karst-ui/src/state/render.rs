@@ -10,6 +10,7 @@ use crate::widgets;
 
 use super::format::truncate_to_width;
 use super::persistence::{record_journal_batches, save_current_note};
+use super::search_query::SearchQuery;
 use super::shortcuts::handle_shortcuts;
 use super::sidebar::render_sidebar;
 use super::{ModalKind, SaveState, ToastLevel, UiState};
@@ -46,19 +47,31 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
         && Instant::now() >= deadline
     {
         state.search_deadline = None;
-        if state.search_query.is_empty() {
+        let parsed = SearchQuery::parse(&state.search_query);
+        if parsed.is_empty() {
             state.search_results = None;
             state.pending_search_request_id = None;
+        } else if parsed.keywords.is_empty() {
+            // 只有 @笔记本 / #标签：直接按笔记元数据过滤，不请求全文索引。
+            state.pending_search_request_id = None;
+            state.search_results = Some(state.filtered_search_hits(&parsed));
         } else {
-            let request_id = state.next_search_request_id;
-            state.next_search_request_id = state.next_search_request_id.wrapping_add(1);
-            state.pending_search_request_id = Some(request_id);
-            let intent = Intent::Search {
-                query: state.search_query.clone(),
-                request_id,
-            };
-            state.submitted.push(intent.clone());
-            backend.submit(intent);
+            let allowed = state.allowed_note_ids(&parsed);
+            if allowed.as_ref().is_some_and(|ids| ids.is_empty()) {
+                state.pending_search_request_id = None;
+                state.search_results = Some(Vec::new());
+            } else {
+                let request_id = state.next_search_request_id;
+                state.next_search_request_id = state.next_search_request_id.wrapping_add(1);
+                state.pending_search_request_id = Some(request_id);
+                let intent = Intent::Search {
+                    query: parsed.keywords.clone(),
+                    request_id,
+                    allowed_note_ids: allowed,
+                };
+                state.submitted.push(intent.clone());
+                backend.submit(intent);
+            }
         }
     }
 

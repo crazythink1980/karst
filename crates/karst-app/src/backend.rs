@@ -734,10 +734,15 @@ impl Backend for App {
 
         rt_handle.spawn_blocking(move || {
             match intent {
-                Intent::Search { query, request_id } => {
+                Intent::Search {
+                    query,
+                    request_id,
+                    allowed_note_ids,
+                } => {
                     let result = {
                         let db = index.lock().expect("index 锁可用");
-                        db.search(&query, 50).map_err(|e| e.to_string())
+                        db.search_with_filter(&query, 50, allowed_note_ids.as_deref())
+                            .map_err(|e| e.to_string())
                     };
                     events
                         .lock()

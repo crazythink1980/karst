@@ -109,3 +109,31 @@ fn capability_gate_falls_back_to_like_without_trigram() {
     assert!(should_use_like(no_trigram, "你好世界"));
     assert!(should_use_like(no_fts, "hello"));
 }
+
+#[test]
+fn search_with_filter_restricts_before_limit_for_fts_and_like() {
+    let tmp = TempDir::new("search-filter");
+    let mut db = IndexDb::open(&tmp.path().join("index.db")).unwrap();
+    upsert_test_note(&mut db, 1, "alpha", "hello world");
+    upsert_test_note(&mut db, 2, "beta", "hello filtered");
+    upsert_test_note(&mut db, 3, "gamma", "hello third");
+    let id = |n: u64| NoteId::parse(&format!("{n:032x}")).unwrap();
+    let allowed = [id(2)];
+
+    let hits = db.search_with_filter("hello", 1, Some(&allowed)).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].note_id, id(2), "应先按白名单过滤再取 limit");
+
+    assert!(
+        db.search_with_filter("hello", 10, Some(&[]))
+            .unwrap()
+            .is_empty()
+    );
+    // LIKE 分支（短查询）也支持白名单
+    let hits = db
+        .search_with_filter("he", 10, Some(&[id(1), id(3)]))
+        .unwrap();
+    let ids: Vec<_> = hits.iter().map(|h| h.note_id.clone()).collect();
+    assert!(ids.contains(&id(1)) && ids.contains(&id(3)) && !ids.contains(&id(2)));
+    assert_eq!(db.search("hello", 10).unwrap().len(), 3);
+}

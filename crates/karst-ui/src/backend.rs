@@ -41,7 +41,14 @@ impl std::error::Error for UiError {}
 #[derive(Clone, Debug, PartialEq)]
 pub enum Intent {
     /// 全文搜索（`karst-ui` 侧 300ms 防抖后发送；`request_id` 用于丢弃过期结果）
-    Search { query: String, request_id: u64 },
+    ///
+    /// `allowed_note_ids`：`@笔记本` / `#标签` 过滤得到的笔记白名单（`None` 表示不过滤）；
+    /// 索引层需先按白名单过滤再取前 50 条，避免先 limit 后过滤造成结果缺失。
+    Search {
+        query: String,
+        request_id: u64,
+        allowed_note_ids: Option<Vec<NoteId>>,
+    },
     /// 后台打开一篇笔记（`request_id` 用于丢弃过期结果；结果经 `NoteLoaded` 回传）
     OpenNote { path: PathBuf, request_id: u64 },
     /// 无 session 时的首次打开：后台选最新笔记，没有则创建空笔记（结果经 `NoteLoaded` 回传）

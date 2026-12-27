@@ -12,6 +12,7 @@ use crate::widgets;
 
 use super::format::{derive_document_title, relative_time_label, truncate_to_width};
 use super::notebooks::UNFILED_NOTEBOOK;
+use super::search_query::{CompletionToken, FilterKind, SearchQuery, trailing_completion_token};
 use super::{NOTE_ROW_HEIGHT, SEARCH_DEBOUNCE_MS, UiState};
 
 /// 侧边栏：笔记本树（文件夹 → 笔记）+ 回收站 + 标签。
@@ -55,23 +56,117 @@ pub(crate) fn render_sidebar(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, stat
     ui.add_space(4.0);
 
     if state.search_open {
+        // `@`/`#` 自动补全：先消费弹窗导航键，避免 TextEdit 把 Enter/Tab/上下当普通输入。
+        let mut completion_apply: Option<(CompletionToken, String)> = None;
+        let mut completion_dismiss = false;
+        if state.search_focused
+            && !state.search_completion_dismissed
+            && let Some(token) = trailing_completion_token(&state.search_query)
+        {
+            let candidates = state.search_completion_candidates(token.kind, &token.prefix);
+            if !candidates.is_empty() {
+                let len = candidates.len();
+                state.search_suggestion_selected = state.search_suggestion_selected.min(len - 1);
+                let down =
+                    ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown));
+                let up = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp));
+                let tab = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab));
+                let enter =
+                    ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+                let esc = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+                if down {
+                    state.search_suggestion_selected = (state.search_suggestion_selected + 1) % len;
+                }
+                if up {
+                    state.search_suggestion_selected = if state.search_suggestion_selected == 0 {
+                        len - 1
+                    } else {
+                        state.search_suggestion_selected - 1
+                    };
+                }
+                if tab || enter {
+                    let index = state.search_suggestion_selected.min(len - 1);
+                    completion_apply = Some((token, candidates[index].clone()));
+                }
+                if esc {
+                    completion_dismiss = true;
+                }
+            }
+        }
+        if completion_dismiss {
+            state.search_completion_dismissed = true;
+        }
+        let mut applied_completion = false;
+        if let Some((token, name)) = completion_apply {
+            state.apply_search_completion(&token, &name);
+            applied_completion = true;
+            ui.memory_mut(|m| m.request_focus(egui::Id::unique("karst_search")));
+        }
         let resp = widgets::text_edit(ui, &tokens, &mut state.search_query, "搜索笔记...");
+        if applied_completion {
+            ui.ctx()
+                .request_repaint_after(Duration::from_millis(SEARCH_DEBOUNCE_MS + 5));
+        }
         state.search_focused = resp.has_focus();
         if state.search_focused {
             state.sidebar_focused = false;
         }
         state.search_ime_rect = Some(resp.rect);
-        ui.add_space(tokens.spacing.sm);
         if resp.changed() {
             state.search_deadline =
                 Some(Instant::now() + Duration::from_millis(SEARCH_DEBOUNCE_MS));
             state.pending_search_request_id = None;
+            state.search_suggestion_selected = 0;
+            state.search_completion_dismissed = false;
             if state.search_query.is_empty() {
                 state.search_results = None;
+            }
+            // 保证防抖到期时一定有下一帧（即使光标闪烁未触发重绘）。
+            ui.ctx()
+                .request_repaint_after(Duration::from_millis(SEARCH_DEBOUNCE_MS + 5));
+        }
+        ui.add_space(tokens.spacing.sm);
+        // 自动补全弹窗（`@笔记本` / `#标签`）
+        let completion = if state.search_focused && !state.search_completion_dismissed {
+            trailing_completion_token(&state.search_query).map(|token| {
+                let candidates = state.search_completion_candidates(token.kind, &token.prefix);
+                (token, candidates)
+            })
+        } else {
+            None
+        };
+        let popup_visible = completion
+            .as_ref()
+            .is_some_and(|(_, candidates)| !candidates.is_empty());
+        if popup_visible && !state.search_completion_visible {
+            // 新 Area 首帧需要下一次重绘才会绘制到前景层。
+            ui.ctx().request_repaint();
+        }
+        state.search_completion_visible = popup_visible;
+        if let Some((token, candidates)) = completion
+            && !candidates.is_empty()
+        {
+            let selected = state
+                .search_suggestion_selected
+                .min(candidates.len().saturating_sub(1));
+            if let Some(index) = render_search_completion_popup(
+                ui,
+                &tokens,
+                &resp.rect,
+                token.kind,
+                &candidates,
+                selected,
+            ) {
+                let name = candidates[index].clone();
+                state.apply_search_completion(&token, &name);
+                ui.memory_mut(|m| m.request_focus(egui::Id::unique("karst_search")));
+                ui.ctx()
+                    .request_repaint_after(Duration::from_millis(SEARCH_DEBOUNCE_MS + 5));
             }
         }
     } else {
         state.search_focused = false;
+        state.search_completion_visible = false;
     }
 
     if let Some(results) = state.search_results.clone() {
@@ -81,6 +176,44 @@ pub(crate) fn render_sidebar(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, stat
     }
 
     render_tags_section(ui, state);
+}
+
+/// 搜索框 `@`/`#` 自动补全弹窗：显示候选项并返回点击选中的下标。
+fn render_search_completion_popup(
+    ui: &mut egui::Ui,
+    tokens: &DesignTokens,
+    anchor: &egui::Rect,
+    kind: FilterKind,
+    candidates: &[String],
+    selected: usize,
+) -> Option<usize> {
+    let mut chosen = None;
+    let sigil = match kind {
+        FilterKind::Notebook => '@',
+        FilterKind::Tag => '#',
+    };
+    let pos = egui::pos2(anchor.left(), anchor.bottom() + 4.0);
+    egui::Area::new(egui::Id::unique("karst_search_completion_popup"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(pos)
+        .show(ui.ctx(), |ui| {
+            egui::Frame::NONE
+                .fill(tokens.colors.bg_content)
+                .stroke(egui::Stroke::new(1.0, tokens.colors.border))
+                .corner_radius(tokens.radius.md)
+                .inner_margin(egui::Margin::symmetric(6, 6))
+                .show(ui, |ui| {
+                    ui.set_min_width((anchor.width() - 12.0).max(180.0));
+                    ui.set_max_width((anchor.width() - 12.0).max(180.0));
+                    for (idx, name) in candidates.iter().enumerate() {
+                        let label = format!("{sigil}{name}");
+                        if widgets::list_item(ui, tokens, &label, idx == selected).clicked() {
+                            chosen = Some(idx);
+                        }
+                    }
+                });
+        });
+    chosen
 }
 
 /// 笔记本树：根目录旧笔记归入“未分类”，每个文件夹是一个笔记本，下面列出笔记。
@@ -292,24 +425,33 @@ fn render_tags_section(ui: &mut egui::Ui, state: &mut UiState) {
         );
         return;
     }
-    for (tag, count) in counts {
-        let selected = state.tags_filter.contains(&tag);
-        let resp = sidebar_action_row(
-            ui,
-            &tokens,
-            Icon::Tag,
-            &tag,
-            Some(&count.to_string()),
-            selected,
-        );
-        if resp.clicked() {
-            if selected {
-                state.tags_filter.retain(|t| t != &tag);
-            } else {
-                state.tags_filter.push(tag);
+    // 标签数量不限：固定“全部笔记”行，仅标签列表在剩余高度内独立滚动
+    //（滚动条只在溢出时出现，避免撑出侧栏或隐藏标签）。
+    let tag_list_height = (ui.available_height() - 2.0).max(40.0);
+    egui::ScrollArea::vertical()
+        .id_salt("karst_sidebar_tags_scroll")
+        .max_height(tag_list_height)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            for (tag, count) in counts {
+                let selected = state.tags_filter.contains(&tag);
+                let resp = sidebar_action_row(
+                    ui,
+                    &tokens,
+                    Icon::Tag,
+                    &tag,
+                    Some(&count.to_string()),
+                    selected,
+                );
+                if resp.clicked() {
+                    if selected {
+                        state.tags_filter.retain(|t| t != &tag);
+                    } else {
+                        state.tags_filter.push(tag);
+                    }
+                }
             }
-        }
-    }
+        });
 }
 
 fn notebook_row(
@@ -504,13 +646,24 @@ pub(crate) fn render_search_results(
     results: &[SearchHit],
 ) {
     if results.is_empty() {
-        widgets::empty_state(
-            ui,
-            &state.tokens,
-            Icon::Search,
-            "无搜索结果",
-            "换个关键词试试",
-        );
+        let parsed = SearchQuery::parse(&state.search_query);
+        if parsed.has_filters() {
+            widgets::empty_state(
+                ui,
+                &state.tokens,
+                Icon::Search,
+                "没有符合筛选条件的笔记",
+                "可调整 @笔记本 或 #标签 后重试",
+            );
+        } else {
+            widgets::empty_state(
+                ui,
+                &state.tokens,
+                Icon::Search,
+                "无搜索结果",
+                "换个关键词试试",
+            );
+        }
         return;
     }
     let mut to_open: Option<PathBuf> = None;

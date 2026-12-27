@@ -1039,7 +1039,7 @@ fn search_debounce_assigns_monotonic_request_ids() {
     assert_eq!(state.next_search_request_id, 1);
     assert!(state.submitted.iter().any(|intent| matches!(
         intent,
-        Intent::Search { query, request_id: 0 } if query == "first"
+        Intent::Search { query, request_id: 0, .. } if query == "first"
     )));
 
     state.search_query = "second".to_owned();
@@ -1052,7 +1052,7 @@ fn search_debounce_assigns_monotonic_request_ids() {
     assert_eq!(state.next_search_request_id, 2);
     assert!(state.submitted.iter().any(|intent| matches!(
         intent,
-        Intent::Search { query, request_id: 1 } if query == "second"
+        Intent::Search { query, request_id: 1, .. } if query == "second"
     )));
 }
 
@@ -6529,4 +6529,326 @@ fn palette_can_toggle_right_ai_panel() {
     out.drop_without_applying_deltas();
     assert!(state.right_panel_open, "命令面板应能打开右侧 AI 面板");
     let _ = render_texts(&ctx, &backend, &mut state, screen);
+}
+
+// ---------- 搜索 @笔记本 / #标签（AND）+ 自动补全 + 侧栏标签滚动 ----------
+
+fn setup_search_notes() -> Arc<MockBackend> {
+    let mock = mock_with_two_notes();
+    {
+        let mut inner = mock.lock();
+        inner.note_list[0].title = "笔记甲".to_owned();
+        inner.note_list[0].notebook = Some("工作".to_owned());
+        inner.note_list[0].tags = vec!["a".to_owned(), "b".to_owned()];
+        inner.note_list[1].title = "笔记乙".to_owned();
+        inner.note_list[1].notebook = Some("工作".to_owned());
+        inner.note_list[1].tags = vec!["a".to_owned(), "设计".to_owned()];
+        inner.notebooks = vec![karst_core::NotebookInfo {
+            name: "工作".to_owned(),
+            icon: "folder".to_owned(),
+        }];
+    }
+    mock
+}
+
+#[test]
+fn search_filter_only_uses_metadata_and_tags_all_must_match() {
+    let mock = setup_search_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 700.0));
+    state.search_open = true;
+
+    state.search_query = "#a #b".to_owned();
+    state.search_deadline = Some(Instant::now() - Duration::from_millis(1));
+    let _ = render_texts(&ctx, &backend, &mut state, screen);
+    let results = state
+        .search_results
+        .clone()
+        .expect("仅过滤条件应直接得到结果");
+    assert_eq!(results.len(), 1, "多个 #标签 应 AND: {results:?}");
+    assert_eq!(results[0].title, "笔记甲");
+
+    state.search_query = "@工作 #a".to_owned();
+    state.search_deadline = Some(Instant::now() - Duration::from_millis(1));
+    let _ = render_texts(&ctx, &backend, &mut state, screen);
+    assert_eq!(state.search_results.as_ref().unwrap().len(), 2);
+
+    state.search_query = "@未分类".to_owned();
+    state.search_deadline = Some(Instant::now() - Duration::from_millis(1));
+    let _ = render_texts(&ctx, &backend, &mut state, screen);
+    assert!(
+        state.search_results.as_ref().unwrap().is_empty(),
+        "两篇笔记都在“工作”笔记本，@未分类 应无结果"
+    );
+    // 无关键词的过滤不需要请求后端全文搜索
+    assert!(
+        !state
+            .submitted
+            .iter()
+            .any(|intent| matches!(intent, Intent::Search { .. })),
+        "仅过滤条件不应提交 Intent::Search"
+    );
+}
+
+#[test]
+fn search_keyword_with_filters_sends_allowed_note_ids() {
+    let mock = setup_search_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 700.0));
+    state.search_open = true;
+    state.search_query = "#b hello @工作".to_owned();
+    state.search_deadline = Some(Instant::now() - Duration::from_millis(1));
+    let _ = render_texts(&ctx, &backend, &mut state, screen);
+    let intent = state
+        .submitted
+        .iter()
+        .rev()
+        .find(|intent| matches!(intent, Intent::Search { .. }))
+        .cloned()
+        .expect("应提交过滤后的全文搜索");
+    match intent {
+        Intent::Search {
+            query,
+            allowed_note_ids,
+            ..
+        } => {
+            assert_eq!(query, "hello", "关键词应剥离 @/# 过滤 token");
+            let ids = allowed_note_ids.expect("有过滤条件时应携带白名单");
+            assert_eq!(
+                ids,
+                vec![NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap()],
+                "只有同时满足 @工作 与 #b 的笔记"
+            );
+        }
+        _ => unreachable!(),
+    }
+
+    // 过滤白名单为空：不请求后端，直接空结果
+    state.submitted.clear();
+    state.search_query = "@不存在 hello".to_owned();
+    state.search_deadline = Some(Instant::now() - Duration::from_millis(1));
+    let _ = render_texts(&ctx, &backend, &mut state, screen);
+    assert!(
+        !state
+            .submitted
+            .iter()
+            .any(|intent| matches!(intent, Intent::Search { .. }))
+    );
+    assert!(state.search_results.as_ref().unwrap().is_empty());
+}
+
+#[test]
+fn search_completion_popup_completes_tag_and_notebook() {
+    let mock = setup_search_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 700.0));
+    state.search_open = true;
+    state.search_query = "#设".to_owned();
+
+    // 第一帧创建搜索框，第二帧前请求焦点，使补全弹窗出现
+    let out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    ctx.memory_mut(|m| m.request_focus(egui::Id::unique("karst_search")));
+    let mut out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    // 新 Area 首帧只注册图层，下一帧才真正绘制
+    out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    let mut texts = Vec::new();
+    for clipped in &out.shapes {
+        collect_texts_with_pos(&clipped.shape, &mut texts);
+    }
+    out.drop_without_applying_deltas();
+    assert!(state.search_focused, "搜索框应持有焦点");
+    assert!(
+        texts.iter().any(|(t, _)| t == "#设计"),
+        "输入 #设 应弹出标签补全候选: {:?}",
+        texts.iter().map(|(t, _)| t).collect::<Vec<_>>()
+    );
+    assert!(
+        !texts.iter().any(|(t, _)| t == "#rust"),
+        "不匹配前缀的标签不应出现"
+    );
+
+    // Enter 接受补全：替换为 "#设计 " 并触发搜索
+    let out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            events: vec![egui::Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert_eq!(state.search_query, "#设计 ", "Enter 应补全标签并加空格");
+    assert!(state.search_deadline.is_some(), "补全后应触发搜索防抖");
+
+    // 笔记本补全：输入 @工，Tab 接受
+    state.search_deadline = None;
+    state.search_query = "@工".to_owned();
+    state.search_completion_dismissed = false;
+    let _ = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    let mut out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    let mut texts = Vec::new();
+    for clipped in &out.shapes {
+        collect_texts_with_pos(&clipped.shape, &mut texts);
+    }
+    out.drop_without_applying_deltas();
+    assert!(
+        texts.iter().any(|(t, _)| t == "@工作"),
+        "输入 @工 应弹出笔记本补全候选: {:?}",
+        texts.iter().map(|(t, _)| t).collect::<Vec<_>>()
+    );
+    let out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            events: vec![egui::Event::Key {
+                key: Key::Tab,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert_eq!(state.search_query, "@工作 ", "Tab 应补全笔记本并加空格");
+}
+
+#[test]
+fn sidebar_many_tags_scroll_while_all_notes_row_stays_fixed() {
+    let mock = Arc::new(MockBackend::new());
+    {
+        let mut inner = mock.lock();
+        inner.session = Some(SessionState {
+            active_note_path: Some(PathBuf::from("/vault/notes/active.md")),
+            ..SessionState::default()
+        });
+        inner.open = Some(Box::new(|_| {
+            Ok((sample_doc("doc"), BlockIdAllocator::new(5)))
+        }));
+        inner.first = Some(Box::new(|| Ok(PathBuf::from("/vault/notes/active.md"))));
+        for index in 0..30 {
+            inner.note_list.push(NoteSummary {
+                id: NoteId::parse(&format!("{:032x}", index + 1)).unwrap(),
+                title: format!("笔记{index:02}"),
+                path: PathBuf::from(format!("/vault/notes/n-{index}.md")),
+                updated: karst_core::parse_rfc3339_utc("2026-12-19T15:00:00Z").unwrap(),
+                tags: vec![format!("tag{index:02}")],
+                notebook: None,
+            });
+        }
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+    let texts = render_texts(&ctx, &backend, &mut state, screen);
+    let find = |name: &str| {
+        texts
+            .iter()
+            .find(|(t, _)| t == name)
+            .map(|(_, p)| *p)
+            .unwrap_or_else(|| panic!("找不到文本 {name}"))
+    };
+    let all_pos = find("全部笔记");
+    let first_tag = find("tag00");
+    // 在标签行上滚动滚轮
+    let pointer = first_tag + Vec2::new(20.0, 6.0);
+    for _ in 0..3 {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![
+                    egui::Event::PointerMoved(pointer),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: Vec2::new(0.0, -120.0),
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Wheel,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, &mut state),
+        );
+        out.drop_without_applying_deltas();
+    }
+    let texts = render_texts(&ctx, &backend, &mut state, screen);
+    let find_after = |name: &str| {
+        texts
+            .iter()
+            .find(|(t, _)| t == name)
+            .map(|(_, p)| *p)
+            .unwrap_or_else(|| panic!("找不到文本 {name}"))
+    };
+    assert!(
+        (find_after("全部笔记").y - all_pos.y).abs() < 0.5,
+        "“全部笔记”行应固定不随标签滚动"
+    );
+    assert!(
+        find_after("tag00").y < first_tag.y - 10.0,
+        "标签列表应可独立滚动: before={first_tag:?} after={:?}",
+        find_after("tag00")
+    );
 }
