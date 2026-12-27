@@ -326,9 +326,9 @@ async fn invalid_json_and_oversized_body_return_expected_errors() {
     assert_eq!(invalid.status, 400, "body={}", invalid.body);
     assert!(invalid.body.contains("error"));
 
-    // Content-Length 超过 2 MiB：服务端不读取正文直接返回 413。
+    // Content-Length 超过 10 MiB：服务端不读取正文直接返回 413。
     let raw = format!(
-        "POST /notes?token={TOKEN} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: 2097153\r\n\r\n"
+        "POST /notes?token={TOKEN} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: 10485761\r\n\r\n"
     );
     let oversized = raw_request(port, raw.as_bytes()).await;
     assert_eq!(oversized.status, 413, "body={}", oversized.body);
@@ -503,5 +503,46 @@ async fn extension_clip_localizes_inline_image_and_keeps_blocked_remote() {
         "blocked remote URL should stay remote: {body}"
     );
     assert_eq!(server.sink.images().len(), 1);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn extension_screenshot_image_data_url_is_stored_as_attachment() {
+    const PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
+    let server = TestServer::start().await;
+    let port = server.handle.port;
+    let payload = format!(
+        r##"{{"title":"Shot","image_data_url":"data:image/png;base64,{PNG_B64}","source_url":"https://example.com/page","tags":"shot","parent_id":null}}"##
+    );
+    let created = request(
+        port,
+        "POST",
+        &format!("/notes?token={TOKEN}"),
+        Some(&payload),
+    )
+    .await;
+    assert_eq!(created.status, 201, "body={}", created.body);
+    let value: serde_json::Value = serde_json::from_str(&created.body).unwrap();
+    let id = value["id"].as_str().unwrap().to_owned();
+    let single = request(port, "GET", &format!("/notes/{id}?token={TOKEN}"), None).await;
+    assert_eq!(single.status, 200, "body={}", single.body);
+    let note: serde_json::Value = serde_json::from_str(&single.body).unwrap();
+    assert_eq!(note["title"], "Shot");
+    let body = note["body"].as_str().unwrap();
+    assert!(
+        body.contains("![Screenshot](attachments/mock-1.png)"),
+        "body={body}"
+    );
+    assert_eq!(server.sink.images().len(), 1);
+
+    // 空正文 + 非法 data URL → 400，不创建空笔记
+    let bad = request(
+        port,
+        "POST",
+        &format!("/notes?token={TOKEN}"),
+        Some(r#"{"title":"Bad","image_data_url":"data:image/svg+xml;base64,PHN2Zz4="}"#),
+    )
+    .await;
+    assert_eq!(bad.status, 400, "body={}", bad.body);
     server.stop().await;
 }

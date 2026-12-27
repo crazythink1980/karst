@@ -29,8 +29,8 @@ use crate::sink::{ClipError, ClipSink};
 pub const DEFAULT_PORT: u16 = 41184;
 /// 端口协商上限。
 pub const MAX_PORT: u16 = 41194;
-/// 请求体上限：2 MiB。
-pub const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
+/// 请求体上限：10 MiB（完整网页 HTML 常超过旧 2 MiB 限制；本地回环应用风险可控）。
+pub const MAX_BODY_BYTES: usize = 10 * 1024 * 1024;
 const DEFAULT_LIMIT: usize = 50;
 const MAX_LIMIT: usize = 100;
 /// 虚拟“未分类”文件夹 id：对应 Karst 根目录笔记（`notebook=None`）。
@@ -439,6 +439,8 @@ struct CreateRequest {
     tags: Vec<String>,
     /// 目标笔记本名；`None` 表示根目录“未分类”。
     parent_id: Option<String>,
+    /// Joplin Web Clipper 截图剪藏的 data URL（`data:image/png|jpeg;base64,...`）。
+    image_data_url: Option<String>,
 }
 
 fn normalize_tag_string(raw: &str) -> Vec<String> {
@@ -508,6 +510,14 @@ fn parse_create_request(value: &Value) -> Result<CreateRequest, String> {
         Some(Value::Null) | None => None,
         Some(_) => return Err("base_url must be a string".to_owned()),
     };
+    let image_data_url = match object.get("image_data_url") {
+        Some(Value::String(raw)) => {
+            let trimmed = raw.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        }
+        Some(Value::Null) | None => None,
+        Some(_) => return Err("image_data_url must be a string".to_owned()),
+    };
     let tags = parse_tags_value(object.get("tags"))?;
     let parent_id = match object.get("parent_id") {
         Some(Value::String(raw)) => {
@@ -531,6 +541,7 @@ fn parse_create_request(value: &Value) -> Result<CreateRequest, String> {
         source_url,
         tags,
         parent_id,
+        image_data_url,
     })
 }
 
@@ -548,7 +559,7 @@ async fn handle_create(
         Ok(request) => request,
         Err(message) => return json_error(StatusCode::BAD_REQUEST, &message),
     };
-    let markdown = if request.body_is_html || looks_like_html(&request.body) {
+    let mut markdown = if request.body_is_html || looks_like_html(&request.body) {
         let base = request
             .base_url
             .as_deref()
@@ -559,6 +570,23 @@ async fn handle_create(
     } else {
         request.body.clone()
     };
+    if let Some(data_url) = request.image_data_url.as_deref() {
+        match crate::images::store_data_image(data_url, sink.as_ref()) {
+            Some(path) => {
+                if !markdown.trim().is_empty() {
+                    markdown.push_str("\n\n");
+                }
+                markdown.push_str(&format!("![Screenshot]({path})"));
+            }
+            None if markdown.trim().is_empty() => {
+                return json_error(
+                    StatusCode::BAD_REQUEST,
+                    "image_data_url must be a base64 PNG/JPEG data URL",
+                );
+            }
+            None => debug!("karst-clipper: ignore invalid image_data_url with existing body"),
+        }
+    }
     let blocks = parse_fragment(&markdown);
     let mut frontmatter = match Frontmatter::new() {
         Ok(frontmatter) => frontmatter,

@@ -434,6 +434,12 @@ fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
+/// 把 `data:image/png|jpeg;base64,...` 直接存入附件；成功返回 Markdown 相对路径。
+pub(crate) fn store_data_image(url: &str, sink: &dyn ClipSink) -> Option<String> {
+    let image = decode_data_image(url)?;
+    sink.store_image(&image.bytes, image.ext).ok()
+}
+
 fn decode_data_image(url: &str) -> Option<DownloadedImage> {
     let rest = url.strip_prefix("data:")?;
     let (meta, payload) = rest.split_once(',')?;
