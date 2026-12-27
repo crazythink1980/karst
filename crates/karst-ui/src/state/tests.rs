@@ -5663,3 +5663,72 @@ fn auto_ai_failure_sets_error_banner_but_no_suggestion_does_not() {
         "无建议不是错误，不应写持久错误条"
     );
 }
+
+#[test]
+fn ai_proposal_with_long_diff_text_stays_inside_window() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let note_id = state.current_note_id.clone().unwrap();
+    let long_text = "非常长的剪藏正文段落，用来验证弹窗不会因为单行文本而被撑到整屏。".repeat(8);
+    let mut proposal = ai_test_proposal();
+    proposal.diff_preview[0].before = long_text.clone();
+    proposal.diff_preview[0].after = long_text.clone();
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::AiProposalReady { note_id, proposal }],
+    );
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+
+    fn collect(shape: &egui::Shape, out: &mut Vec<(String, Pos2, Vec2)>) {
+        match shape {
+            egui::Shape::Text(text) => {
+                out.push((text.galley.text().to_owned(), text.pos, text.galley.size()))
+            }
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    collect(shape, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut texts = Vec::new();
+    for _ in 0..3 {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, &mut state),
+        );
+        texts.clear();
+        for clipped in &out.shapes {
+            collect(&clipped.shape, &mut texts);
+        }
+        out.drop_without_applying_deltas();
+    }
+
+    // 长文本必须折行：任何文本 shape 都不应超出窗口右边界（也不能把弹窗撑到整屏宽）。
+    for (text, pos, size) in &texts {
+        assert!(
+            pos.x >= -0.5 && pos.x + size.x <= screen.width() + 0.5,
+            "文本超出窗口宽度: {text:?} pos={pos:?} size={size:?}"
+        );
+    }
+    let accept = texts
+        .iter()
+        .find(|(text, _, _)| text == "接受建议")
+        .unwrap_or_else(|| {
+            panic!(
+                "长 diff 时仍应显示接受按钮: {:?}",
+                texts.iter().map(|(t, _, _)| t).collect::<Vec<_>>()
+            )
+        });
+    assert!(
+        accept.1.x < screen.width() && accept.1.y < screen.height(),
+        "接受按钮应在窗口内可见: {:?}",
+        accept.1
+    );
+}

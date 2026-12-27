@@ -6,7 +6,7 @@ Karst 是一个本地优先的 Rust 桌面 Markdown 笔记应用：文件系统�
 
 - 9 个 crate 已实现：`karst-core`、`karst-markdown`、`karst-editor`、`karst-editor-egui`、`karst-vault`、`karst-index`、`karst-ui`、`karst-shell`、`karst-app`。
 - `karst-sync` 为后续里程碑的预留空壳；`karst-ai` 已完成 M7a/M7b（确认层 + MockProvider + 提示词/严格 schema + Ollama/远程适配；本地 ONNX/Candle 运行时待依赖确认）。
-- 全工作区 **878 个测试**通过；`scripts/ci.sh`（fmt/clippy/test）与 GitHub Actions 门禁已建立；性能基线见 [docs/BENCH-BASELINE.md](docs/BENCH-BASELINE.md)。
+- 全工作区 **879 个测试**通过；`scripts/ci.sh`（fmt/clippy/test）与 GitHub Actions 门禁已建立；性能基线见 [docs/BENCH-BASELINE.md](docs/BENCH-BASELINE.md)。
 - 2026-12-26 内存/模型收口：拉丁主字体优先小字体、CJK fallback 文泉驿 → Droid → Noto 且只加载一份；笔记本采用扁平顶层文件夹模型（`NoteSummary.notebook`）；note cache 2、undo 256/8MB、图片 LRU 与离屏渲染缓存裁剪。
 - 已完成 M0–M2.5 功能、工程收敛（IO 异步化、渲染性能优化、模块拆分、测试分离、Markdown 扩展结构闭环）、M3 前置整改、M3a（任务列表 + Callout）、M3b（图片 + 附件）、M4 核心（高亮/上下标、脚注、引用式链接/自动链接、HTML 粘贴）与 M5 编辑体验（数学/Wikilink、命令面板、跨块选区、孤儿附件清理、AiProposal 类型、轻量代码语法高亮、脚注跳转/返回、表格单元格编辑、启动/滚动基准）。后续计划见 [docs/ROADMAP.md](docs/ROADMAP.md)：M5.5a/M5.5b 已完成；**M6 剪藏桥（M6a–M6d）已完成**；**M7a 确认层与 M7b 模型适配（Ollama/远程、剪藏自动建议）已完成，本地 ONNX/Candle 运行时待依赖确认**。
 
