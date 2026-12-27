@@ -2,12 +2,14 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
+use karst_ai::{AiProvider, AiRequest, MockProvider, validate_proposal};
 use karst_core::{
     Block, BlockId, BlockKind, Command, Document, Frontmatter, NoteId, NoteSummary, NotebookInfo,
-    ParsedNote, SessionState, match_block_ids_with_batch_alloc,
+    ParsedNote, ProposalId, SessionState, match_block_ids_with_batch_alloc,
 };
 use karst_editor::BlockIdAllocator;
 use karst_index::IndexDb;
@@ -637,6 +639,7 @@ impl Backend for App {
         let known_hashes = self.known_hashes.clone();
         let startup = self.startup.clone();
         let watcher = self.watcher.clone();
+        let proposal_seq = self.proposal_seq.clone();
 
         rt_handle.spawn_blocking(move || {
             match intent {
@@ -685,6 +688,39 @@ impl Backend for App {
                         .lock()
                         .expect("events 锁可用")
                         .push(BackendEvent::NoteList(notes));
+                }
+                Intent::RequestAiProposal { note_id } => {
+                    let result = startup.wait().map_err(UiError::new).and_then(|()| {
+                        let path = vault
+                            .note_path_for_id(&note_id)
+                            .map_err(|e| UiError::new(e.to_string()))?
+                            .ok_or_else(|| UiError::new("找不到笔记"))?;
+                        let (document, _alloc) = load_note(&vault, &index, &known_hashes, &path)?;
+                        let proposal_id =
+                            ProposalId::new(proposal_seq.fetch_add(1, Ordering::SeqCst));
+                        let request = AiRequest::new(note_id.clone(), proposal_id, document);
+                        match MockProvider.propose(&request) {
+                            Ok(Some(proposal)) => {
+                                validate_proposal(&proposal)
+                                    .map_err(|e| UiError::new(e.to_string()))?;
+                                Ok(Some(proposal))
+                            }
+                            Ok(None) => Ok(None),
+                            Err(err) => Err(UiError::new(err.to_string())),
+                        }
+                    });
+                    let event = match result {
+                        Ok(Some(proposal)) => BackendEvent::AiProposalReady { note_id, proposal },
+                        Ok(None) => BackendEvent::AiProposalUnavailable {
+                            note_id,
+                            reason: "没有可应用的演示建议".to_owned(),
+                        },
+                        Err(err) => BackendEvent::AiProposalUnavailable {
+                            note_id,
+                            reason: err.to_string(),
+                        },
+                    };
+                    events.lock().expect("events 锁可用").push(event);
                 }
             }
             // 唤醒 UI

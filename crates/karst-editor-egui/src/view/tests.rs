@@ -4502,3 +4502,37 @@ fn large_local_image_downscales_texture_but_preserves_display_aspect() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn validate_batch_does_not_mutate_document_revision_or_history() {
+    let mut v = view(vec![para(1, "ab")]);
+    let revision = v.document_revision();
+    let effects = v
+        .validate_batch(&[Command::InsertText {
+            at: Cursor {
+                block: BlockId(1),
+                offset: 2,
+            },
+            text: "c".to_owned(),
+        }])
+        .expect("合法批次应通过试算");
+    assert_eq!(effects.len(), 1);
+    assert!(effects[0].content_changed);
+    assert_eq!(v.document().blocks[0].text, "ab", "试算不得修改真实文档");
+    assert_eq!(v.document_revision(), revision);
+    assert!(!v.can_undo());
+    assert!(v.take_journal_records().is_empty());
+
+    let err = v
+        .validate_batch(&[Command::InsertText {
+            at: Cursor {
+                block: BlockId(99),
+                offset: 0,
+            },
+            text: "x".to_owned(),
+        }])
+        .unwrap_err();
+    assert!(err.to_string().contains("块"), "err={err}");
+    assert_eq!(v.document().blocks[0].text, "ab");
+    assert_eq!(v.document_revision(), revision);
+}

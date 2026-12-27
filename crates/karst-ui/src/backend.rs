@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use karst_core::{
-    Block, Command, Document, Frontmatter, NoteId, NoteSummary, NotebookInfo, SearchHit,
-    SessionState,
+    AiProposal, Block, Command, Document, Frontmatter, NoteId, NoteSummary, NotebookInfo,
+    SearchHit, SessionState,
 };
 use karst_editor::BlockIdAllocator;
 
@@ -48,6 +48,8 @@ pub enum Intent {
     OpenInitialNote { request_id: u64 },
     /// 重扫 `notes/` 刷新笔记列表（结果经 `BackendEvent::NoteList` 回传）
     RefreshNoteList,
+    /// 为指定笔记生成 AI 排版建议（M7a：MockProvider；M7b 接真实模型）
+    RequestAiProposal { note_id: NoteId },
 }
 
 /// 外部文件事件类别（修改包含创建/变更；删除单独区分）。
@@ -95,6 +97,13 @@ pub enum BackendEvent {
     },
     /// 剪藏新建成功（M6b；UI 显示 Toast 并刷新列表；M7 可在此接入 AI 建议）
     ClipImported { note_id: NoteId },
+    /// AI 提案生成完成（M7a：UI 校验后在 diff 卡片中展示，等待用户接受/拒绝）
+    AiProposalReady {
+        note_id: NoteId,
+        proposal: AiProposal,
+    },
+    /// AI 建议不可用/无建议/生成失败（M7a：Toast 提示，不改变文档）
+    AiProposalUnavailable { note_id: NoteId, reason: String },
 }
 
 /// 后台任务完成后用于唤醒 UI 重绘的回调（`Shell::run` 注入）。

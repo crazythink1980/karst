@@ -148,6 +148,14 @@ impl DocHandler {
         self.undo_stack.can_redo()
     }
 
+    /// 在克隆的试算处理器上验证批次（不改变文档、撤销栈、分配器、光标或 last_applied）。
+    ///
+    /// 供 AI 提案/外部批次预览使用：任一命令非法即整体失败，调用方不得据此修改真实文档。
+    pub fn validate_batch(&self, commands: Vec<Command>) -> Result<Vec<CommandEffect>, KarstError> {
+        let mut trial = self.trial();
+        trial.apply_batch(commands)
+    }
+
     /// 原子批次应用：要么全成功要么文档不变。成功后作为**一条** `AppliedRecord`
     /// 推入撤销栈（`forward` = `commands`）。
     ///

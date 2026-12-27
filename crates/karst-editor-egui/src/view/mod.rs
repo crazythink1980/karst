@@ -411,6 +411,15 @@ impl EditorView {
         self.session.set_cursor(sanitized);
     }
 
+    /// 在当前文档的克隆上试算命令批次（不改变文档、撤销栈、journal 或光标）。
+    ///
+    /// AI 提案确认层用：非法/过期批次必须整体失败且零改动。
+    pub fn validate_batch(&self, cmds: &[Command]) -> Result<Vec<CommandEffect>, EditorError> {
+        self.session
+            .validate_batch(cmds.to_vec())
+            .map_err(EditorError::from)
+    }
+
     /// 应用一个原子命令批次（委托 `DocHandler::apply_batch`）。
     ///
     /// 成功且有变化时把该批次记入待写 journal 队列（`take_journal_records`）。

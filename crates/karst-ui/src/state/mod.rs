@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use karst_core::{EditorSelectionSnapshot, NoteId, NoteSummary, NotebookInfo, SearchHit};
+use karst_core::{
+    AiProposal, EditorSelectionSnapshot, NoteId, NoteSummary, NotebookInfo, SearchHit,
+};
 use karst_editor_egui::EditorView;
 use karst_editor_egui::WindowHost;
 
@@ -13,6 +15,7 @@ use crate::backend::Intent;
 use crate::design::{DesignTokens, Theme};
 
 mod actions;
+mod ai;
 mod attachments;
 mod format;
 mod init;
@@ -66,6 +69,7 @@ pub(crate) enum ModalKind {
     Rename,
     OrphanCleanup,
     Palette,
+    AiProposal,
 }
 
 /// 提示（M1 默认静默保存；保留给后续提示使用）。
@@ -213,8 +217,20 @@ pub struct UiState {
     pub(crate) clipper_regenerate_confirm: bool,
     /// 快捷键与帮助独立弹窗。
     pub(crate) help_open: bool,
+    /// M7a：当前待确认的 AI 提案（diff 卡片模态；接受/拒绝/关闭都会清除）。
+    pub(crate) ai_proposal: Option<PendingAiProposal>,
+    /// M7a：已发出、等待后台返回的 AI 请求基线版本（note_id, revision）。
+    pub(crate) ai_request: Option<(NoteId, u64)>,
     /// 上一帧是否已有模态打开（用于打开瞬间清除背景焦点）。
     pub(crate) modal_was_open: bool,
+}
+
+/// M7a：待确认 AI 提案及其基线文档版本（用于检测提案过期）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PendingAiProposal {
+    pub note_id: NoteId,
+    pub proposal: AiProposal,
+    pub base_revision: u64,
 }
 
 impl UiState {
@@ -231,6 +247,8 @@ impl UiState {
             Some(ModalKind::OrphanCleanup)
         } else if self.palette_open {
             Some(ModalKind::Palette)
+        } else if self.ai_proposal.is_some() {
+            Some(ModalKind::AiProposal)
         } else if self.properties_open {
             Some(ModalKind::Properties)
         } else if self.rename_note_id.is_some() {
@@ -257,6 +275,7 @@ impl UiState {
         self.rename_note_id = None;
         self.orphan_attachments = None;
         self.palette_open = false;
+        self.ai_proposal = None;
         self.wikilink_popup_open = false;
         self.wikilink_suggestions.clear();
     }

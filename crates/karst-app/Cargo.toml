@@ -29,6 +29,7 @@ karst-index.workspace = true
 karst-ui.workspace = true
 karst-shell.workspace = true
 karst-clipper.workspace = true
+karst-ai.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

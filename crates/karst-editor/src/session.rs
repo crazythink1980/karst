@@ -56,6 +56,11 @@ impl DocumentSession {
         self.handler.set_cursor(snapshot);
     }
 
+    /// 在当前文档的克隆上试算批次（不改变真实会话、revision 或 journal 队列）。
+    pub fn validate_batch(&self, commands: Vec<Command>) -> Result<Vec<CommandEffect>, KarstError> {
+        self.handler.validate_batch(commands)
+    }
+
     pub fn apply_batch(
         &mut self,
         commands: Vec<Command>,

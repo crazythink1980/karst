@@ -12,6 +12,7 @@
 //! `save_note_now` 的顺序（M2）：写 `.md` → 登记去重 → 写 `.state` → 清 journal → 索引更新。
 
 use std::collections::HashMap;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
 use karst_core::NoteId;
@@ -53,6 +54,8 @@ pub struct App {
     pub(crate) known_hashes: Arc<Mutex<HashMap<NoteId, u64>>>,
     /// 后台启动任务完成 gate
     pub(crate) startup: Arc<StartupGate>,
+    /// AI 提案 id 分配器（M7a：仅内存自增）
+    pub(crate) proposal_seq: Arc<AtomicU64>,
 }
 
 impl App {
@@ -154,6 +157,7 @@ impl App {
             clipper_status: Mutex::new(ClipperStatus::stopped()),
             known_hashes,
             startup,
+            proposal_seq: Arc::new(AtomicU64::new(1)),
         };
         app.auto_start_clipper();
         Ok(app)

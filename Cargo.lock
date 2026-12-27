@@ -1525,11 +1525,15 @@ dependencies = [
 [[package]]
 name = "karst-ai"
 version = "0.1.0"
+dependencies = [
+ "karst-core",
+]
 
 [[package]]
 name = "karst-app"
 version = "0.1.0"
 dependencies = [
+ "karst-ai",
  "karst-clipper",
  "karst-core",
  "karst-editor",

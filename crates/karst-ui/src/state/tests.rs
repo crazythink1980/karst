@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use egui::{Key, Modifiers, Pos2, Vec2};
 use karst_core::{
-    Block, BlockId, BlockKind, Command, Cursor, Document, Frontmatter, NoteId, NoteSummary,
-    SearchHit, SessionState, serde_json,
+    AiProposal, AiSource, Block, BlockId, BlockKind, Command, Cursor, DiffHunk, DiffOp, Document,
+    Frontmatter, NoteId, NoteSummary, ProposalId, SearchHit, SessionState, now_utc, serde_json,
 };
 use karst_editor::BlockIdAllocator;
 use karst_editor_egui::{EditorViewOutput, WindowHost};
@@ -4964,4 +4964,345 @@ fn settings_clipper_card_controls_start_stop_and_regenerate() {
     click(&ctx, &backend, &mut state, screen, "确认重新生成");
     assert!(mock.lock().calls.contains(&"regenerate_clipper_token"));
     assert_eq!(state.clipper_token, "fedcba9876543210fedcba9876543210");
+}
+
+// ---------- M7a：AI 提案确认层 ----------
+
+fn ai_test_proposal() -> AiProposal {
+    AiProposal {
+        id: ProposalId::new(1),
+        summary: "规范标题层级并补充演示标签 ai-demo".to_owned(),
+        commands: vec![
+            Command::SetBlockKind {
+                block: BlockId(1),
+                kind: BlockKind::Heading(2),
+            },
+            Command::SetMeta {
+                key: "tags".to_owned(),
+                value: serde_json::json!(["ai-demo"]),
+            },
+        ],
+        diff_preview: vec![
+            DiffHunk {
+                block: BlockId(1),
+                before: "段落：a.md".to_owned(),
+                after: "H2：a.md".to_owned(),
+                op: DiffOp::KindChange,
+            },
+            DiffHunk {
+                block: BlockId(0),
+                before: String::new(),
+                after: "ai-demo".to_owned(),
+                op: DiffOp::Insert,
+            },
+        ],
+        source: AiSource::LocalModel {
+            model: "mock-m7a".to_owned(),
+        },
+        created_at: now_utc(),
+    }
+}
+
+#[test]
+fn request_ai_proposal_submits_intent() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let note_id = state.current_note_id.clone().unwrap();
+    state.request_ai_proposal(&backend);
+    assert!(
+        state.submitted.iter().any(
+            |intent| matches!(intent, Intent::RequestAiProposal { note_id: id } if id == &note_id)
+        ),
+        "应提交 RequestAiProposal: {:?}",
+        state.submitted
+    );
+    assert!(
+        state
+            .toasts
+            .iter()
+            .any(|toast| toast.message.contains("正在生成"))
+    );
+}
+
+#[test]
+fn ai_proposal_accept_applies_batch_journal_autosave_and_undo() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let note_id = state.current_note_id.clone().unwrap();
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::AiProposalReady {
+            note_id: note_id.clone(),
+            proposal: ai_test_proposal(),
+        }],
+    );
+    assert!(state.ai_proposal.is_some());
+    assert!(state.has_modal());
+    let revision_before = state.editor.document_revision();
+
+    state.accept_ai_proposal().unwrap();
+    assert!(state.ai_proposal.is_none());
+    assert_eq!(
+        state.editor.document().blocks[0].kind,
+        BlockKind::Heading(2)
+    );
+    assert_eq!(
+        state.editor.document().meta.tags,
+        vec!["ai-demo".to_owned()]
+    );
+    assert!(state.editor.document_revision() > revision_before);
+    assert!(state.dirty);
+    assert_eq!(state.save_state, SaveState::Unsaved);
+    let listed = state
+        .note_list
+        .iter()
+        .find(|note| note.id == note_id)
+        .unwrap();
+    assert_eq!(listed.tags, vec!["ai-demo".to_owned()]);
+
+    // 既有 journal 通道：批次写入一条记录
+    super::persistence::record_journal_batches(&backend, &mut state);
+    let journal = mock.lock().journal.clone();
+    assert_eq!(journal.len(), 1, "journal={journal:?}");
+    assert_eq!(journal[0].0, note_id);
+    assert!(journal[0].1.iter().any(|cmd| matches!(
+        cmd,
+        Command::SetBlockKind {
+            block: BlockId(1),
+            kind: BlockKind::Heading(2)
+        }
+    )));
+
+    // 既有自动保存通道
+    assert!(state.auto_save(&backend).unwrap());
+    let (saved_id, saved_fm, saved_blocks) = mock.lock().saved_note.clone().unwrap();
+    assert_eq!(saved_id, note_id);
+    assert_eq!(saved_fm.tags, vec!["ai-demo".to_owned()]);
+    assert_eq!(saved_blocks[0].kind, BlockKind::Heading(2));
+
+    // 作为一个原子撤销批次可撤销
+    let undone = state.editor.undo().unwrap().expect("应有撤销记录");
+    assert!(undone.iter().any(|effect| effect.content_changed));
+    assert_eq!(state.editor.document().blocks[0].kind, BlockKind::Paragraph);
+    assert!(state.editor.document().meta.tags.is_empty());
+    assert!(state.editor.can_redo());
+}
+
+#[test]
+fn ai_proposal_reject_and_invalid_are_zero_change() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let note_id = state.current_note_id.clone().unwrap();
+    let revision = state.editor.document_revision();
+
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::AiProposalReady {
+            note_id: note_id.clone(),
+            proposal: ai_test_proposal(),
+        }],
+    );
+    state.reject_ai_proposal();
+    assert!(state.ai_proposal.is_none());
+    assert!(!state.dirty);
+    assert_eq!(state.editor.document_revision(), revision);
+    assert_eq!(state.editor.document().blocks[0].kind, BlockKind::Paragraph);
+    assert!(state.editor.document().meta.tags.is_empty());
+    assert!(!state.editor.can_undo());
+    assert!(mock.lock().journal.is_empty());
+
+    // 非法命令（块不存在）：事件到达即丢弃
+    let mut invalid = ai_test_proposal();
+    invalid.commands = vec![Command::SetBlockKind {
+        block: BlockId(999),
+        kind: BlockKind::Heading(2),
+    }];
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::AiProposalReady {
+            note_id,
+            proposal: invalid,
+        }],
+    );
+    assert!(state.ai_proposal.is_none(), "非法提案不应打开确认卡片");
+    assert_eq!(state.editor.document_revision(), revision);
+    assert!(
+        state
+            .toasts
+            .iter()
+            .any(|toast| toast.message.contains("AI 建议无效")),
+        "应提示无效建议: {:?}",
+        state.toasts
+    );
+}
+
+#[test]
+fn stale_ai_proposal_is_rejected_without_change() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let note_id = state.current_note_id.clone().unwrap();
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::AiProposalReady {
+            note_id,
+            proposal: ai_test_proposal(),
+        }],
+    );
+    // 提案生成后文档被编辑（revision 变化）
+    state
+        .editor
+        .apply_batch(vec![Command::InsertText {
+            at: Cursor {
+                block: BlockId(1),
+                offset: 0,
+            },
+            text: "x".to_owned(),
+        }])
+        .unwrap();
+    let revision = state.editor.document_revision();
+    let err = state.accept_ai_proposal().unwrap_err();
+    assert!(err.to_string().contains("过期"), "err={err}");
+    assert_eq!(state.editor.document_revision(), revision);
+    assert_eq!(state.editor.document().blocks[0].kind, BlockKind::Paragraph);
+    assert!(state.editor.document().meta.tags.is_empty());
+    assert!(state.ai_proposal.is_none());
+}
+
+#[test]
+fn ai_proposal_diff_card_renders_and_accept_button_applies() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let note_id = state.current_note_id.clone().unwrap();
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::AiProposalReady {
+            note_id,
+            proposal: ai_test_proposal(),
+        }],
+    );
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+
+    fn collect_texts(shape: &egui::Shape, out: &mut Vec<(String, Pos2)>) {
+        match shape {
+            egui::Shape::Text(text) => out.push((text.galley.text().to_owned(), text.pos)),
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    collect_texts(shape, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    fn run_texts(
+        ctx: &egui::Context,
+        backend: &Arc<dyn Backend>,
+        state: &mut UiState,
+        screen: egui::Rect,
+    ) -> Vec<(String, Pos2)> {
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let out = ctx.run_pass(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ctx| render(ctx, backend, state),
+            );
+            out.drop_without_applying_deltas();
+        }
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| render(ctx, backend, state),
+        );
+        for clipped in &out.shapes {
+            collect_texts(&clipped.shape, &mut texts);
+        }
+        out.drop_without_applying_deltas();
+        texts
+    }
+
+    let texts = run_texts(&ctx, &backend, &mut state, screen);
+    let flat: Vec<&str> = texts.iter().map(|(text, _)| text.as_str()).collect();
+    assert!(
+        flat.iter().any(|text| text.contains("规范标题层级")),
+        "texts={flat:?}"
+    );
+    assert!(flat.contains(&"类型变更"), "texts={flat:?}");
+    assert!(
+        flat.iter().any(|text| text.contains("H2：a.md")),
+        "texts={flat:?}"
+    );
+    assert!(flat.contains(&"接受建议"), "texts={flat:?}");
+    assert!(flat.contains(&"拒绝"), "texts={flat:?}");
+
+    let pos = texts
+        .iter()
+        .find(|(text, _)| text == "接受建议")
+        .map(|(_, pos)| *pos)
+        .unwrap();
+    let click = pos + Vec2::new(4.0, 6.0);
+    for pressed in [true, false] {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![
+                    egui::Event::PointerMoved(click),
+                    egui::Event::PointerButton {
+                        pos: click,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                focused: true,
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, &mut state),
+        );
+        out.drop_without_applying_deltas();
+    }
+    assert!(state.ai_proposal.is_none(), "点击接受后应关闭卡片");
+    assert_eq!(
+        state.editor.document().blocks[0].kind,
+        BlockKind::Heading(2)
+    );
+    assert_eq!(
+        state.editor.document().meta.tags,
+        vec!["ai-demo".to_owned()]
+    );
+}
+
+#[test]
+fn ai_proposal_unavailable_shows_toast_without_changes() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let note_id = state.current_note_id.clone().unwrap();
+    let revision = state.editor.document_revision();
+    state.handle_backend_events(
+        &backend,
+        vec![BackendEvent::AiProposalUnavailable {
+            note_id,
+            reason: "没有可应用的演示建议".to_owned(),
+        }],
+    );
+    assert!(state.ai_proposal.is_none());
+    assert_eq!(state.editor.document_revision(), revision);
+    assert!(
+        state
+            .toasts
+            .iter()
+            .any(|toast| toast.message.contains("AI 建议不可用")),
+        "toasts={:?}",
+        state.toasts
+    );
 }

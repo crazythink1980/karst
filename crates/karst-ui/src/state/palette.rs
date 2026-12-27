@@ -25,6 +25,7 @@ enum PaletteAction {
     Undo,
     Redo,
     CleanOrphans,
+    AiProposal,
     OpenNote(PathBuf),
 }
 
@@ -70,6 +71,11 @@ fn palette_entries(state: &UiState) -> Vec<PaletteEntry> {
             "清理孤儿附件",
             "扫描未被笔记引用的附件并手动确认删除",
             PaletteAction::CleanOrphans,
+        ),
+        (
+            "AI 排版建议",
+            "生成演示提案（M7a mock，无模型）",
+            PaletteAction::AiProposal,
         ),
     ];
     for (label, hint, action) in commands {
@@ -203,6 +209,7 @@ fn run_palette_action(
             Err(e) => state.error_message = Some(format!("重做失败：{e}")),
         },
         PaletteAction::CleanOrphans => super::attachments::start_orphan_cleanup(backend, state),
+        PaletteAction::AiProposal => state.request_ai_proposal(backend),
         PaletteAction::OpenNote(path) => {
             if let Err(e) = state.switch_note(backend, path) {
                 state.error_message = Some(format!("打开笔记失败：{e}"));

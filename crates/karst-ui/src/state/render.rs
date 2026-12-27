@@ -468,6 +468,7 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
             super::attachments::render_orphan_cleanup(ctx, backend, state)
         }
         Some(ModalKind::Palette) => super::palette::render_palette(ctx, backend, state),
+        Some(ModalKind::AiProposal) => super::ai::render_ai_proposal(ctx, state),
         None => {}
     }
     super::wikilink::render_wikilink_popup(ctx, state);

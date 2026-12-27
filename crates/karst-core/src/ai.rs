@@ -46,6 +46,7 @@ pub enum DiffOp {
 /// 单个块的 diff 预览片段（旧/新文本对照）。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiffHunk {
+    /// 目标块；`BlockId(0)` 保留表示元数据/frontmatter 级变更（如 tags）。
     pub block: BlockId,
     pub before: String,
     pub after: String,

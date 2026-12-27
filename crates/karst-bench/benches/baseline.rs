@@ -349,6 +349,7 @@ impl Backend for BenchBackend {
                         result: Ok(Vec::new()),
                     });
             }
+            Intent::RequestAiProposal { .. } => {}
         }
     }
     fn set_waker(&self, _waker: Waker) {}

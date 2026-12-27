@@ -1707,3 +1707,56 @@ fn clip_http_end_to_end_with_app_auto_start() {
     assert!(trashed >= 1, "删除应进入 trash");
     app.stop_clipper().unwrap();
 }
+
+#[test]
+fn submit_ai_proposal_uses_mock_provider_and_emits_event() {
+    let (_tmp, app) = setup();
+    let fm = note_meta(ID_A, "ai-note", "2026-12-19T15:00:00Z");
+    let path = app.vault().note_path(&fm.id);
+    app.vault()
+        .write_note(
+            &path,
+            &fm,
+            &[Block {
+                id: BlockId(0),
+                kind: BlockKind::Heading(2),
+                text: "标题".to_owned(),
+            }],
+        )
+        .unwrap();
+    app.update_note_index(&path).unwrap();
+
+    app.submit(Intent::RequestAiProposal {
+        note_id: fm.id.clone(),
+    });
+    app.rt_handle.block_on(async {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    });
+    let events = app.poll_events();
+    let proposal = events
+        .iter()
+        .find_map(|event| match event {
+            BackendEvent::AiProposalReady { note_id, proposal } if note_id == &fm.id => {
+                Some(proposal.clone())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("应产生 AiProposalReady 事件: {events:?}"));
+    assert!(proposal.summary.contains("ai-demo") || !proposal.summary.is_empty());
+    assert_eq!(proposal.diff_preview.len(), 2);
+    assert!(proposal.commands.iter().any(|cmd| matches!(
+        cmd,
+        Command::SetBlockKind {
+            kind: BlockKind::Heading(1),
+            ..
+        }
+    )));
+    assert!(proposal.commands.iter().any(|cmd| matches!(
+        cmd,
+        Command::SetMeta { key, .. } if key == "tags"
+    )));
+    assert!(matches!(
+        proposal.source,
+        karst_core::AiSource::LocalModel { ref model } if model == "mock-m7a"
+    ));
+}

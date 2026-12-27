@@ -171,6 +171,8 @@ pub fn init(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) -> UiS
         clipper_token_loaded: false,
         clipper_regenerate_confirm: false,
         help_open: false,
+        ai_proposal: None,
+        ai_request: None,
         modal_was_open: false,
     }
 }
@@ -303,6 +305,8 @@ pub fn init_async(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) 
         clipper_token_loaded: false,
         clipper_regenerate_confirm: false,
         help_open: false,
+        ai_proposal: None,
+        ai_request: None,
         modal_was_open: false,
     };
     match pending_open {
