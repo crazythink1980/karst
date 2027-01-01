@@ -7578,3 +7578,94 @@ fn outline_panel_renders_tabs_empty_state_and_click_jumps() {
         "无标题时应显示空状态"
     );
 }
+
+#[test]
+fn outline_scroll_spy_follows_viewport_without_moving_cursor() {
+    let mut blocks = vec![Block {
+        id: BlockId(1),
+        kind: BlockKind::Heading(1),
+        text: "第一章".to_owned(),
+    }];
+    let mut next_id = 2u64;
+    for index in 0..6 {
+        blocks.push(Block {
+            id: BlockId(next_id),
+            kind: BlockKind::Paragraph,
+            text: format!("第一章正文段落 {index}"),
+        });
+        next_id += 1;
+    }
+    blocks.push(Block {
+        id: BlockId(next_id),
+        kind: BlockKind::Heading(2),
+        text: "第二章".to_owned(),
+    });
+    next_id += 1;
+    for index in 0..30 {
+        blocks.push(Block {
+            id: BlockId(next_id),
+            kind: BlockKind::Paragraph,
+            text: format!("第二章正文段落 {index}"),
+        });
+        next_id += 1;
+    }
+    let (mut state, mock) = state_with_find_blocks(blocks);
+    state.right_panel_open = true;
+    state.right_panel_tab = RightPanelTab::Outline;
+    state.editor.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(1),
+            offset: 0,
+        }),
+        selection: None,
+    });
+    let backend: Arc<dyn Backend> = mock.clone();
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 600.0));
+    let _ = render_texts(&ctx, &backend, &mut state, screen);
+    assert_eq!(
+        state.outline_active_index(),
+        Some(0),
+        "初始视口顶部为第一章时应高亮第一章"
+    );
+    let pointer = Pos2::new(500.0, 320.0);
+    for _ in 0..12 {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![
+                    egui::Event::PointerMoved(pointer),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: Vec2::new(0.0, -160.0),
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Wheel,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, &mut state),
+        );
+        out.drop_without_applying_deltas();
+    }
+    let _ = render_texts(&ctx, &backend, &mut state, screen);
+    assert_eq!(
+        state.editor.cursor().cursor,
+        Some(Cursor {
+            block: BlockId(1),
+            offset: 0
+        }),
+        "仅滚轮滚动不应移动光标"
+    );
+    assert_ne!(
+        state.editor.top_visible_block(),
+        Some(BlockId(1)),
+        "滚动后视口顶部块应变化"
+    );
+    assert_eq!(
+        state.outline_active_index(),
+        Some(1),
+        "仅滚动、不移动光标时大纲高亮应跟随视口变为第二章"
+    );
+}

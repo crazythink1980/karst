@@ -69,6 +69,26 @@ pub(crate) fn current_outline_index(
     active
 }
 
+impl UiState {
+    /// 当前大纲高亮索引：优先按编辑器滚动视口顶部块定位（仅滚动也会更新），
+    /// 尚未布局/无滚动信息时回退到光标块。
+    pub(crate) fn outline_active_index(&self) -> Option<usize> {
+        let document = self.editor.document();
+        let entries = extract_outline(document);
+        if entries.is_empty() {
+            return None;
+        }
+        let anchor = self.editor.top_visible_block().or_else(|| {
+            self.editor
+                .cursor()
+                .cursor
+                .as_ref()
+                .map(|cursor| cursor.block)
+        });
+        current_outline_index(&entries, anchor, document)
+    }
+}
+
 pub(crate) fn render_outline_panel(ui: &mut egui::Ui, state: &mut UiState) {
     let tokens = state.tokens.clone();
     let document = state.editor.document();
@@ -83,13 +103,7 @@ pub(crate) fn render_outline_panel(ui: &mut egui::Ui, state: &mut UiState) {
         );
         return;
     }
-    let cursor_block = state
-        .editor
-        .cursor()
-        .cursor
-        .as_ref()
-        .map(|cursor| cursor.block);
-    let active = current_outline_index(&entries, cursor_block, document);
+    let active = state.outline_active_index();
     let mut clicked: Option<BlockId> = None;
 
     egui::ScrollArea::vertical()

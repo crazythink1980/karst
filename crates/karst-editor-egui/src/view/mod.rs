@@ -591,6 +591,13 @@ impl EditorView {
     }
 
     /// 当前滚动偏移（上一次 `show` 时的 `viewport.min.y`）。
+    /// 当前滚动视口顶部附近的块（大纲 scroll-spy 使用，不依赖光标）。
+    pub fn top_visible_block(&self) -> Option<BlockId> {
+        self.layout_cache
+            .block_at_y(self.scroll_y + 1.0)
+            .map(|(block_id, _)| block_id)
+    }
+
     pub fn scroll_y(&self) -> f32 {
         self.scroll_y
     }
