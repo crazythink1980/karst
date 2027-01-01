@@ -972,6 +972,78 @@ impl UiState {
         super::wikilink::refresh_wikilink_suggestions(self);
     }
 
+    /// 处理编辑器 Ctrl/Cmd+Click 的标准链接：仅允许 http/https/mailto；
+    /// 相对 `.md` 尝试在 vault 内打开对应笔记，危险 scheme 拒绝并 Toast。
+    pub(crate) fn open_link_request(&mut self, backend: &Arc<dyn Backend>, target: &str) {
+        let target = target.trim();
+        if target.is_empty() {
+            return;
+        }
+        if target.starts_with('#') {
+            self.push_toast("暂不支持笔记内锚点链接", super::ToastLevel::Warn);
+            return;
+        }
+        let scheme = target.find(':').and_then(|index| {
+            let prefix = &target[..index];
+            (!prefix.is_empty()
+                && prefix
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))
+            .then(|| prefix.to_ascii_lowercase())
+        });
+        if let Some(scheme) = scheme {
+            if matches!(scheme.as_str(), "http" | "https" | "mailto") {
+                if let Err(e) = backend.open_url(target) {
+                    self.error_message = Some(format!("打开链接失败：{e}"));
+                }
+            } else {
+                self.push_toast(
+                    format!("已拒绝不安全的链接：{target}"),
+                    super::ToastLevel::Error,
+                );
+            }
+            return;
+        }
+        // 相对路径：先尝试当前笔记目录，再尝试 vault 内路径后缀匹配。
+        let candidate = self
+            .current_note_path
+            .as_ref()
+            .and_then(|path| path.parent())
+            .map(|dir| dir.join(target));
+        let found = self
+            .note_list
+            .iter()
+            .find(|note| {
+                candidate
+                    .as_ref()
+                    .is_some_and(|candidate| &note.path == candidate)
+                    || note.path.ends_with(target.trim_start_matches("./"))
+            })
+            .map(|note| note.path.clone());
+        if let Some(path) = found {
+            if let Err(e) = self.switch_note(backend, path) {
+                self.error_message = Some(format!("打开链接失败：{e}"));
+            }
+        } else {
+            self.push_toast(format!("未找到链接目标：{target}"), super::ToastLevel::Warn);
+        }
+    }
+
+    /// Ctrl/Cmd+Click 行内标签：多选语义切换 `tags_filter` 并给出 Toast。
+    pub(crate) fn toggle_tag_filter(&mut self, tag: &str) {
+        let tag = tag.trim().trim_start_matches('#').trim();
+        if tag.is_empty() {
+            return;
+        }
+        if let Some(index) = self.tags_filter.iter().position(|item| item == tag) {
+            self.tags_filter.remove(index);
+            self.push_toast(format!("已取消筛选 #{tag}"), super::ToastLevel::Info);
+        } else {
+            self.tags_filter.push(tag.to_owned());
+            self.push_toast(format!("已筛选 #{tag}"), super::ToastLevel::Info);
+        }
+    }
+
     /// 按标题打开 Wikilink 指向的笔记（M5）；未找到返回错误。
     pub fn open_wikilink(
         &mut self,

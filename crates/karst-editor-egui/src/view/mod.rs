@@ -114,15 +114,21 @@ pub struct EditorView {
     image_cache: image::ImageCache,
     /// 点击非当前块中的 Wikilink 时暂存的跳转目标（由 karst-ui 取走并切换笔记）。
     wikilink_request: Option<String>,
+    /// Ctrl/Cmd+Click 标准链接时暂存的 URL（由 karst-ui 取走并打开）。
+    link_request: Option<String>,
+    /// Ctrl/Cmd+Click 行内标签时暂存的标签名（由 karst-ui 取走并切换筛选）。
+    tag_request: Option<String>,
     /// 上一次绘制时的光标屏幕矩形（供命令面板/Wikilink 补全弹窗定位）。
     last_caret_rect: Option<egui::Rect>,
     /// 脚注跳转后的返回栈（Alt+Left 返回来源位置）。
     navigation_back: Vec<Cursor>,
     /// 下一次绘制后滚动到光标（脚注跳转等程序性光标移动用）。
     pending_scroll_to_cursor: bool,
-    /// 行内块鼠标按下时捕获的链接目标（避免灰色揭示标记改变布局后松手命中偏移）。
+    /// 行内块鼠标按下时捕获的链接/标签目标（避免揭示标记改变布局后松手命中偏移）。
     pending_click_wikilink: Option<String>,
     pending_click_footnote: Option<String>,
+    pending_click_link: Option<String>,
+    pending_click_tag: Option<String>,
     /// 正在以源码方式编辑的表格块。
     ///
     /// 表格默认渲染为网格；只有用户点击表格、按 Enter 或开始输入时才进入源码编辑，
@@ -199,11 +205,15 @@ impl EditorView {
             attachment_root: None,
             image_cache: image::ImageCache::new(),
             wikilink_request: None,
+            link_request: None,
+            tag_request: None,
             last_caret_rect: None,
             navigation_back: Vec::new(),
             pending_scroll_to_cursor: false,
             pending_click_wikilink: None,
             pending_click_footnote: None,
+            pending_click_link: None,
+            pending_click_tag: None,
             table_edit_source: None,
             table_cell_edit: None,
             pending_table_cell_move: None,
@@ -346,6 +356,16 @@ impl EditorView {
     /// 取走本帧点击 Wikilink 产生的跳转目标（`karst-ui` 负责按标题切换笔记）。
     pub fn take_wikilink_request(&mut self) -> Option<String> {
         self.wikilink_request.take()
+    }
+
+    /// 取走 Ctrl/Cmd+Click 标准链接请求。
+    pub fn take_link_request(&mut self) -> Option<String> {
+        self.link_request.take()
+    }
+
+    /// 取走 Ctrl/Cmd+Click 行内标签请求（不含 `#`）。
+    pub fn take_tag_request(&mut self) -> Option<String> {
+        self.tag_request.take()
     }
 
     /// 上一次绘制时的光标屏幕矩形（用于弹窗定位）。

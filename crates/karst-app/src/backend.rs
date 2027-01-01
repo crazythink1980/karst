@@ -449,6 +449,42 @@ impl NoteStore for App {
         }
     }
 
+    fn open_url(&self, url: &str) -> Result<(), UiError> {
+        let url = url.trim();
+        if url.is_empty() {
+            return Err(UiError::new("链接为空"));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            std::process::Command::new("xdg-open")
+                .arg(url)
+                .spawn()
+                .map_err(|e| UiError::new(format!("打开链接失败：{e}")))?;
+            Ok(())
+        }
+        #[cfg(target_os = "windows")]
+        {
+            std::process::Command::new("cmd")
+                .args(["/C", "start", "", url])
+                .spawn()
+                .map_err(|e| UiError::new(format!("打开链接失败：{e}")))?;
+            Ok(())
+        }
+        #[cfg(target_os = "macos")]
+        {
+            std::process::Command::new("open")
+                .arg(url)
+                .spawn()
+                .map_err(|e| UiError::new(format!("打开链接失败：{e}")))?;
+            Ok(())
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+        {
+            let _ = url;
+            Err(UiError::new("当前平台暂不支持打开链接"))
+        }
+    }
+
     fn open_trash_dir(&self) -> Result<(), UiError> {
         let trash_dir = self.vault.trash_dir();
         std::fs::create_dir_all(&trash_dir)

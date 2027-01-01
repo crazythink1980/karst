@@ -177,6 +177,10 @@ impl EditorView {
                             self.pointer_gesture_consumed = true;
                             self.pending_click_wikilink = None;
                             self.pending_click_footnote = None;
+                            self.pending_click_link = None;
+                            self.pending_click_tag = None;
+                            self.pending_click_link = None;
+                            self.pending_click_tag = None;
                             self.table_edit_source = None;
                             self.image_source = None;
                             self.table_cell_edit = None;
@@ -219,6 +223,10 @@ impl EditorView {
                             self.pointer_gesture_consumed = true;
                             self.pending_click_wikilink = None;
                             self.pending_click_footnote = None;
+                            self.pending_click_link = None;
+                            self.pending_click_tag = None;
+                            self.pending_click_link = None;
+                            self.pending_click_tag = None;
                         } else if response.double_clicked() && !inline_text {
                             // 表格/图片整块选中后双击：表格进入单元格编辑；图片保持选中
                             //（图片源码由 Ctrl/Cmd+Enter 进入）。
@@ -258,6 +266,10 @@ impl EditorView {
                             self.selected_block = None;
                             self.pending_click_wikilink = None;
                             self.pending_click_footnote = None;
+                            self.pending_click_link = None;
+                            self.pending_click_tag = None;
+                            self.pending_click_link = None;
+                            self.pending_click_tag = None;
                             // 跨块拖选：允许焦点块与 anchor 不同（渲染态命中已映射回源码偏移）。
                             // 经过图片/表格/代码块等非行内文本块时，按拖动方向吸附到块首/块尾，
                             // 不改变块自身的渲染/编辑模式，避免高度变化导致来回切换激活。
@@ -303,10 +315,17 @@ impl EditorView {
                             // 行内渲染块（Paragraph/Heading/ListItem/Quote/FootnoteDef）：
                             // 按下即记录选区 anchor，拖动由上面的分支扩展；不切换源码模式。
                             if response.clicked() {
+                                let command = ui.input(|i| i.modifiers.command);
                                 let footnote = self.pending_click_footnote.take();
                                 let wikilink = self.pending_click_wikilink.take();
+                                let link = self.pending_click_link.take();
+                                let tag = self.pending_click_tag.take();
                                 self.pointer_anchor = None;
-                                if let Some(label) = footnote
+                                if command && let Some(target) = link {
+                                    self.link_request = Some(target);
+                                } else if command && let Some(tag) = tag {
+                                    self.tag_request = Some(tag);
+                                } else if let Some(label) = footnote
                                     && self.jump_to_footnote(&label)
                                 {
                                     output.cursor_moved = true;
@@ -332,6 +351,13 @@ impl EditorView {
                                     self.block_by_id(c.block).and_then(|block| {
                                         super::hit_test::wikilink_target_at(block, c.offset)
                                     });
+                                self.pending_click_link =
+                                    self.block_by_id(c.block).and_then(|block| {
+                                        super::hit_test::link_target_at(block, c.offset)
+                                    });
+                                self.pending_click_tag = self
+                                    .block_by_id(c.block)
+                                    .and_then(|block| super::hit_test::tag_at(block, c.offset));
                                 let snapshot = EditorSelectionSnapshot {
                                     cursor: Some(c),
                                     selection: None,
@@ -347,6 +373,10 @@ impl EditorView {
                             self.pointer_anchor = None;
                             self.pending_click_wikilink = None;
                             self.pending_click_footnote = None;
+                            self.pending_click_link = None;
+                            self.pending_click_tag = None;
+                            self.pending_click_link = None;
+                            self.pending_click_tag = None;
                             let selectable = self
                                 .block_by_id(c.block)
                                 .is_some_and(|block| super::is_selectable_block(&block.kind));
@@ -407,6 +437,8 @@ impl EditorView {
             self.pointer_gesture_consumed = false;
             self.pending_click_wikilink = None;
             self.pending_click_footnote = None;
+            self.pending_click_link = None;
+            self.pending_click_tag = None;
         }
         self.focused = ui.memory(|m| m.has_focus(editor_id));
         if !self.focused {
@@ -561,6 +593,37 @@ impl EditorView {
 
         // 表格单元格内联编辑器覆盖在网格之上（在块绘制之后、选区/光标之前）。
         self.paint_table_cell_editor(ui, content_rect, text_left, output);
+
+        // 悬停提示：标准链接/自动链接显示目标 URL，行内标签与 Wikilink 显示可执行动作。
+        if response.hovered() && !self.input_suspended && !cell_edit_active {
+            if let Some(pointer) = response.hover_pos() {
+                let text_rect = Self::visible_text_rect(content_rect, viewport, layout_width);
+                let active_now = self.source_block_id();
+                if let Some((c, _)) = self.hit_test_pointer(
+                    pointer,
+                    text_rect,
+                    content_rect,
+                    scroll_y,
+                    active_now,
+                    ui.ctx(),
+                ) && let Some(block) = self.block_by_id(c.block)
+                {
+                    let tooltip = super::hit_test::link_target_at(block, c.offset)
+                        .map(|url| format!("Ctrl/Cmd+Click 打开链接：{url}"))
+                        .or_else(|| {
+                            super::hit_test::tag_at(block, c.offset)
+                                .map(|tag| format!("Ctrl/Cmd+Click 筛选标签：#{tag}"))
+                        })
+                        .or_else(|| {
+                            super::hit_test::wikilink_target_at(block, c.offset)
+                                .map(|target| format!("打开笔记：{target}"))
+                        });
+                    if let Some(text) = tooltip {
+                        response.show_tooltip_text(text);
+                    }
+                }
+            }
+        }
 
         let snapshot = self.session.cursor().clone();
 

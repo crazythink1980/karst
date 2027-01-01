@@ -52,6 +52,7 @@ struct MockInner {
     clipper_token: String,
     ai_config: AiConfigView,
     saved_ai_config: Option<AiConfigView>,
+    opened_urls: Vec<String>,
 }
 
 struct MockBackend {
@@ -206,6 +207,10 @@ impl Backend for MockBackend {
 }
 
 impl crate::backend::NoteStore for MockBackend {
+    fn open_url(&self, url: &str) -> Result<(), UiError> {
+        self.lock().opened_urls.push(url.to_owned());
+        Ok(())
+    }
     fn create_new_note(&self) -> Result<(NoteId, PathBuf), UiError> {
         let mut guard = self.lock();
         guard.calls.push("create_new_note");
@@ -7142,4 +7147,56 @@ fn search_filter_chips_render_and_click_removes_filter() {
         state.search_query, "hello",
         "点击 chip 应只移除对应过滤条件"
     );
+}
+
+// ---------- 标准链接 / #标签点击（评审后第二批 A） ----------
+
+#[test]
+fn open_link_request_allows_safe_schemes_and_rejects_dangerous_ones() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.open_link_request(&backend, "https://example.com/path");
+    state.open_link_request(&backend, "mailto:user@example.com");
+    {
+        let guard = mock.lock();
+        assert_eq!(
+            guard.opened_urls,
+            vec![
+                "https://example.com/path".to_owned(),
+                "mailto:user@example.com".to_owned()
+            ]
+        );
+    }
+    let before = state.toasts.len();
+    state.open_link_request(&backend, "javascript:alert(1)");
+    assert!(
+        mock.lock().opened_urls.len() == 2,
+        "危险 scheme 不得调用 open_url"
+    );
+    assert!(
+        state
+            .toasts
+            .iter()
+            .rev()
+            .any(|toast| toast.message.contains("已拒绝不安全的链接")),
+        "危险 scheme 应给出 Toast"
+    );
+    let _ = before;
+}
+
+#[test]
+fn toggle_tag_filter_adds_and_removes_tag_multiselect() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.toggle_tag_filter("rust");
+    assert_eq!(state.tags_filter, vec!["rust".to_owned()]);
+    state.toggle_tag_filter("#设计");
+    assert_eq!(
+        state.tags_filter,
+        vec!["rust".to_owned(), "设计".to_owned()]
+    );
+    state.toggle_tag_filter("rust");
+    assert_eq!(state.tags_filter, vec!["设计".to_owned()]);
 }

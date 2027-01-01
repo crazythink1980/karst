@@ -80,6 +80,71 @@ impl EditorView {
     }
 }
 
+/// 若 `offset` 落在标准 Markdown 链接/自动链接的可点击文本内，返回目标 URL。
+///
+/// 支持 `[text](url)`（含嵌套括号）与 `<https://...>` 自动链接；不处理引用式链接。
+pub(crate) fn link_target_at(block: &karst_core::Block, offset: usize) -> Option<String> {
+    use karst_markdown::{InlineRunKind, InlineStyle, parse_inline};
+    let runs = parse_inline(&block.text);
+    let run = runs.iter().find(|run| {
+        offset >= run.source_start
+            && offset <= run.source_end
+            && run.has_style(InlineStyle::LINK)
+            && !matches!(run.kind, InlineRunKind::WikiLink | InlineRunKind::Image)
+    })?;
+    let chars: Vec<char> = block.text.chars().collect();
+    let len = chars.len();
+    // 自动链接：<https://...>（run 文本就是 URL，前后字符为 < >）
+    if chars.get(run.source_start.saturating_sub(1)) == Some(&'<')
+        && chars.get(run.source_end) == Some(&'>')
+    {
+        let target: String = chars[run.source_start.min(len)..run.source_end.min(len)]
+            .iter()
+            .collect();
+        let target = target.trim();
+        return (!target.is_empty()).then(|| target.to_owned());
+    }
+    // 行内链接：从 run 尾部找到 `](`（支持目标 URL 内成对括号与反斜杠转义）。
+    let mut i = run.source_end.min(len);
+    while i + 1 < len {
+        if chars[i] == ']' && chars[i + 1] == '(' {
+            let start = i + 2;
+            let mut depth = 1i32;
+            let mut j = start;
+            while j < len {
+                match chars[j] {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            let target: String = chars[start..j].iter().collect();
+                            let target = target.trim();
+                            return (!target.is_empty()).then(|| target.to_owned());
+                        }
+                    }
+                    '\\' => j += 1,
+                    _ => {}
+                }
+                j += 1;
+            }
+            return None;
+        }
+        i += 1;
+    }
+    None
+}
+
+/// 若 `offset` 落在行内 `#标签` run 内，返回不带 `#` 的标签名。
+pub(crate) fn tag_at(block: &karst_core::Block, offset: usize) -> Option<String> {
+    use karst_markdown::{InlineRunKind, parse_inline};
+    let runs = parse_inline(&block.text);
+    let run = runs.iter().find(|run| {
+        run.kind == InlineRunKind::Tag && offset >= run.source_start && offset <= run.source_end
+    })?;
+    let tag = run.text.trim().trim_start_matches('#').trim();
+    (!tag.is_empty()).then(|| tag.to_owned())
+}
+
 /// 光标/点击位置所在的“词”范围（字母/数字/下划线/连字符/CJK 连续段）。
 pub(crate) fn word_range_at(text: &str, offset: usize) -> (usize, usize) {
     let chars: Vec<char> = text.chars().collect();

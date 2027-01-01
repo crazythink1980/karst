@@ -116,6 +116,8 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
     let mut topbar_remove_ai_markers = false;
     let mut empty_new_note = false;
     let mut wikilink_target: Option<String> = None;
+    let mut link_target: Option<String> = None;
+    let mut tag_target: Option<String> = None;
     let now = Instant::now();
     ctx.root_ui(|ui| {
         // 先铺满主题画布背景：面板分隔线/子像素缝隙不再透出窗口透明黑底。
@@ -461,6 +463,12 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
                 if let Some(target) = state.editor.take_wikilink_request() {
                     wikilink_target = Some(target);
                 }
+                if let Some(target) = state.editor.take_link_request() {
+                    link_target = Some(target);
+                }
+                if let Some(tag) = state.editor.take_tag_request() {
+                    tag_target = Some(tag);
+                }
             });
 
         // Toast（右下角，队列顺序显示，3 秒淡出）
@@ -484,6 +492,12 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
         && let Err(e) = state.open_wikilink(backend, &target)
     {
         state.error_message = Some(e.to_string());
+    }
+    if let Some(target) = link_target {
+        state.open_link_request(backend, &target);
+    }
+    if let Some(tag) = tag_target {
+        state.toggle_tag_filter(&tag);
     }
     if topbar_new_note || empty_new_note {
         if let Err(e) = state.create_note(backend) {

@@ -5046,3 +5046,84 @@ fn image_background_decode_loading_ready_cache_hit_and_mtime_invalidation() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn link_and_tag_targets_detect_markdown_source_ranges() {
+    use super::hit_test::{link_target_at, tag_at};
+    let block = para(1, "[link](https://example.com/a_(b)) and #rust");
+    let chars: Vec<char> = block.text.chars().collect();
+    let link_pos = chars
+        .windows(4)
+        .position(|w| w == ['l', 'i', 'n', 'k'])
+        .unwrap();
+    assert_eq!(
+        link_target_at(&block, link_pos + 1).as_deref(),
+        Some("https://example.com/a_(b)")
+    );
+    let tag_pos = chars
+        .windows(5)
+        .position(|w| w == ['#', 'r', 'u', 's', 't'])
+        .unwrap();
+    assert_eq!(tag_at(&block, tag_pos + 2).as_deref(), Some("rust"));
+
+    let auto = para(2, "see <https://example.com/x> end");
+    assert_eq!(
+        link_target_at(&auto, 10).as_deref(),
+        Some("https://example.com/x")
+    );
+    assert!(link_target_at(&para(3, "plain text"), 2).is_none());
+    assert!(tag_at(&para(4, "# 标题"), 1).is_none());
+}
+
+#[test]
+fn ctrl_click_standard_link_and_tag_emit_editor_requests() {
+    let mut v = view(vec![
+        para(1, "[link](https://example.com) "),
+        para(2, "#rust"),
+    ]);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    let click = |ctx: &egui::Context, v: &mut EditorView, pos: egui::Pos2| {
+        for pressed in [true, false] {
+            let out = ctx.run_pass(
+                egui::RawInput {
+                    time: Some(if pressed { 0.0 } else { 0.05 }),
+                    screen_rect: Some(rect),
+                    focused: true,
+                    events: vec![
+                        egui::Event::ModifiersChanged(egui::Modifiers::COMMAND),
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::COMMAND,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |ctx| {
+                    ctx.root_ui(|ui| {
+                        let _ = v.show(ui);
+                    });
+                },
+            );
+            out.drop_without_applying_deltas();
+        }
+    };
+    // 第一个块链接文本从文本列左缘开始；点击 “link” 区域。
+    click(&ctx, &mut v, pos2(40.0, 10.0));
+    assert_eq!(
+        v.take_link_request().as_deref(),
+        Some("https://example.com"),
+        "Ctrl/Cmd+Click 标准链接应产生 link_request"
+    );
+    let top2 = v.layout_cache.block_top(BlockId(2)).unwrap();
+    click(&ctx, &mut v, pos2(40.0, top2 + 10.0));
+    assert_eq!(
+        v.take_tag_request().as_deref(),
+        Some("rust"),
+        "Ctrl/Cmd+Click #标签应产生 tag_request"
+    );
+}
