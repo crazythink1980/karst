@@ -8,7 +8,7 @@ use std::time::Instant;
 use egui::{Pos2, Vec2};
 use karst_core::{
     Block, BlockId, BlockKind, Command, CommandEffect, Cursor, Document, EditorSelectionSnapshot,
-    visible_char_len,
+    fnv1a64, strip_ai_marker, visible_char_len,
 };
 use karst_editor::{
     BlockIdAllocator, DocumentSession, ImeState, LayoutCache, MemoryLayoutCache, Style,
@@ -98,6 +98,10 @@ pub struct EditorView {
     source_paints: HashMap<BlockId, Arc<SourcePaint>>,
     /// 正在编辑的大代码块高亮防抖 deadline：`block_id -> (content_hash, deadline)`。
     code_highlight_pending: HashMap<BlockId, (u64, Instant)>,
+    /// `RevealState` 缓存：`(block_id, visible_text_hash, cursor_offset, state)`。
+    cached_reveal: Option<(BlockId, u64, usize, RevealState)>,
+    #[cfg(test)]
+    pub(crate) reveal_compute_count: usize,
     /// 已为哪个文档版本建立 `block_index` 与列表编号缓存。
     cached_revision: u64,
     /// `BlockId -> document.blocks` 下标，避免每帧线性查找块。
@@ -186,6 +190,9 @@ impl EditorView {
             rendered_paints: HashMap::new(),
             source_paints: HashMap::new(),
             code_highlight_pending: HashMap::new(),
+            cached_reveal: None,
+            #[cfg(test)]
+            reveal_compute_count: 0,
             cached_revision: 0,
             block_index: HashMap::new(),
             cached_list_markers: HashMap::new(),
@@ -259,6 +266,7 @@ impl EditorView {
         self.rendered_paints.clear();
         self.source_paints.clear();
         self.code_highlight_pending.clear();
+        self.cached_reveal = None;
         self.image_cache.clear();
         self.layout_width = None;
         self.layout_pixels_per_point = None;
@@ -619,7 +627,10 @@ impl EditorView {
     }
 
     /// 当前帧的行内揭示状态（M2.5）。
-    pub(crate) fn reveal_state(&self) -> RevealState {
+    ///
+    /// 缓存 key = `(block_id, 可见文本 hash, cursor_offset)`（失焦时不读缓存也不写入）；
+    /// 光标在块内不动、文本不变时每帧复用，避免重复 `parse_inline`。
+    pub(crate) fn reveal_state(&mut self) -> RevealState {
         if !self.focused {
             return RevealState::default();
         }
@@ -629,6 +640,7 @@ impl EditorView {
         let Some(block) = self.block_by_id(cursor.block) else {
             return RevealState::default();
         };
+        let block_id = block.id;
         if matches!(
             block.kind,
             BlockKind::CodeBlock { .. }
@@ -637,11 +649,26 @@ impl EditorView {
                 | BlockKind::Image { .. }
         ) {
             return RevealState {
-                source_block: Some(block.id),
+                source_block: Some(block_id),
                 ..RevealState::default()
             };
         }
-        RevealState::compute(block, cursor.offset)
+        let visible = strip_ai_marker(&block.text);
+        let text_hash = fnv1a64(visible.as_bytes());
+        if let Some((cached_id, cached_hash, cached_offset, cached)) = &self.cached_reveal
+            && *cached_id == block_id
+            && *cached_hash == text_hash
+            && *cached_offset == cursor.offset
+        {
+            return cached.clone();
+        }
+        let state = RevealState::compute(block, cursor.offset);
+        #[cfg(test)]
+        {
+            self.reveal_compute_count += 1;
+        }
+        self.cached_reveal = Some((block_id, text_hash, cursor.offset, state.clone()));
+        state
     }
 
     /// 光标离开表格或表格不再是表格时，退出表格源码编辑状态。

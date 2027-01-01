@@ -28,7 +28,7 @@
 
 **M3b（图片 + 附件）已完成（2026-12-24）**：`BlockKind::Image { url, alt }` 与行内 `InlineRunKind::Image`/`InlineImage`、内容寻址 `store_attachment`（SHA-256）、本地 PNG/JPEG 纹理渲染、缺失/远程占位、拖放与剪贴板图片粘贴均已落地；剪贴板使用 egui-winit 的 `Event::PasteImage`，Linux Wayland 拖放由 `karst-shell` 原生 `wl_data_device` 桥接补齐；基准对比见 `BENCH-BASELINE.md`。
 
-当前门禁：**936 个测试全绿**；`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --all-targets -- -D warnings`、基准可运行。系统基线：见 `docs/BENCH-BASELINE.md`。
+当前门禁：**937 个测试全绿**；`cargo fmt --all -- --check`、`cargo clippy --offline --workspace --all-targets -- -D warnings`、基准可运行。系统基线：见 `docs/BENCH-BASELINE.md`。
 
 **优先级调整说明**：原设计把剪藏桥放在 M3、AI 放在 M4；考虑到 Markdown 扩展结构刚刚闭环且编辑器是当前核心使用路径，新计划先完成 Markdown/编辑体验（M3a/M3b–M5），再进入 UI 产品闭环、剪藏桥、AI、平台与同步（M5.5、M6–M9）。**当前 UI 缺少新建/删除/重命名笔记、标签编辑、属性/设置等基本产品能力，因此 UI 补全（M5.5）必须先于剪藏桥。**
 
@@ -260,15 +260,15 @@
 
 > **M7a 已完成（2026-12-27）**：`karst-ai` 仅依赖 `karst-core`，实现 `AiProvider`/`MockProvider`/`validate_proposal`；`EditorView::validate_batch` 克隆试算；`karst-ui` 实现 `ModalKind::AiProposal` diff 卡片、接受/拒绝、过期/非法提案零改动、journal/自动保存/撤销；`karst-app` 通过 `Intent::RequestAiProposal` + `BackendEvent::AiProposalReady/AiProposalUnavailable` 接 MockProvider；命令面板新增“AI 排版建议”。详见 [M7a-REPORT-2026-12-27.md](M7a-REPORT-2026-12-27.md)。全量 **859** 测试通过。
 >
-> **M7c 已完成（2026-12-27）**：`karst-core` 新增 AI 标记辅助（`AI_MARKER`/`strip_ai_marker`/`visible_char_len`/`append_ai_marker` 去重/`kind_supports_ai_marker`/`remove_ai_markers_commands`）与 `document_content_hash`（去标记；排除 updated/created/extra）；`AiProposal.base_content_hash`；`karst-ai` prompt/diff 使用可见文本并写基线哈希；`karst-editor` `apply_ai_batch` 同批次写标记且 Split/Merge/跨块删除/Exit/SetBlockKind 标记感知；`karst-editor-egui` 非当前块剔除标记、当前块灰色揭示、光标跳过标记区间与 End 跳可见末尾；`karst-ui` 手动请求携带编辑器快照、双校验过期、历史 20 条、右侧可折叠 AI 面板（当前笔记待确认/暂存/历史、请求、查看、重新生成；默认折叠；顶栏按钮/关闭按钮/`Ctrl/Cmd+Shift+\`；session 持久化）、命令面板与顶栏 `…` 菜单“移除当前笔记的 AI 标记”；`karst-app` `AiRuntime` 接受快照并校验 `base_content_hash`，降级三组自动化 mock 测试；全量 **936** 测试通过。真实 Ollama/远程手工验收模板见 [M7c-REPORT-2026-12-27.md](M7c-REPORT-2026-12-27.md)（待用户实测）。本地 ONNX/Candle 运行时仍未实现。
+> **M7c 已完成（2026-12-27）**：`karst-core` 新增 AI 标记辅助（`AI_MARKER`/`strip_ai_marker`/`visible_char_len`/`append_ai_marker` 去重/`kind_supports_ai_marker`/`remove_ai_markers_commands`）与 `document_content_hash`（去标记；排除 updated/created/extra）；`AiProposal.base_content_hash`；`karst-ai` prompt/diff 使用可见文本并写基线哈希；`karst-editor` `apply_ai_batch` 同批次写标记且 Split/Merge/跨块删除/Exit/SetBlockKind 标记感知；`karst-editor-egui` 非当前块剔除标记、当前块灰色揭示、光标跳过标记区间与 End 跳可见末尾；`karst-ui` 手动请求携带编辑器快照、双校验过期、历史 20 条、右侧可折叠 AI 面板（当前笔记待确认/暂存/历史、请求、查看、重新生成；默认折叠；顶栏按钮/关闭按钮/`Ctrl/Cmd+Shift+\`；session 持久化）、命令面板与顶栏 `…` 菜单“移除当前笔记的 AI 标记”；`karst-app` `AiRuntime` 接受快照并校验 `base_content_hash`，降级三组自动化 mock 测试；全量 **937** 测试通过。真实 Ollama/远程手工验收模板见 [M7c-REPORT-2026-12-27.md](M7c-REPORT-2026-12-27.md)（待用户实测）。本地 ONNX/Candle 运行时仍未实现。
 >
 > **M7b 部分完成（2026-12-27）**：已实现 `karst-ai` 剪藏排版 prompt（当前笔记 ≤120 块、每块 ≤2000 字符、明确不可信内容）与严格 JSON 白名单解析（`set_meta`/`set_block_kind`/`replace_text`/`delete_block`/`split_block`，删除需摘要含“删除”、不可删唯一块、split 必须中间偏移）；`karst-vault` `AiSettings` 扩展；`karst-ui` `AiMode`/`AiConfigView`/`AiControl`、设置页 AI 卡片、剪藏 `ClipImported` 自动请求（`auto: true`，不自动应用）、非当前笔记提案暂存并在打开时展示；`karst-app` `ai_provider` 实现 Ollama `/api/tags` 500ms 探测 + `/api/chat`、OpenAI 兼容远程 `/chat/completions`（Bearer）、60s 超时与错误脱敏、HTTP 状态/提供方错误信息透出、缺省 `/v1` 回退；全量 **879** 测试通过。**本地 ONNX/Candle 运行时未实现**：`ort`/`candle-*`/`tokenizers` 未离线缓存且需新增依赖确认；真实 Ollama/远程服务需用户环境手工验收；`<!-- karst:ai -->` 标记与右侧面板已由 M7c 补齐。详见 [M7b-REPORT-2026-12-27.md](M7b-REPORT-2026-12-27.md)。
 
 > **结合 Hortus 的项目评审（2027-01-01）**：完整评审见 [PROJECT-REVIEW-2027-01-01-HORTUS.md](PROJECT-REVIEW-2027-01-01-HORTUS.md)，覆盖代码结构/可扩展性/可读性/Markdown 功能/编辑体验，给出阶段 A（结构清理与度量）、B（渲染性能：源码块缓存、侧栏虚拟化、图片后台解码）、C（查找替换、表格/格式动作、链接/标签交互、大纲）、D（嵌入/反链/数学/Mermaid/阅读模式）的路线与验收清单；本轮不新增实现。
 
-> **参考 Hortus 的 Markdown 语义增强（2027-01-01）**：克隆参考 <https://github.com/groundgrounder/Hortus>（AGPL-3.0-only，仅作设计参考，未复制代码），完成第一轮：`%%...%%` 与 HTML `<!--...-->` 注释（源码保留；非活动块隐藏、当前块灰色显示；代码/数学/链接目标等受保护；支持跨行与表格单元格）；正文行内标签 `#tag`/`#父/子`（`InlineRunKind::Tag` 链接色、`extract_inline_tags`、并入 `NoteSummary.tags`，侧栏标签/搜索 `#标签` 可用）；表格单元格编辑提交时转义 `|` 防止拆列。差异矩阵与后续 P1/P2 清单见 [HORTUS-MARKDOWN-REFERENCE-2027-01-01.md](HORTUS-MARKDOWN-REFERENCE-2027-01-01.md)：表格无损模型/CJK 对齐与行列操作、完整格式动作、Wikilink 锚点/嵌入/反链/大纲、代码高亮语言扩展、公式/Mermaid（依赖决策）、独立阅读模式、`list_notes` 标签扫描性能优化。全量 **936** 测试通过。
+> **参考 Hortus 的 Markdown 语义增强（2027-01-01）**：克隆参考 <https://github.com/groundgrounder/Hortus>（AGPL-3.0-only，仅作设计参考，未复制代码），完成第一轮：`%%...%%` 与 HTML `<!--...-->` 注释（源码保留；非活动块隐藏、当前块灰色显示；代码/数学/链接目标等受保护；支持跨行与表格单元格）；正文行内标签 `#tag`/`#父/子`（`InlineRunKind::Tag` 链接色、`extract_inline_tags`、并入 `NoteSummary.tags`，侧栏标签/搜索 `#标签` 可用）；表格单元格编辑提交时转义 `|` 防止拆列。差异矩阵与后续 P1/P2 清单见 [HORTUS-MARKDOWN-REFERENCE-2027-01-01.md](HORTUS-MARKDOWN-REFERENCE-2027-01-01.md)：表格无损模型/CJK 对齐与行列操作、完整格式动作、Wikilink 锚点/嵌入/反链/大纲、代码高亮语言扩展、公式/Mermaid（依赖决策）、独立阅读模式、`list_notes` 标签扫描性能优化。全量 **937** 测试通过。
 
-> **搜索与侧栏小项（2026-12-28）**：侧栏标签区改为固定“标签”标题与“全部笔记”行，标签列表在剩余高度内独立垂直滚动（不限制标签数）；搜索框支持 `@笔记本` / `#标签` 过滤（多个 `#标签` 为 AND；`@未分类` 匹配无笔记本笔记；名称含空格用引号）、`@`/`#` 自动补全弹窗（↑/↓ 选择，Enter/Tab 补全，Esc 关闭，点击候选）；`Intent::Search` 增加 `allowed_note_ids`，`karst-index::search_with_filter` 在 SQL 中先过滤再 LIMIT 50（FTS5 与 LIKE 分支）。全量 **936** 测试通过。
+> **搜索与侧栏小项（2026-12-28）**：侧栏标签区改为固定“标签”标题与“全部笔记”行，标签列表在剩余高度内独立垂直滚动（不限制标签数）；搜索框支持 `@笔记本` / `#标签` 过滤（多个 `#标签` 为 AND；`@未分类` 匹配无笔记本笔记；名称含空格用引号）、`@`/`#` 自动补全弹窗（↑/↓ 选择，Enter/Tab 补全，Esc 关闭，点击候选）；`Intent::Search` 增加 `allowed_note_ids`，`karst-index::search_with_filter` 在 SQL 中先过滤再 LIMIT 50（FTS5 与 LIKE 分支）。全量 **937** 测试通过。
 
 **范围**：
 

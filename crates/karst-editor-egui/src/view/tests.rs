@@ -4898,3 +4898,70 @@ fn large_code_block_highlight_debounces_only_while_editing() {
         "deadline 到期后应重建带语法高亮的 SourcePaint"
     );
 }
+
+#[test]
+fn reveal_state_cache_avoids_recompute_until_key_changes() {
+    let mut v = view(vec![para(1, "**bold** text"), para(2, "**two**")]);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    v.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(1),
+            offset: 4,
+        }),
+        selection: None,
+    });
+    v.reveal_compute_count = 0;
+    let first = v.reveal_state();
+    assert_eq!(v.reveal_compute_count, 1);
+    let second = v.reveal_state();
+    assert_eq!(second, first);
+    assert_eq!(
+        v.reveal_compute_count, 1,
+        "光标/文本/块不变时不应重复 parse_inline"
+    );
+
+    v.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(1),
+            offset: 10,
+        }),
+        selection: None,
+    });
+    let _ = v.reveal_state();
+    assert_eq!(v.reveal_compute_count, 2, "光标 offset 变化应重算");
+    let _ = v.reveal_state();
+    assert_eq!(v.reveal_compute_count, 2);
+
+    let len = v.document().blocks[0].text.chars().count();
+    v.apply_batch(vec![Command::InsertText {
+        at: Cursor {
+            block: BlockId(1),
+            offset: len,
+        },
+        text: "!".to_owned(),
+    }])
+    .unwrap();
+    v.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(1),
+            offset: 10,
+        }),
+        selection: None,
+    });
+    let _ = v.reveal_state();
+    assert_eq!(v.reveal_compute_count, 3, "文本变化应使缓存失效");
+
+    v.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(2),
+            offset: 2,
+        }),
+        selection: None,
+    });
+    let _ = v.reveal_state();
+    assert_eq!(v.reveal_compute_count, 4, "切换块应重算");
+    let _ = v.reveal_state();
+    assert_eq!(v.reveal_compute_count, 4);
+}
