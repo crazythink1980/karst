@@ -398,8 +398,6 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
             }
         });
 
-        super::find::render_find_bar(ui, state);
-
         let sidebar_tokens = state.tokens.clone();
         let sidebar_width = state.sidebar_width;
         let panel_resp = widgets::sidebar(ui, &sidebar_tokens, sidebar_width, |ui| {
@@ -452,6 +450,8 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
                     }
                     return;
                 }
+                // 查找/替换：紧凑卡片位于编辑区上方（仅占正文区宽度，不遮挡正文/不横跨侧栏）。
+                super::find::render_find_bar(ui, state);
                 // 顶栏/侧栏菜单是在 CentralPanel 之前绘制的：此处再检查一次，
                 // 保证菜单打开的同一帧里编辑器也不会响应鼠标 hover/滚轮。
                 state

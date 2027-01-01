@@ -188,6 +188,8 @@ pub struct UiState {
     pub(crate) find_query: String,
     pub(crate) find_replace: String,
     pub(crate) find_case_sensitive: bool,
+    /// 是否展开替换行（Ctrl/Cmd+F 默认隐藏；搜索图标或 Ctrl/Cmd+H 切换）。
+    pub(crate) find_replace_visible: bool,
     pub(crate) find_matches: Vec<find::FindMatch>,
     pub(crate) find_current: usize,
     pub(crate) find_last_key: Option<(String, bool, u64)>,

@@ -31,6 +31,7 @@ pub enum Icon {
     Trash,
     ChevronRight,
     ChevronDown,
+    ChevronUp,
 }
 
 /// 新建笔记本可选的图标（存储名, 中文名）。
@@ -217,6 +218,12 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32, bg:
         Icon::ChevronDown => {
             painter.add(Shape::line(
                 vec![p(0.24, 0.36), p(0.50, 0.66), p(0.76, 0.36)],
+                stroke,
+            ));
+        }
+        Icon::ChevronUp => {
+            painter.add(Shape::line(
+                vec![p(0.24, 0.64), p(0.50, 0.34), p(0.76, 0.64)],
                 stroke,
             ));
         }

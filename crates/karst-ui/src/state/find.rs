@@ -11,6 +11,7 @@ use egui::{Key, Modifiers, RichText};
 use karst_core::{BlockId, Command, Cursor, EditorSelectionSnapshot, strip_ai_marker};
 
 use crate::backend::{Backend, UiError};
+use crate::icons::{Icon, icon_button_sized};
 use crate::widgets;
 
 use super::search_query::SearchQuery;
@@ -76,6 +77,7 @@ impl UiState {
             self.find_open = true;
             self.find_last_key = None;
         }
+        self.find_replace_visible = focus_replace;
         self.find_needs_focus = Some(if focus_replace {
             FindFocus::Replace
         } else {
@@ -92,6 +94,7 @@ impl UiState {
         self.find_query.clear();
         self.find_replace.clear();
         self.find_case_sensitive = false;
+        self.find_replace_visible = false;
         self.find_matches.clear();
         self.find_current = 0;
         self.find_last_key = None;
@@ -147,6 +150,47 @@ impl UiState {
         });
     }
 
+    pub(crate) fn toggle_find_replace_mode(&mut self) {
+        self.find_replace_visible = !self.find_replace_visible;
+        self.find_needs_focus = Some(if self.find_replace_visible {
+            FindFocus::Replace
+        } else {
+            FindFocus::Query
+        });
+    }
+
+    /// 回车提交：首次按当前输入计算匹配并跳到首处；已计算则按 Enter 前进/后退。
+    pub(crate) fn find_submit(&mut self, forward: bool) {
+        if self.find_query.trim().is_empty() {
+            self.find_last_key = None;
+            self.find_matches.clear();
+            self.find_current = 0;
+            self.prepare_find_highlights();
+            return;
+        }
+        let revision = self.editor.document_revision();
+        let key = (self.find_query.clone(), self.find_case_sensitive, revision);
+        if self.find_last_key.as_ref() == Some(&key) {
+            self.find_next(forward);
+            return;
+        }
+        self.find_last_key = Some(key);
+        self.find_matches = find_matches_in_document(
+            self.editor.document(),
+            &self.find_query,
+            self.find_case_sensitive,
+        );
+        self.find_current = if forward {
+            0
+        } else {
+            self.find_matches.len().saturating_sub(1)
+        };
+        if !self.find_matches.is_empty() {
+            self.jump_to_current_find();
+        }
+        self.prepare_find_highlights();
+    }
+
     pub(crate) fn find_next(&mut self, forward: bool) {
         self.ensure_find_matches();
         if self.find_matches.is_empty() {
@@ -170,6 +214,11 @@ impl UiState {
                 .map(|found| (found.block, found.start, found.end))
                 .collect();
             self.editor.set_find_highlights(highlights, None);
+            return;
+        }
+        if self.find_last_key.is_none() {
+            // 查找只在回车提交后计算；输入中不自动跳到匹配/高亮，避免打断输入。
+            self.editor.set_find_highlights(Vec::new(), None);
             return;
         }
         self.ensure_find_matches();
@@ -355,7 +404,6 @@ pub(crate) fn render_find_bar(ui: &mut egui::Ui, state: &mut UiState) {
         return;
     }
     let ctx = ui.ctx().clone();
-    state.ensure_find_matches();
     let tokens = state.tokens.clone();
     let query_id = egui::Id::unique("karst_find_query");
     let replace_id = egui::Id::unique("karst_find_replace");
@@ -365,20 +413,19 @@ pub(crate) fn render_find_bar(ui: &mut egui::Ui, state: &mut UiState) {
     let mut case_changed = false;
     let mut replace_current = false;
     let mut replace_all = false;
+    let mut toggle_replace = false;
     let mut close = false;
     let mut focused_in_bar = false;
 
-    // 查找/替换条占用顶部独立面板（位于主顶栏之下），把内容区向下推，
-    // 不再以悬浮 Area 覆盖当前匹配或正文（避免结果在视口顶部被遮住）。
-    egui::Panel::top("karst_find_bar")
-        .show_separator_line(false)
-        .frame(
-            egui::Frame::NONE
-                .fill(tokens.colors.bg_surface)
-                .stroke(egui::Stroke::new(1.0, tokens.colors.border_subtle))
-                .inner_margin(egui::Margin::symmetric(12, 8)),
-        )
-        .show(ui, |ui| {
+    ui.add_space(8.0);
+    let total_width = ui.available_width();
+    let card_width = (total_width - 24.0).clamp(280.0, 560.0);
+    let pad = ((total_width - card_width) * 0.5).max(0.0);
+
+    ui.horizontal(|ui| {
+        ui.add_space(pad);
+        ui.vertical(|ui| {
+            ui.set_width(card_width);
             ui.scope(|ui| {
                 let visuals = &mut ui.style_mut().visuals;
                 visuals.extreme_bg_color = tokens.colors.bg_input;
@@ -386,13 +433,28 @@ pub(crate) fn render_find_bar(ui: &mut egui::Ui, state: &mut UiState) {
                 visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, tokens.colors.border);
                 visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, tokens.colors.accent);
                 visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, tokens.colors.accent);
-                let total_width = ui.available_width();
-                let content_width = total_width.min(600.0);
-                let pad = ((total_width - content_width) * 0.5).max(0.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(pad);
-                    ui.vertical(|ui| {
-                        ui.set_width(content_width);
+                egui::Frame::NONE
+                    .fill(tokens.colors.bg_surface)
+                    .stroke(egui::Stroke::new(1.0, tokens.colors.border))
+                    .corner_radius(tokens.radius.md)
+                    .inner_margin(egui::Margin::symmetric(8, 6))
+                    .show(ui, |ui| {
+                        let searched = state.find_last_key.is_some();
+                        let match_label = if state.find_query.trim().is_empty() {
+                            String::new()
+                        } else if !searched {
+                            "回车搜索".to_owned()
+                        } else if state.find_matches.is_empty() {
+                            "无结果".to_owned()
+                        } else {
+                            format!(
+                                "{}/{}",
+                                state.find_current.min(state.find_matches.len() - 1) + 1,
+                                state.find_matches.len()
+                            )
+                        };
+                        let show_nav = searched && state.find_matches.len() > 1;
+                        let has_matches = searched && !state.find_matches.is_empty();
                         let focus_in_bar = ui.memory(|memory| {
                             memory.has_focus(query_id) || memory.has_focus(replace_id)
                         });
@@ -414,26 +476,39 @@ pub(crate) fn render_find_bar(ui: &mut egui::Ui, state: &mut UiState) {
                                 next = true;
                             }
                         }
-                        let match_label = if state.find_query.is_empty() {
-                            "0/0".to_owned()
-                        } else if state.find_matches.is_empty() {
-                            "无结果".to_owned()
-                        } else {
-                            format!(
-                                "{}/{}",
-                                state.find_current.min(state.find_matches.len() - 1) + 1,
-                                state.find_matches.len()
-                            )
-                        };
-                        let has_matches =
-                            !state.find_query.is_empty() && !state.find_matches.is_empty();
+                        let spacing = ui.spacing().item_spacing.x;
+                        let inner_width = card_width - 16.0;
+                        let row1_reserved = 24.0
+                            + 24.0
+                            + 34.0
+                            + 44.0
+                            + if show_nav { 48.0 } else { 0.0 }
+                            + 24.0
+                            + spacing * 7.0;
+                        let query_input_width = (inner_width - row1_reserved).clamp(110.0, 280.0);
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("查找").color(tokens.colors.text_secondary));
+                            let toggle_tip = if state.find_replace_visible {
+                                "隐藏替换"
+                            } else {
+                                "显示替换"
+                            };
+                            if icon_button_sized(
+                                ui,
+                                &tokens,
+                                Icon::Search,
+                                toggle_tip,
+                                tokens.colors.bg_surface,
+                                24.0,
+                            )
+                            .clicked()
+                            {
+                                toggle_replace = true;
+                            }
                             let query_resp = ui.add(
                                 egui::TextEdit::singleline(&mut state.find_query)
                                     .id(query_id)
-                                    .hint_text("查找当前笔记...")
-                                    .desired_width(240.0),
+                                    .hint_text("搜索...")
+                                    .desired_width(query_input_width),
                             );
                             if query_resp.changed() {
                                 query_changed = true;
@@ -443,74 +518,88 @@ pub(crate) fn render_find_bar(ui: &mut egui::Ui, state: &mut UiState) {
                                 state.find_case_sensitive = !state.find_case_sensitive;
                                 case_changed = true;
                             }
-                            ui.label(
-                                RichText::new(match_label)
-                                    .size(12.0)
-                                    .color(tokens.colors.text_tertiary),
-                            );
-                            if widgets::button(
-                                ui,
-                                &tokens,
-                                "上一处",
-                                widgets::ButtonVariant::Secondary,
-                            )
-                            .clicked()
-                            {
-                                prev = true;
+                            if !match_label.is_empty() {
+                                ui.label(
+                                    RichText::new(match_label)
+                                        .size(11.5)
+                                        .color(tokens.colors.text_tertiary),
+                                );
                             }
-                            if widgets::button(
-                                ui,
-                                &tokens,
-                                "下一处",
-                                widgets::ButtonVariant::Secondary,
-                            )
-                            .clicked()
-                            {
-                                next = true;
+                            if show_nav {
+                                if icon_button_sized(
+                                    ui,
+                                    &tokens,
+                                    Icon::ChevronDown,
+                                    "下一处",
+                                    tokens.colors.bg_surface,
+                                    24.0,
+                                )
+                                .clicked()
+                                {
+                                    next = true;
+                                }
+                                if icon_button_sized(
+                                    ui,
+                                    &tokens,
+                                    Icon::ChevronUp,
+                                    "上一处",
+                                    tokens.colors.bg_surface,
+                                    24.0,
+                                )
+                                .clicked()
+                                {
+                                    prev = true;
+                                }
                             }
-                            if widgets::button(
+                            if icon_button_sized(
                                 ui,
                                 &tokens,
-                                "关闭",
-                                widgets::ButtonVariant::Secondary,
+                                Icon::Close,
+                                "关闭查找 (Esc)",
+                                tokens.colors.bg_surface,
+                                24.0,
                             )
                             .clicked()
                             {
                                 close = true;
                             }
                         });
-                        ui.add_space(6.0);
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("替换").color(tokens.colors.text_secondary));
-                            ui.add(
-                                egui::TextEdit::singleline(&mut state.find_replace)
-                                    .id(replace_id)
-                                    .hint_text("替换为...")
-                                    .desired_width(240.0),
-                            );
-                            ui.add_enabled_ui(has_matches, |ui| {
-                                if widgets::button(
-                                    ui,
-                                    &tokens,
-                                    "替换",
-                                    widgets::ButtonVariant::Primary,
-                                )
-                                .clicked()
-                                {
-                                    replace_current = true;
-                                }
-                                if widgets::button(
-                                    ui,
-                                    &tokens,
-                                    "全部替换",
-                                    widgets::ButtonVariant::Secondary,
-                                )
-                                .clicked()
-                                {
-                                    replace_all = true;
-                                }
+                        if state.find_replace_visible {
+                            ui.add_space(4.0);
+                            let replace_input_width =
+                                (inner_width - 24.0 - 140.0 - spacing * 4.0).clamp(110.0, 280.0);
+                            ui.horizontal(|ui| {
+                                ui.add_space(24.0 + spacing);
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut state.find_replace)
+                                        .id(replace_id)
+                                        .hint_text("替换为...")
+                                        .desired_width(replace_input_width),
+                                );
+                                ui.add_enabled_ui(has_matches, |ui| {
+                                    if widgets::button(
+                                        ui,
+                                        &tokens,
+                                        "替换",
+                                        widgets::ButtonVariant::Primary,
+                                    )
+                                    .clicked()
+                                    {
+                                        replace_current = true;
+                                    }
+                                    if widgets::button(
+                                        ui,
+                                        &tokens,
+                                        "全部替换",
+                                        widgets::ButtonVariant::Secondary,
+                                    )
+                                    .clicked()
+                                    {
+                                        replace_all = true;
+                                    }
+                                });
                             });
-                        });
+                        }
                         focused_in_bar = ui.memory(|memory| {
                             memory.has_focus(query_id) || memory.has_focus(replace_id)
                         });
@@ -524,28 +613,42 @@ pub(crate) fn render_find_bar(ui: &mut egui::Ui, state: &mut UiState) {
                             focused_in_bar = true;
                         }
                     });
-                });
             });
         });
+    });
+    ui.add_space(6.0);
+
     state.find_focused = focused_in_bar;
     if close {
         state.close_find();
         ctx.request_repaint();
         return;
     }
-    if query_changed || case_changed {
+    if toggle_replace {
+        state.toggle_find_replace_mode();
+        ctx.request_repaint();
+        return;
+    }
+    if query_changed {
         state.find_last_key = None;
+        state.find_matches.clear();
         state.find_current = 0;
-        state.ensure_find_matches();
+        state.prepare_find_highlights();
+        ctx.request_repaint();
+    } else if case_changed {
+        state.find_last_key = None;
+        state.find_matches.clear();
+        state.find_current = 0;
+        if !state.find_query.trim().is_empty() {
+            state.find_submit(true);
+        }
         state.prepare_find_highlights();
         ctx.request_repaint();
     } else if next {
-        state.find_next(true);
-        state.prepare_find_highlights();
+        state.find_submit(true);
         ctx.request_repaint();
     } else if prev {
-        state.find_next(false);
-        state.prepare_find_highlights();
+        state.find_submit(false);
         ctx.request_repaint();
     } else if replace_current {
         state.replace_find_current();
