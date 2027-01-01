@@ -171,6 +171,7 @@ impl EditorView {
         let current: String = chars[start..end].iter().collect();
         let mut changed = false;
         if current != edit.buffer {
+            let escaped = karst_markdown::escape_table_cell_pipes(&edit.buffer);
             changed = self.apply_and_report(vec![
                 Command::DeleteRange {
                     start: Cursor {
@@ -187,7 +188,7 @@ impl EditorView {
                         block: edit.block,
                         offset: start,
                     },
-                    text: edit.buffer.clone(),
+                    text: escaped.clone(),
                 },
             ]);
             if changed {
@@ -195,7 +196,7 @@ impl EditorView {
                 self.session.set_cursor(EditorSelectionSnapshot {
                     cursor: Some(Cursor {
                         block: edit.block,
-                        offset: start + edit.buffer.chars().count(),
+                        offset: start + escaped.chars().count(),
                     }),
                     selection: None,
                 });

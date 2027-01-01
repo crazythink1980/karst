@@ -13,6 +13,8 @@ fn default_options_preserve_existing_behavior() {
     assert!(options.math);
     assert!(options.wikilinks);
     assert!(options.callouts);
+    assert!(options.comments);
+    assert!(options.inline_tags);
 }
 
 #[test]
@@ -30,6 +32,8 @@ fn options_declare_supported_partial_and_reserved_matrix() {
             "callouts",
             "math",
             "wikilinks",
+            "comments",
+            "inline_tags",
         ]
     );
     assert!(ParseOptions::PARTIAL.is_empty());

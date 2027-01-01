@@ -492,3 +492,46 @@ fn orphan_attachments_scans_notes_in_notebooks() {
     let orphans = vault.orphan_attachments().unwrap();
     assert_eq!(orphans, vec![PathBuf::from("attachments/unused.png")]);
 }
+
+#[test]
+fn list_notes_merges_frontmatter_and_inline_tags() {
+    let tmp = TempDir::new("vault-inline-tags");
+    let vault = Vault::open(tmp.path().to_path_buf()).unwrap();
+    let mut fm = fm_with("含标签", "2026-12-19T15:00:00Z");
+    fm.tags = vec!["front".to_owned(), "#shared".to_owned()];
+    let blocks = vec![
+        karst_core::Block {
+            id: BlockId(1),
+            kind: BlockKind::Paragraph,
+            text: "正文 #alpha #beta/child #shared #alpha 和 #123".to_owned(),
+        },
+        karst_core::Block {
+            id: BlockId(2),
+            kind: BlockKind::CodeBlock {
+                lang: Some("text".to_owned()),
+            },
+            text: "#ignored".to_owned(),
+        },
+    ];
+    vault
+        .write_note(&vault.note_path(&fm.id), &fm, &blocks)
+        .unwrap();
+    let notes = vault.list_notes().unwrap();
+    assert_eq!(notes.len(), 1);
+    let tags = &notes[0].tags;
+    assert!(tags.iter().any(|tag| tag == "front"));
+    assert!(tags.iter().any(|tag| tag == "alpha"));
+    assert!(tags.iter().any(|tag| tag == "beta/child"));
+    assert!(
+        !tags.iter().any(|tag| tag == "ignored"),
+        "代码块中的 #ignored 不应成为标签: {tags:?}"
+    );
+    assert!(!tags.iter().any(|tag| tag == "123"));
+    assert_eq!(
+        tags.iter()
+            .filter(|tag| tag.trim_start_matches('#') == "shared")
+            .count(),
+        1,
+        "frontmatter 与正文重复标签应去重: {tags:?}"
+    );
+}

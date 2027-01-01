@@ -5,18 +5,24 @@ use pulldown_cmark::{Event, Parser};
 use crate::inline::run::{INLINE_GUARD, INLINE_GUARD_CHARS, InlineBuilder, char_range};
 use crate::options::ParseOptions;
 
+mod comments;
 mod footnote_ref;
 mod highlight;
 pub mod markers;
+mod protect;
 mod reference;
 mod run;
 mod table;
+mod tags;
 #[cfg(test)]
 mod tests;
 
 pub use markers::{insert_reveal_markers, reveal_marker_runs, reveal_run_at};
 pub use run::{InlineImage, InlineRun, InlineRunKind, InlineStyle, MarkerInfo, MarkerSpan};
-pub use table::{TableAlign, TableCell, TableData, parse_table, parse_table_with};
+pub use table::{
+    TableAlign, TableCell, TableData, escape_table_cell_pipes, parse_table, parse_table_with,
+};
+pub use tags::{extract_inline_tags, extract_inline_tags_with};
 
 /// 解析行内 Markdown（块级语法不会作为块生效；行首形似块标记的文字按原文保留）。
 pub fn parse_inline(text: &str) -> Vec<InlineRun> {
@@ -50,6 +56,12 @@ pub fn parse_inline_with(text: &str, options: &ParseOptions) -> Vec<InlineRun> {
     for run in &mut builder.runs {
         run.source_start = run.source_start.saturating_sub(INLINE_GUARD_CHARS);
         run.source_end = run.source_end.saturating_sub(INLINE_GUARD_CHARS);
+    }
+    if options.comments {
+        comments::apply_comments(&mut builder.runs, text);
+    }
+    if options.inline_tags {
+        tags::apply_tags(&mut builder.runs, text);
     }
     if options.highlight {
         highlight::apply_highlights(&mut builder.runs);
@@ -90,6 +102,10 @@ pub fn parse_inline_multiline_with(text: &str, options: &ParseOptions) -> Vec<In
             runs.push(run);
         }
         offset += line_len + 1;
+    }
+    if options.comments {
+        // 允许跨行的注释在合并后的整段源码上重新配对。
+        comments::apply_comments(&mut runs, text);
     }
     markers::attach_marker_info(&mut runs, text);
     runs

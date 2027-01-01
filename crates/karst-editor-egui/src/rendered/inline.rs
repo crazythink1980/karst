@@ -92,6 +92,13 @@ pub(crate) fn format_for(
             format.font_id.size *= 0.8;
             format.valign = egui::Align::TOP;
         }
+        InlineRunKind::Tag => {
+            format.color = palette.link;
+        }
+        InlineRunKind::Comment => {
+            format.color = palette.marker;
+            format.italics = true;
+        }
         InlineRunKind::Text | InlineRunKind::TaskListMarker(_) | InlineRunKind::RevealMarker => {}
     }
     format
@@ -145,6 +152,7 @@ pub(crate) fn inline_job(
     (job, code_ranges, underline_ranges)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn inline_layout_and_paint(
     block: &Block,
     width: f32,
@@ -153,6 +161,7 @@ pub(crate) fn inline_layout_and_paint(
     ctx: &egui::Context,
     reveal: Option<(usize, usize)>,
     show_ai_marker: bool,
+    show_comments: bool,
 ) -> (BlockLayout, RenderedPaint) {
     let visible_text = strip_ai_marker(&block.text);
     let text_len = visible_text.chars().count();
@@ -162,6 +171,9 @@ pub(crate) fn inline_layout_and_paint(
         parse_inline(visible_text)
     };
     let mut runs = runs;
+    if !show_comments {
+        runs.retain(|run| run.kind != InlineRunKind::Comment);
+    }
     insert_reveal_markers(&mut runs, visible_text, reveal);
     if show_ai_marker && has_ai_marker(&block.text) {
         // 当前光标所在块：以灰色揭示显示 AI 标记（其他块隐藏）。

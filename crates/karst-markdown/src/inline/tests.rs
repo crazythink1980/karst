@@ -463,3 +463,132 @@ fn table_cells_report_source_ranges_for_editing() {
         " 2 "
     );
 }
+
+// ---------- M8（参考 Hortus）：注释与行内标签 ----------
+
+#[test]
+fn percent_comment_suppresses_inner_markdown_semantics() {
+    let text = "前 %%**不是粗体** [[no]]%% 后";
+    let runs = parse_inline(text);
+    let comment = runs
+        .iter()
+        .find(|run| run.kind == InlineRunKind::Comment)
+        .expect("应解析出注释 run");
+    assert_eq!(comment.text, "%%**不是粗体** [[no]]%%");
+    assert!(comment.style.is_empty());
+    assert!(!runs.iter().any(|run| run.has_style(InlineStyle::BOLD)));
+    assert!(!runs.iter().any(|run| run.kind == InlineRunKind::WikiLink));
+    let plain: String = runs
+        .iter()
+        .filter(|run| run.kind != InlineRunKind::Comment)
+        .map(|run| run.text.as_str())
+        .collect();
+    assert_eq!(plain, "前  后");
+}
+
+#[test]
+fn html_comments_parse_and_code_blocks_are_protected() {
+    let runs = parse_inline("a <!-- note --> b `<!-- code -->` c");
+    let comments: Vec<_> = runs
+        .iter()
+        .filter(|run| run.kind == InlineRunKind::Comment)
+        .map(|run| run.text.as_str())
+        .collect();
+    assert_eq!(comments, vec!["<!-- note -->"]);
+    assert!(
+        runs.iter()
+            .any(|run| run.text == "<!-- code -->" && run.has_style(InlineStyle::CODE)),
+        "行内代码中的 HTML 注释不应变成注释 run"
+    );
+    let runs = parse_inline("前 <!-- 多行\n注释 --> 后");
+    assert!(runs.iter().any(|run| {
+        run.kind == InlineRunKind::Comment && run.text == "<!-- 多行\n注释 -->"
+    }));
+}
+
+#[test]
+fn comments_skip_link_targets_and_honor_options_and_escapes() {
+    let runs = parse_inline("看 [链接](https://example.com/%%not-comment%%) 结束");
+    assert!(
+        !runs.iter().any(|run| run.kind == InlineRunKind::Comment),
+        "链接目标里的 %% 不应被当作注释"
+    );
+    let runs = parse_inline("值 \\%%不是注释%% 结束");
+    assert!(!runs.iter().any(|run| run.kind == InlineRunKind::Comment));
+
+    let unclosed = parse_inline("前 %%未闭合 后");
+    assert!(
+        !unclosed
+            .iter()
+            .any(|run| run.kind == InlineRunKind::Comment)
+    );
+
+    let options = ParseOptions {
+        comments: false,
+        ..ParseOptions::default()
+    };
+    let runs = parse_inline_with("前 %%注释%% 后", &options);
+    assert!(!runs.iter().any(|run| run.kind == InlineRunKind::Comment));
+}
+
+#[test]
+fn inline_tags_parse_and_skip_protected_contexts() {
+    let runs = parse_inline("正文 #rust 和 #笔记/方法，C# 和 #123 忽略");
+    let tags: Vec<&str> = runs
+        .iter()
+        .filter(|run| run.kind == InlineRunKind::Tag)
+        .map(|run| run.text.as_str())
+        .collect();
+    assert_eq!(tags, vec!["#rust", "#笔记/方法"]);
+
+    let runs = parse_inline("# 标题不是标签");
+    assert!(!runs.iter().any(|run| run.kind == InlineRunKind::Tag));
+
+    let runs = parse_inline("`#code` %%#hidden%% [x](#anchor) [[#doc]] <!-- #html --> #real");
+    let tags: Vec<&str> = runs
+        .iter()
+        .filter(|run| run.kind == InlineRunKind::Tag)
+        .map(|run| run.text.as_str())
+        .collect();
+    assert_eq!(
+        tags,
+        vec!["#real"],
+        "代码/注释/链接目标/双链中的 # 不应成为标签"
+    );
+
+    let options = ParseOptions {
+        inline_tags: false,
+        ..ParseOptions::default()
+    };
+    let runs = parse_inline_with("#rust", &options);
+    assert!(!runs.iter().any(|run| run.kind == InlineRunKind::Tag));
+}
+
+#[test]
+fn extract_inline_tags_skips_code_blocks_and_dedupes() {
+    let body = "# 标题\n\n正文 #alpha #beta/child #alpha\n\n```text\n#fenced\n```\n\n行内 `#code` 和 %%#hidden%% 与 #gamma\n\n| A |\n|---|\n| #cell |\n";
+    assert_eq!(
+        extract_inline_tags(body),
+        vec![
+            "alpha".to_owned(),
+            "beta/child".to_owned(),
+            "gamma".to_owned(),
+            "cell".to_owned()
+        ]
+    );
+    let options = ParseOptions {
+        inline_tags: false,
+        ..ParseOptions::default()
+    };
+    assert!(extract_inline_tags_with(body, &options).is_empty());
+}
+
+#[test]
+fn table_cell_pipe_escape_keeps_existing_escapes() {
+    assert_eq!(escape_table_cell_pipes("a | b"), "a \\| b");
+    assert_eq!(escape_table_cell_pipes("a \\| b"), "a \\| b");
+    assert_eq!(escape_table_cell_pipes("a \\\\| b"), "a \\\\\\| b");
+    let text = "| A | B |\n|---|---|\n| 1 | 2 |";
+    let table = parse_table(text).unwrap();
+    assert_eq!(table.headers.len(), 2);
+}

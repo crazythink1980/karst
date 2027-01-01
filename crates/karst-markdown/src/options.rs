@@ -29,6 +29,10 @@ pub struct ParseOptions {
     pub wikilinks: bool,
     /// Callout（`> [!NOTE]` 等 5 种 GFM alert；解析为 Quote.callout 并渲染）：已完整支持。
     pub callouts: bool,
+    /// 注释（`%%...%%` 与 HTML `<!--...-->`；源码保留，非活动渲染块隐藏、当前块灰色显示）：已完整支持。
+    pub comments: bool,
+    /// 行内标签（`#tag` / `#父/子`；解析为 Tag run 并并入笔记标签）：已完整支持。
+    pub inline_tags: bool,
 }
 
 impl Default for ParseOptions {
@@ -44,6 +48,8 @@ impl Default for ParseOptions {
             math: true,
             wikilinks: true,
             callouts: true,
+            comments: true,
+            inline_tags: true,
         }
     }
 }
@@ -61,6 +67,8 @@ impl ParseOptions {
         "callouts",
         "math",
         "wikilinks",
+        "comments",
+        "inline_tags",
     ];
     /// 仅部分链路已接入的扩展。
     pub const PARTIAL: &'static [&'static str] = &[];

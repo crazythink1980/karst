@@ -56,7 +56,7 @@ fn inline_rendered_layout_hides_markers_and_maps_offsets() {
     let block = para(1, "**ab** c");
     let style = Style::default();
     let (layout, paint) =
-        rendered_layout_and_paint(&block, 500.0, &style, &palette, &ctx, None, false)
+        rendered_layout_and_paint(&block, 500.0, &style, &palette, &ctx, None, false, false)
             .expect("应渲染");
     let RenderedPaint::Inline {
         galley,
@@ -88,7 +88,7 @@ fn table_rendered_layout_has_grid_and_cell_galley() {
     };
     let style = Style::default();
     let (layout, paint) =
-        rendered_layout_and_paint(&block, 400.0, &style, &palette, &ctx, None, false)
+        rendered_layout_and_paint(&block, 400.0, &style, &palette, &ctx, None, false, false)
             .expect("应渲染表格");
     let RenderedPaint::Table(table) = paint else {
         panic!("应为表格渲染");
@@ -112,8 +112,9 @@ fn table_columns_follow_content_width_and_stay_within_column() {
         text: "| 很长的第一列表头 | B |\n|---|---|\n| 短 | 一个明显更长的第二列内容 |".to_owned(),
     };
     let style = Style::default();
-    let (_, paint) = rendered_layout_and_paint(&block, 500.0, &style, &palette, &ctx, None, false)
-        .expect("应渲染表格");
+    let (_, paint) =
+        rendered_layout_and_paint(&block, 500.0, &style, &palette, &ctx, None, false, false)
+            .expect("应渲染表格");
     let RenderedPaint::Table(table) = paint else {
         panic!("应为表格渲染");
     };
@@ -144,7 +145,8 @@ fn table_source_editing_and_rendered_cells_use_same_font() {
     };
     let style = Style::default();
     let (_, paint) =
-        rendered_layout_and_paint(&block, 400.0, &style, &palette, &ctx, None, false).unwrap();
+        rendered_layout_and_paint(&block, 400.0, &style, &palette, &ctx, None, false, false)
+            .unwrap();
     let RenderedPaint::Table(table) = paint else {
         panic!("应为表格渲染");
     };
@@ -170,7 +172,8 @@ fn rendered_hit_test_maps_click_to_source_offset() {
     let block = para(1, "**ab** c");
     let style = Style::default();
     let (_, paint) =
-        rendered_layout_and_paint(&block, 500.0, &style, &palette, &ctx, None, false).unwrap();
+        rendered_layout_and_paint(&block, 500.0, &style, &palette, &ctx, None, false, false)
+            .unwrap();
     let hit = rendered_hit_test(&block, &paint, egui::pos2(0.0, 5.0), egui::pos2(0.0, 0.0));
     assert_eq!(hit, Some(2), "点击行首应落在源码 'a'（偏移 2）");
 }
@@ -188,7 +191,8 @@ fn rendered_plain_text_layout_matches_raw_height() {
     );
     let style = Style::default();
     let (rendered, _) =
-        rendered_layout_and_paint(&block, 200.0, &style, &palette, &ctx, None, false).unwrap();
+        rendered_layout_and_paint(&block, 200.0, &style, &palette, &ctx, None, false, false)
+            .unwrap();
     let measurer = EguiTextMeasurer::new(ctx.clone());
     let mut cache = MemoryLayoutCache::new();
     let raw = cache.layout_block(&block, 200.0, &style, &measurer).clone();
@@ -214,7 +218,8 @@ fn table_hit_test_maps_to_cell_source_offset() {
     };
     let style = Style::default();
     let (_, paint) =
-        rendered_layout_and_paint(&block, 400.0, &style, &palette, &ctx, None, false).unwrap();
+        rendered_layout_and_paint(&block, 400.0, &style, &palette, &ctx, None, false, false)
+            .unwrap();
     let RenderedPaint::Table(table) = &paint else {
         panic!("应为表格渲染");
     };
@@ -239,7 +244,8 @@ fn paragraph_hard_break_renders_newline_and_soft_break_space() {
 
     let hard = para(1, "a  \nb");
     let (_, paint) =
-        rendered_layout_and_paint(&hard, 400.0, &style, &palette, &ctx, None, false).unwrap();
+        rendered_layout_and_paint(&hard, 400.0, &style, &palette, &ctx, None, false, false)
+            .unwrap();
     let RenderedPaint::Inline { galley, .. } = paint else {
         panic!("应为行内渲染");
     };
@@ -247,7 +253,8 @@ fn paragraph_hard_break_renders_newline_and_soft_break_space() {
 
     let soft = para(2, "a\nb");
     let (_, paint) =
-        rendered_layout_and_paint(&soft, 400.0, &style, &palette, &ctx, None, false).unwrap();
+        rendered_layout_and_paint(&soft, 400.0, &style, &palette, &ctx, None, false, false)
+            .unwrap();
     let RenderedPaint::Inline { galley, .. } = paint else {
         panic!("应为行内渲染");
     };
@@ -268,7 +275,8 @@ fn multiline_quote_keeps_line_breaks_in_rendered_galley() {
     };
     let style = Style::default();
     let (_, paint) =
-        rendered_layout_and_paint(&block, 400.0, &style, &palette, &ctx, None, false).unwrap();
+        rendered_layout_and_paint(&block, 400.0, &style, &palette, &ctx, None, false, false)
+            .unwrap();
     let RenderedPaint::Inline { galley, .. } = paint else {
         panic!("引用应为行内渲染");
     };
@@ -286,7 +294,8 @@ fn inline_code_records_ranges_and_draws_chip_not_egui_background() {
     let block = para(1, "a `code` b");
     let style = Style::default();
     let (_, paint) =
-        rendered_layout_and_paint(&block, 400.0, &style, &palette, &ctx, None, false).unwrap();
+        rendered_layout_and_paint(&block, 400.0, &style, &palette, &ctx, None, false, false)
+            .unwrap();
     let RenderedPaint::Inline {
         galley,
         code_ranges,
@@ -321,7 +330,8 @@ fn consecutive_code_lines_have_gap_between_rounded_chips() {
     };
     let style = Style::default();
     let (_, paint) =
-        rendered_layout_and_paint(&block, 400.0, &style, &palette, &ctx, None, false).unwrap();
+        rendered_layout_and_paint(&block, 400.0, &style, &palette, &ctx, None, false, false)
+            .unwrap();
     let RenderedPaint::Inline {
         galley,
         code_ranges,
@@ -484,8 +494,9 @@ fn inline_image_renders_alt_text_and_keeps_source_map() {
     let palette = RenderPalette::from_visuals(&ctx.global_style().visuals);
     let block = para(1, "见 ![图](attachments/a.png) 说明");
     let style = Style::default();
-    let (_, paint) = rendered_layout_and_paint(&block, 500.0, &style, &palette, &ctx, None, false)
-        .expect("应渲染");
+    let (_, paint) =
+        rendered_layout_and_paint(&block, 500.0, &style, &palette, &ctx, None, false, false)
+            .expect("应渲染");
     let RenderedPaint::Inline {
         galley,
         source_map,
@@ -516,8 +527,9 @@ fn link_runs_report_underline_ranges_for_custom_drawing() {
     let palette = RenderPalette::from_visuals(&ctx.global_style().visuals);
     let block = para(1, "see [link](https://x) 与 [另一个](https://y) 结束");
     let style = Style::default();
-    let (_, paint) = rendered_layout_and_paint(&block, 500.0, &style, &palette, &ctx, None, false)
-        .expect("应渲染");
+    let (_, paint) =
+        rendered_layout_and_paint(&block, 500.0, &style, &palette, &ctx, None, false, false)
+            .expect("应渲染");
     let RenderedPaint::Inline {
         underline_ranges, ..
     } = paint
@@ -526,4 +538,64 @@ fn link_runs_report_underline_ranges_for_custom_drawing() {
     };
     assert_eq!(underline_ranges.len(), 2);
     assert!(underline_ranges.iter().all(|range| range.start < range.end));
+}
+
+#[test]
+fn comments_are_hidden_when_inactive_and_shown_as_marker_when_active() {
+    let ctx = egui::Context::default();
+    let out = ctx.run_pass(egui::RawInput::default(), |_ctx| {});
+    out.drop_without_applying_deltas();
+    let palette = RenderPalette::from_visuals(&ctx.global_style().visuals);
+    let block = para(1, "前 %%note%% 后");
+    let style = Style::default();
+    let (_, paint) =
+        rendered_layout_and_paint(&block, 500.0, &style, &palette, &ctx, None, false, false)
+            .expect("应渲染");
+    let RenderedPaint::Inline { galley, .. } = paint else {
+        panic!("应为行内渲染");
+    };
+    assert_eq!(
+        galley.expect("非空文本应有 galley").text(),
+        "前  后",
+        "非活动块应隐藏注释及分隔符"
+    );
+
+    let (_, paint) =
+        rendered_layout_and_paint(&block, 500.0, &style, &palette, &ctx, None, false, true)
+            .expect("应渲染");
+    let RenderedPaint::Inline { galley, .. } = paint else {
+        panic!("应为行内渲染");
+    };
+    assert!(
+        galley
+            .expect("非空文本应有 galley")
+            .text()
+            .contains("%%note%%"),
+        "当前活动块应显示注释源码（灰色）"
+    );
+}
+
+#[test]
+fn tag_and_comment_format_styles() {
+    use super::inline::format_for;
+    use crate::render::RenderStyle;
+    use karst_markdown::{InlineRun, InlineRunKind, InlineStyle};
+    let palette = RenderPalette::from_render_style(&RenderStyle::default());
+    let mut run = InlineRun {
+        text: "#rust".to_owned(),
+        style: InlineStyle::empty(),
+        kind: InlineRunKind::Tag,
+        image: None,
+        marker: None,
+        source_start: 0,
+        source_end: 5,
+    };
+    let tag = format_for(&run, 15.0, 24.0, &palette, false, false);
+    assert_eq!(tag.color, palette.link, "行内标签使用链接色");
+
+    run.kind = InlineRunKind::Comment;
+    run.text = "%%note%%".to_owned();
+    let comment = format_for(&run, 15.0, 24.0, &palette, false, false);
+    assert_eq!(comment.color, palette.marker, "注释使用次要/灰色");
+    assert!(comment.italics);
 }

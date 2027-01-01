@@ -26,9 +26,10 @@ pub use frontmatter::split_frontmatter;
 pub use html::{html_to_markdown, looks_like_html};
 pub use inline::{
     InlineImage, InlineRun, InlineRunKind, InlineStyle, MarkerInfo, MarkerSpan, TableAlign,
-    TableCell, TableData, inline_display, insert_reveal_markers, parse_inline,
-    parse_inline_multiline, parse_inline_multiline_with, parse_inline_with, parse_table,
-    parse_table_with, reveal_marker_runs, reveal_run_at,
+    TableCell, TableData, escape_table_cell_pipes, extract_inline_tags, extract_inline_tags_with,
+    inline_display, insert_reveal_markers, parse_inline, parse_inline_multiline,
+    parse_inline_multiline_with, parse_inline_with, parse_table, parse_table_with,
+    reveal_marker_runs, reveal_run_at,
 };
 pub use options::ParseOptions;
 pub use paste::{

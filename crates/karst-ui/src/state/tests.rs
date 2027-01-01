@@ -4732,9 +4732,10 @@ fn properties_dialog_uses_derived_title_and_aligns_form_values() {
         );
     }
     let value_x = x_of("https://...");
+    let created_label = super::format::format_local_datetime(&state.editor.document().meta.created);
     let readonly_x = texts
         .iter()
-        .find(|(text, _)| text.starts_with("2026-"))
+        .find(|(text, _)| text == &created_label)
         .map(|(_, pos)| pos.x)
         .expect("应渲染创建/更新时间");
     assert!(

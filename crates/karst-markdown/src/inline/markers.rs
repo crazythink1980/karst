@@ -9,6 +9,7 @@ use super::run::{InlineRun, InlineRunKind, InlineStyle, MarkerInfo, MarkerSpan};
 pub(super) fn attach_marker_info(runs: &mut [InlineRun], source: &str) {
     for run in runs.iter_mut() {
         if run.is_reveal_marker()
+            || matches!(run.kind, InlineRunKind::Comment | InlineRunKind::Tag)
             || (run.style.is_empty()
                 && !matches!(
                     run.kind,

@@ -16,6 +16,8 @@ fn is_scanable(run: &InlineRun) -> bool {
                 | InlineRunKind::FootnoteRef
                 | InlineRunKind::Image
                 | InlineRunKind::TaskListMarker(_)
+                | InlineRunKind::Comment
+                | InlineRunKind::Tag
         )
 }
 

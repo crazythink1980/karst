@@ -3,7 +3,7 @@
 use egui::{Color32, FontId};
 use karst_core::Block;
 use karst_editor::{BlockLayout, LineBox, Style};
-use karst_markdown::{TableAlign, TableCell, inline_display, parse_table};
+use karst_markdown::{InlineRunKind, TableAlign, TableCell, inline_display, parse_table};
 
 use super::inline::inline_job;
 use super::{RenderPalette, RenderedPaint, TableCellPaint, TablePaint, TableRowPaint};
@@ -97,7 +97,16 @@ pub(crate) fn table_layout_and_paint(
         };
         for col in 0..columns {
             let cell = cells.get(col);
-            let runs = cell.map(|c| c.runs.as_slice()).unwrap_or(&[]);
+            let visible_runs: Vec<_> = cell
+                .map(|c| {
+                    c.runs
+                        .iter()
+                        .filter(|run| run.kind != InlineRunKind::Comment)
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
+            let runs = visible_runs.as_slice();
             let (char_start, char_end) = cell
                 .map(|cell| {
                     let start = cell.source_start.min(source_chars.len());

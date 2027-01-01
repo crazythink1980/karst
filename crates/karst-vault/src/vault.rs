@@ -341,12 +341,26 @@ impl Vault {
                 fm.title
             };
             let notebook = notebook_for_note_path(&notes_dir, &path);
+            // 参考 Hortus / Obsidian：正文 `#tag`（含 `#父/子`）与 frontmatter tags 一并
+            // 作为笔记标签，供侧栏标签筛选与搜索框 `#标签` 使用。
+            let mut tags = fm.tags;
+            for raw in karst_markdown::extract_inline_tags(body) {
+                let tag = raw.trim().trim_start_matches('#').trim().to_owned();
+                if tag.is_empty()
+                    || tags
+                        .iter()
+                        .any(|existing| existing.trim().trim_start_matches('#').trim() == tag)
+                {
+                    continue;
+                }
+                tags.push(tag);
+            }
             summaries.push(NoteSummary {
                 id: fm.id,
                 title,
                 path,
                 updated: fm.updated,
-                tags: fm.tags,
+                tags,
                 notebook,
             });
         }

@@ -36,6 +36,7 @@ pub(crate) fn route_for(kind: &BlockKind) -> RenderRoute {
 /// 计算一个非当前块的渲染布局与绘制数据。
 ///
 /// 返回 `None` 表示该块保持源码布局/绘制。
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn rendered_layout_and_paint(
     block: &Block,
     width: f32,
@@ -44,6 +45,7 @@ pub(crate) fn rendered_layout_and_paint(
     ctx: &egui::Context,
     reveal: Option<(usize, usize)>,
     show_ai_marker: bool,
+    show_comments: bool,
 ) -> Option<(BlockLayout, RenderedPaint)> {
     match route_for(&block.kind) {
         RenderRoute::Inline => Some(inline_layout_and_paint(
@@ -54,6 +56,7 @@ pub(crate) fn rendered_layout_and_paint(
             ctx,
             reveal,
             show_ai_marker,
+            show_comments,
         )),
         RenderRoute::Table => table_layout_and_paint(block, width, style, palette, ctx),
         RenderRoute::SourceOnly => None,

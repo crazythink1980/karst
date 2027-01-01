@@ -211,6 +211,7 @@ impl EditorView {
                         .filter(|(id, _, _)| *id == block.id)
                         .map(|(_, start, end)| (start, end)),
                     ai_marker_block == Some(block.id),
+                    ai_marker_block == Some(block.id),
                 ) {
                     self.layout_cache
                         .set_block_layout_deferred(block.id, layout);

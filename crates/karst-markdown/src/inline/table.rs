@@ -83,7 +83,22 @@ pub fn parse_table_with(text: &str, options: &ParseOptions) -> Option<TableData>
                 if let (Some((mut cell, builder)), Some(row)) =
                     (current_cell.take(), current_row.as_mut())
                 {
-                    cell.runs = builder.runs;
+                    let mut runs = builder.runs;
+                    if options.comments {
+                        super::comments::apply_comments_in(
+                            &mut runs,
+                            text,
+                            cell.source_start..cell.source_end,
+                        );
+                    }
+                    if options.inline_tags {
+                        super::tags::apply_tags_in(
+                            &mut runs,
+                            text,
+                            cell.source_start..cell.source_end,
+                        );
+                    }
+                    cell.runs = runs;
                     markers::attach_marker_info(&mut cell.runs, text);
                     row.push(cell);
                 }
@@ -108,4 +123,24 @@ pub fn parse_table_with(text: &str, options: &ParseOptions) -> Option<TableData>
         return None;
     }
     Some(data)
+}
+
+/// 转义 GFM 表格单元格中的未转义 `|`（已有反斜杠转义的保持不变）。
+///
+/// 单元格内联编辑提交时使用，避免用户输入的 `|` 把单元格拆成新列。
+pub fn escape_table_cell_pipes(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut backslashes = 0usize;
+    for ch in text.chars() {
+        if ch == '|' && backslashes % 2 == 0 {
+            out.push('\\');
+        }
+        out.push(ch);
+        if ch == '\\' {
+            backslashes += 1;
+        } else {
+            backslashes = 0;
+        }
+    }
+    out
 }

@@ -3304,6 +3304,44 @@ fn table_cell_edit_commits_on_enter_and_undo_restores() {
 }
 
 #[test]
+fn table_cell_edit_escapes_pipe_so_columns_are_not_split() {
+    let mut v = view(vec![
+        para(1, "intro"),
+        Block {
+            id: BlockId(2),
+            kind: BlockKind::Table,
+            text: "| A | B |\n|---|---|\n| 1 | 2 |".to_owned(),
+        },
+    ]);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    let top2 = v.layout_cache.block_top(BlockId(2)).unwrap();
+    double_click_at(&ctx, &mut v, rect, pos2(60.0, top2 + 8.0));
+    assert!(v.table_cell_edit.is_some());
+    run_editor_frame(&ctx, &mut v, rect, vec![egui::Event::Text("|".to_owned())]);
+    run_editor_frame(
+        &ctx,
+        &mut v,
+        rect,
+        vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert!(
+        v.document().blocks[1].text.contains("A\\|"),
+        "单元格内的 | 应被转义而不是拆出新列: {}",
+        v.document().blocks[1].text
+    );
+    let table = karst_markdown::parse_table(&v.document().blocks[1].text).unwrap();
+    assert_eq!(table.headers.len(), 2, "表格列数保持不变");
+}
+
+#[test]
 fn table_cell_tab_moves_right_and_enter_moves_down() {
     let mut v = view(vec![
         para(1, "intro"),

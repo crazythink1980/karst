@@ -60,6 +60,10 @@ pub enum InlineRunKind {
     FootnoteRef,
     /// 图片（`![alt](url)`；M3b）。
     Image,
+    /// 注释（`%%...%%` / `<!--...-->`；源码保留，渲染层按活动状态隐藏或灰色显示）。
+    Comment,
+    /// 行内标签（`#tag` / `#父/子`）。
+    Tag,
 }
 
 /// 行内图片的 URL 与替代文本。
@@ -323,7 +327,7 @@ impl InlineBuilder {
                     source_end,
                 );
             }
-            Event::Code(value) | Event::InlineHtml(value) => {
+            Event::Code(value) => {
                 // 行内代码的 offset 范围包含反引号；去掉首尾反引号后映射到内容。
                 let (mut start, mut end) = (source_start, source_end);
                 let chars: Vec<char> = text.chars().collect();
@@ -336,6 +340,33 @@ impl InlineBuilder {
                 let mut style = self.current_style();
                 style.insert(InlineStyle::CODE);
                 self.push(value.into_string(), style, InlineRunKind::Text, start, end);
+            }
+            Event::InlineHtml(value) => {
+                if value.trim_start().starts_with("<!--") {
+                    // HTML 注释先作为普通文本保留，交给 comments 后处理统一识别
+                    //（这样跨行/跨事件的注释也能正确配对并覆盖内部语义）。
+                    let style = self.current_style();
+                    self.push(
+                        value.into_string(),
+                        style,
+                        InlineRunKind::Text,
+                        source_start,
+                        source_end,
+                    );
+                } else {
+                    // 兼容既有行为：非注释行内 HTML 按代码样式显示原文。
+                    let (mut start, mut end) = (source_start, source_end);
+                    let chars: Vec<char> = text.chars().collect();
+                    while start < end && chars.get(start) == Some(&'`') {
+                        start += 1;
+                    }
+                    while end > start && chars.get(end - 1) == Some(&'`') {
+                        end -= 1;
+                    }
+                    let mut style = self.current_style();
+                    style.insert(InlineStyle::CODE);
+                    self.push(value.into_string(), style, InlineRunKind::Text, start, end);
+                }
             }
             Event::SoftBreak => {
                 let style = self.current_style();
