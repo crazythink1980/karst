@@ -11,8 +11,10 @@ karst-core.workspace = true
 karst-markdown.workspace = true
 karst-editor.workspace = true
 karst-editor-egui.workspace = true
+image.workspace = true
 karst-ui.workspace = true
 karst-index.workspace = true
+karst-vault.workspace = true
 egui.workspace = true
 
 [[bench]]

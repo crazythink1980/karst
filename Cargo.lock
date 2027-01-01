@@ -1554,12 +1554,14 @@ name = "karst-bench"
 version = "0.1.0"
 dependencies = [
  "egui",
+ "image",
  "karst-core",
  "karst-editor",
  "karst-editor-egui",
  "karst-index",
  "karst-markdown",
  "karst-ui",
+ "karst-vault",
 ]
 
 [[package]]

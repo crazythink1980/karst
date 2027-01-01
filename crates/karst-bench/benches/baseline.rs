@@ -1,8 +1,9 @@
 //! Karst 性能基线基准（无外部依赖；`cargo bench -p karst-bench` 或 `-- --quick`）。
 //!
-//! 覆盖 6 个基线场景：10k 块文档打开 + 首次布局、文档切换（LRU 缓存命中 + 渲染帧）、
-//! 大段 Markdown 粘贴、SQLite 索引重建与搜索、UI 启动（init + 首帧）、长文档滚动重排。
-//! 输出中位数/最小值，便于跨版本对比。
+//! 覆盖 11 个基线场景：10k 块文档打开 + 首次布局、文档切换（LRU 缓存命中 + 渲染帧）、
+//! 大段 Markdown 粘贴、SQLite 索引重建与搜索、UI 启动（init + 首帧）、长文档滚动重排；
+//! 以及 5 个针对性场景：侧栏 1000 笔记/1000 标签、10k 行代码块重绘、4K PNG 首帧、
+//! 1000 篇正文标签提取、长块 RevealState 计算。输出中位数/最小值，便于跨版本对比。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -11,14 +12,16 @@ use std::time::{Duration, Instant};
 
 use egui::{Event, Pos2, RawInput, Rect, Vec2};
 use karst_core::{
-    Block, BlockId, Document, Frontmatter, NoteId, NoteSummary, ParsedNote, SessionState, fnv1a64,
-    parse_rfc3339_utc,
+    Block, BlockId, BlockKind, Document, Frontmatter, NoteId, NoteSummary, ParsedNote,
+    SessionState, fnv1a64, parse_rfc3339_utc,
 };
 use karst_editor::{BlockIdAllocator, Style, parse_fragment};
+use karst_editor_egui::render::RevealState;
 use karst_editor_egui::{EditorView, WindowHost};
 use karst_index::IndexDb;
 use karst_ui::backend::{Annotations, Backend, BackendEvent, Intent, NoteStore, UiError, Waker};
 use karst_ui::{AiControl, ClipperControl, init, render};
+use karst_vault::Vault;
 
 fn fmt_duration(d: Duration) -> String {
     let us = d.as_secs_f64() * 1_000_000.0;
@@ -576,6 +579,214 @@ fn bench_scroll_reflow(quick: bool) {
     assert!(scroll_moved, "滚动基准应实际改变滚动位置");
 }
 
+fn bench_sidebar_1000_notes_1000_tags(quick: bool) {
+    println!("\n[7] 侧栏 1000 篇笔记 + 1000 个唯一标签（首帧/缓存帧）");
+    let note_count = if quick { 200 } else { 1_000 };
+    let active_path = PathBuf::from("/bench/notes/sidebar-active.md");
+    let blocks = parse_fragment("sidebar bench active note\n");
+    let mut next = 1u64;
+    let document = assign_block_ids(blocks, &mut next);
+    let summaries: Vec<NoteSummary> = (0..note_count)
+        .map(|i| NoteSummary {
+            id: if i == 0 {
+                document.meta.id.clone()
+            } else {
+                NoteId::parse(&format!("{:032x}", i + 1)).expect("id")
+            },
+            title: format!("侧栏笔记 {i:04}"),
+            path: if i == 0 {
+                active_path.clone()
+            } else {
+                PathBuf::from(format!("/bench/notes/sidebar-{i:04}.md"))
+            },
+            updated: parse_rfc3339_utc("2026-12-19T15:00:00Z").expect("time"),
+            tags: vec![format!("tag-{i:04}")],
+            notebook: Some("工作".to_owned()),
+        })
+        .collect();
+    let session = SessionState {
+        active_note_path: Some(active_path.clone()),
+        ..SessionState::default()
+    };
+    let backend: Arc<dyn Backend> = Arc::new(BenchBackend::new(
+        vec![(active_path, document, BlockIdAllocator::new(next))],
+        summaries,
+        session,
+    ));
+    let host: Arc<dyn WindowHost> = Arc::new(BenchHost);
+    let ctx = egui::Context::default();
+    // 预热字体/上下文。
+    {
+        let mut warm = init(&backend, host.clone());
+        let out = ctx.run_pass(
+            RawInput {
+                screen_rect: Some(screen()),
+                focused: true,
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, &mut warm),
+        );
+        out.drop_without_applying_deltas();
+    }
+
+    let first_iters = if quick { 2 } else { 5 };
+    let mut first_times = measure(first_iters, || {
+        let mut state = init(&backend, host.clone());
+        let out = ctx.run_pass(
+            RawInput {
+                screen_rect: Some(screen()),
+                focused: true,
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, &mut state),
+        );
+        out.drop_without_applying_deltas();
+        std::hint::black_box(state);
+    });
+    report("sidebar first frame (cache miss)", &mut first_times);
+
+    let mut state = init(&backend, host.clone());
+    let out = ctx.run_pass(
+        RawInput {
+            screen_rect: Some(screen()),
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    let steady_iters = if quick { 10 } else { 50 };
+    let mut steady_times = measure(steady_iters, || {
+        let out = ctx.run_pass(
+            RawInput {
+                screen_rect: Some(screen()),
+                focused: true,
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, &mut state),
+        );
+        out.drop_without_applying_deltas();
+    });
+    report("sidebar steady frame (cache hit)", &mut steady_times);
+    println!("  notes={note_count}, unique_tags={note_count}");
+}
+
+fn bench_long_code_block_redraw(quick: bool) {
+    println!("\n[8] 10k 行代码块重绘（非活动源码块每帧绘制）");
+    let lines = if quick { 2_000 } else { 10_000 };
+    let mut code = String::with_capacity(lines * 32);
+    for i in 0..lines {
+        code.push_str(&format!("    let value_{i} = {i}; // comment\n"));
+    }
+    let markdown = format!("intro paragraph\n\n```rust\n{code}```\n");
+    let ctx = egui::Context::default();
+    editor_frame(&ctx, &mut make_view("warmup\n").0, Vec::new());
+    let (mut view, parsed) = make_view(&markdown);
+    editor_frame(&ctx, &mut view, Vec::new());
+    let iterations = if quick { 5 } else { 20 };
+    let mut frame_times = measure(iterations, || {
+        editor_frame(&ctx, &mut view, Vec::new());
+    });
+    report("long code block redraw frame", &mut frame_times);
+    println!(
+        "  code_lines={lines}, blocks={parsed}, code_bytes={}",
+        code.len()
+    );
+}
+
+fn bench_large_image_decode(quick: bool) {
+    println!("\n[9] 4K PNG 打开笔记到首帧");
+    let (width, height) = if quick {
+        (1920u32, 1080u32)
+    } else {
+        (3840u32, 2160u32)
+    };
+    let dir = std::env::temp_dir().join(format!("karst-bench-image-{}", std::process::id()));
+    let attachments = dir.join("attachments");
+    std::fs::create_dir_all(&attachments).expect("create image dir");
+    let path = attachments.join("large.png");
+    let image = image::RgbaImage::from_pixel(width, height, image::Rgba([40, 120, 200, 255]));
+    image.save(&path).expect("write 4K png");
+    let markdown = "![4k](attachments/large.png)\n";
+    let ctx = egui::Context::default();
+    editor_frame(&ctx, &mut make_view("warmup\n").0, Vec::new());
+    let iterations = if quick { 2 } else { 5 };
+    let mut times = measure(iterations, || {
+        let (mut view, _) = make_view(markdown);
+        view.set_attachment_root(Some(dir.clone()));
+        editor_frame(&ctx, &mut view, Vec::new());
+    });
+    report("open note + first frame (4K PNG)", &mut times);
+    println!(
+        "  image={width}x{height}, bytes={}",
+        std::fs::metadata(&path).map_or(0, |m| m.len())
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn bench_list_notes_tags_extraction(quick: bool) {
+    println!("\n[10] 1000 篇带正文标签的 .md → list_notes 一次");
+    let count = if quick { 100 } else { 1_000 };
+    let dir = std::env::temp_dir().join(format!("karst-bench-vault-{}", std::process::id()));
+    let vault = Vault::open(dir.clone()).expect("open bench vault");
+    for i in 0..count {
+        let id = NoteId::parse(&format!("{:032x}", i + 1)).expect("id");
+        let fm = Frontmatter {
+            id: id.clone(),
+            title: format!("标签笔记 {i:04}"),
+            created: parse_rfc3339_utc("2026-12-19T14:00:00Z").expect("time"),
+            updated: parse_rfc3339_utc("2026-12-19T15:00:00Z").expect("time"),
+            tags: Vec::new(),
+            source_url: None,
+            extra: Default::default(),
+        };
+        let body = format!("正文 #tag{i:04} #shared 与 ==高亮== 和 `#code`\n");
+        let blocks = parse_fragment(&body);
+        let text = karst_markdown::serialize_markdown(&fm, &blocks).expect("serialize");
+        std::fs::write(vault.note_path(&id), text).expect("write note");
+    }
+    let started = Instant::now();
+    let cold = vault.list_notes().expect("list_notes cold");
+    let cold_time = started.elapsed();
+    assert_eq!(cold.len(), count);
+    let mut warm_times = {
+        let iterations = if quick { 3 } else { 10 };
+        measure(iterations, || {
+            let notes = vault.list_notes().expect("list_notes warm");
+            std::hint::black_box(notes);
+        })
+    };
+    report("list_notes cold (first call)", &mut [cold_time]);
+    report("list_notes warm (repeat)", &mut warm_times);
+    println!("  notes={count}, sample_tags={:?}", cold[0].tags);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn bench_reveal_state_compute(quick: bool) {
+    println!("\n[11] 长块 RevealState::compute（4 个光标位置）");
+    let target_chars = if quick { 10_000 } else { 50_000 };
+    let mut text = String::with_capacity(target_chars + 32);
+    while text.chars().count() < target_chars {
+        text.push_str("**bold** word `code` ==hit== ");
+    }
+    let block = Block {
+        id: BlockId(1),
+        kind: BlockKind::Paragraph,
+        text,
+    };
+    let len = block.text.chars().count();
+    let offsets = [0, len / 4, len / 2, len.saturating_sub(1)];
+    let iterations = if quick { 5 } else { 20 };
+    let mut times = measure(iterations, || {
+        for offset in offsets {
+            let reveal = RevealState::compute(&block, offset);
+            std::hint::black_box(reveal);
+        }
+    });
+    report("reveal_state::compute x4 offsets", &mut times);
+    println!("  chars={len}, offsets={offsets:?}");
+}
+
 fn main() {
     let quick = std::env::args().any(|arg| arg == "--quick");
     println!(
@@ -593,5 +804,10 @@ fn main() {
     bench_index(quick);
     bench_startup(quick);
     bench_scroll_reflow(quick);
+    bench_sidebar_1000_notes_1000_tags(quick);
+    bench_long_code_block_redraw(quick);
+    bench_large_image_decode(quick);
+    bench_list_notes_tags_extraction(quick);
+    bench_reveal_state_compute(quick);
     println!("\n完成。数值受机器/后台负载影响；对比时请在同一环境用同一模式运行。");
 }
