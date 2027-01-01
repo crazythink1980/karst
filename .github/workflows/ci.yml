@@ -19,3 +19,5 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
+      - name: Docs check
+        run: ./scripts/check-docs.sh

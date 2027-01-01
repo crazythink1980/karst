@@ -6,3 +6,4 @@ cd "$(dirname "$0")/.."
 cargo fmt --all -- --check
 cargo clippy --offline --workspace --all-targets -- -D warnings
 cargo test --offline --workspace
+./scripts/check-docs.sh
