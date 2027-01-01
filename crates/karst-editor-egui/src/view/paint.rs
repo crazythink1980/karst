@@ -627,6 +627,52 @@ impl EditorView {
 
         let snapshot = self.session.cursor().clone();
 
+        // 查找命中高亮（其它匹配弱背景，当前匹配强调背景；选区/光标绘制在其上）。
+        if !self.find_highlights.is_empty() {
+            let document = self.session.document();
+            for &(block_id, start, end) in &self.find_highlights {
+                let Some(block) = self.block_by_id(block_id) else {
+                    continue;
+                };
+                if !(block.kind.is_text_container()
+                    || matches!(
+                        block.kind,
+                        karst_core::BlockKind::CodeBlock { .. } | karst_core::BlockKind::MathBlock
+                    ))
+                {
+                    continue;
+                }
+                let is_current = self.find_current == Some((block_id, start, end));
+                let fill = if is_current {
+                    self.render_style.highlight_bg
+                } else {
+                    self.render_style.accent_weak
+                };
+                let selection = karst_core::Selection {
+                    anchor: karst_core::Cursor {
+                        block: block_id,
+                        offset: start,
+                    },
+                    focus: karst_core::Cursor {
+                        block: block_id,
+                        offset: end,
+                    },
+                };
+                render::paint_selection(
+                    ui.painter(),
+                    content_rect,
+                    text_left,
+                    &selection,
+                    document,
+                    &self.layout_cache,
+                    &self.style,
+                    fill,
+                    self.render_style.accent,
+                    self.render_style.radius_md,
+                );
+            }
+        }
+
         // 选区（先画，光标压在上面；M1 仅同块内）
         if let Some(selection) = &snapshot.selection
             && self.focused

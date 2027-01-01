@@ -134,6 +134,16 @@ pub fn init(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) -> UiS
         } else {
             260.0
         },
+        find_open: false,
+        find_query: String::new(),
+        find_replace: String::new(),
+        find_case_sensitive: false,
+        find_matches: Vec::new(),
+        find_current: 0,
+        find_last_key: None,
+        find_original_cursor: None,
+        find_needs_focus: None,
+        find_focused: false,
         search_query: String::new(),
         search_results: None,
         search_result_selected: 0,
@@ -286,6 +296,16 @@ pub fn init_async(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) 
         } else {
             260.0
         },
+        find_open: false,
+        find_query: String::new(),
+        find_replace: String::new(),
+        find_case_sensitive: false,
+        find_matches: Vec::new(),
+        find_current: 0,
+        find_last_key: None,
+        find_original_cursor: None,
+        find_needs_focus: None,
+        find_focused: false,
         search_query: String::new(),
         search_results: None,
         search_result_selected: 0,

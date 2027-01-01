@@ -118,6 +118,10 @@ pub struct EditorView {
     link_request: Option<String>,
     /// Ctrl/Cmd+Click 行内标签时暂存的标签名（由 karst-ui 取走并切换筛选）。
     tag_request: Option<String>,
+    /// 查找匹配高亮范围（块, 起始字符, 结束字符；由 karst-ui 每帧设置）。
+    find_highlights: Vec<(BlockId, usize, usize)>,
+    /// 当前查找匹配（绘制为更醒目的强调背景）。
+    find_current: Option<(BlockId, usize, usize)>,
     /// 上一次绘制时的光标屏幕矩形（供命令面板/Wikilink 补全弹窗定位）。
     last_caret_rect: Option<egui::Rect>,
     /// 脚注跳转后的返回栈（Alt+Left 返回来源位置）。
@@ -207,6 +211,8 @@ impl EditorView {
             wikilink_request: None,
             link_request: None,
             tag_request: None,
+            find_highlights: Vec::new(),
+            find_current: None,
             last_caret_rect: None,
             navigation_back: Vec::new(),
             pending_scroll_to_cursor: false,
@@ -270,7 +276,24 @@ impl EditorView {
     }
 
     /// 移入最近文档缓存前释放可重建的可视化缓存（布局高度、文档与撤销栈保留）。
+    pub fn set_find_highlights(
+        &mut self,
+        highlights: Vec<(BlockId, usize, usize)>,
+        current: Option<(BlockId, usize, usize)>,
+    ) {
+        self.find_highlights = highlights;
+        self.find_current = current;
+    }
+
+    /// 设置光标/选区并请求下一帧滚动到光标（查找跳转/大纲跳转用）。
+    pub fn set_cursor_and_scroll(&mut self, snapshot: EditorSelectionSnapshot) {
+        self.set_cursor(snapshot);
+        self.pending_scroll_to_cursor = true;
+    }
+
     pub fn clear_visual_caches(&mut self) {
+        self.find_highlights.clear();
+        self.find_current = None;
         self.layout_cache.clear();
         self.layout_hashes.clear();
         self.rendered_paints.clear();

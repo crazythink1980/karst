@@ -19,6 +19,7 @@ mod actions;
 mod ai;
 mod ai_panel;
 mod attachments;
+mod find;
 mod format;
 mod init;
 mod notebooks;
@@ -167,6 +168,17 @@ pub struct UiState {
     pub(crate) search_result_selected: usize,
     /// 本帧需要把搜索结果列表滚动到选中项（键盘上下移动后设置一次）。
     pub(crate) search_result_scroll_to: Option<usize>,
+    /// 当前笔记内查找替换（第二批 A）。
+    pub(crate) find_open: bool,
+    pub(crate) find_query: String,
+    pub(crate) find_replace: String,
+    pub(crate) find_case_sensitive: bool,
+    pub(crate) find_matches: Vec<find::FindMatch>,
+    pub(crate) find_current: usize,
+    pub(crate) find_last_key: Option<(String, bool, u64)>,
+    pub(crate) find_original_cursor: Option<EditorSelectionSnapshot>,
+    pub(crate) find_needs_focus: Option<find::FindFocus>,
+    pub(crate) find_focused: bool,
     /// 下一个搜索请求 id（单调递增）
     pub next_search_request_id: u64,
     /// 当前等待中的搜索请求 id；过期结果直接丢弃

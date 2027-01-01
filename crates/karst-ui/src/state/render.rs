@@ -29,6 +29,8 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
     }
     state.refresh_wikilink_suggestions();
     handle_shortcuts(ctx, backend, state);
+    // 查找替换：在编辑器绘制前准备匹配与高亮，保证本帧即可看到高亮/滚动。
+    state.prepare_find_highlights();
     let modal_open = state.has_modal();
     let popup_open = egui::Popup::is_any_open(ctx);
     if modal_open {
@@ -471,6 +473,8 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
                 }
             });
 
+        super::find::render_find_bar(ctx, state);
+
         // Toast（右下角，队列顺序显示，3 秒淡出）
         if let Some(toast) = state.toasts.front().cloned()
             && widgets::toast(ui, &state.tokens, &toast, now)
@@ -550,8 +554,10 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
     super::wikilink::render_wikilink_popup(ctx, state);
 
     // IME 允许状态必须覆盖所有文本输入控件：编辑器或搜索框任一持有焦点。
-    let ime_allowed =
-        state.editor.has_text_input_focus() || state.search_focused || state.has_modal();
+    let ime_allowed = state.editor.has_text_input_focus()
+        || state.search_focused
+        || state.find_focused
+        || state.has_modal();
     state.window_host.set_ime_allowed(ime_allowed);
     if state.search_focused
         && let Some(rect) = state.search_ime_rect

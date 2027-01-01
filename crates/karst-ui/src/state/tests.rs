@@ -7200,3 +7200,240 @@ fn toggle_tag_filter_adds_and_removes_tag_multiselect() {
     state.toggle_tag_filter("rust");
     assert_eq!(state.tags_filter, vec!["设计".to_owned()]);
 }
+
+// ---------- 文内查找替换（评审后第二批 A） ----------
+
+fn state_with_find_blocks(blocks: Vec<Block>) -> (UiState, Arc<MockBackend>) {
+    let mock = Arc::new(MockBackend::new());
+    {
+        let mut inner = mock.lock();
+        let path = PathBuf::from("/vault/notes/find.md");
+        inner.session = Some(SessionState {
+            active_note_path: Some(path.clone()),
+            ..SessionState::default()
+        });
+        let blocks_for_open = blocks.clone();
+        inner.open = Some(Box::new(move |_| {
+            let meta = Frontmatter {
+                id: NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap(),
+                ..Frontmatter::default()
+            };
+            Ok((
+                Document {
+                    meta,
+                    blocks: blocks_for_open.clone(),
+                },
+                BlockIdAllocator::new(20),
+            ))
+        }));
+        inner.first = Some(Box::new(move || Ok(PathBuf::from("/vault/notes/find.md"))));
+        inner.note_list = vec![NoteSummary {
+            id: NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap(),
+            title: "find".to_owned(),
+            path: PathBuf::from("/vault/notes/find.md"),
+            updated: karst_core::parse_rfc3339_utc("2026-12-19T15:00:00Z").unwrap(),
+            tags: vec![],
+            notebook: None,
+        }];
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let state = init(&backend, host());
+    (state, mock)
+}
+
+#[test]
+fn find_matches_scan_blocks_respect_case_and_do_not_cross_blocks() {
+    let meta = Frontmatter {
+        id: NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap(),
+        ..Frontmatter::default()
+    };
+    let doc = Document {
+        meta,
+        blocks: vec![
+            Block {
+                id: BlockId(1),
+                kind: BlockKind::Paragraph,
+                text: "Hello world hello".to_owned(),
+            },
+            Block {
+                id: BlockId(2),
+                kind: BlockKind::Paragraph,
+                text: "say hello".to_owned(),
+            },
+            Block {
+                id: BlockId(3),
+                kind: BlockKind::Paragraph,
+                text: "wor\nsay".to_owned(),
+            },
+        ],
+    };
+    let insensitive = super::find::find_matches_in_document(&doc, "hello", false);
+    assert_eq!(insensitive.len(), 3);
+    assert_eq!(
+        insensitive[0],
+        super::find::FindMatch {
+            block: BlockId(1),
+            start: 0,
+            end: 5
+        }
+    );
+    assert_eq!(
+        insensitive[1],
+        super::find::FindMatch {
+            block: BlockId(1),
+            start: 12,
+            end: 17
+        }
+    );
+    assert_eq!(insensitive[2].block, BlockId(2));
+    let sensitive = super::find::find_matches_in_document(&doc, "Hello", true);
+    assert_eq!(sensitive.len(), 1, "大小写敏感只匹配 Hello");
+    assert!(
+        super::find::find_matches_in_document(&doc, "hello\nsay", false).is_empty(),
+        "匹配不应跨块边界的隐式换行"
+    );
+    assert!(
+        super::find::find_matches_in_document(&doc, "wor\nsay", false).len() == 1,
+        "同一块内可跨行匹配"
+    );
+}
+
+#[test]
+fn find_open_navigation_wraps_and_close_restores_cursor() {
+    let (mut state, _mock) = state_with_find_blocks(vec![
+        Block {
+            id: BlockId(1),
+            kind: BlockKind::Paragraph,
+            text: "hello world".to_owned(),
+        },
+        Block {
+            id: BlockId(2),
+            kind: BlockKind::Paragraph,
+            text: "say hello".to_owned(),
+        },
+    ]);
+    state.editor.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(2),
+            offset: 2,
+        }),
+        selection: None,
+    });
+    state.open_find(false);
+    state.find_query = "hello".to_owned();
+    state.ensure_find_matches();
+    assert_eq!(state.find_matches.len(), 2);
+    assert_eq!(state.find_current, 0);
+    assert_eq!(
+        state.editor.cursor().cursor,
+        Some(Cursor {
+            block: BlockId(1),
+            offset: 0
+        }),
+        "查询变化应跳到第一处匹配"
+    );
+    state.find_next(true);
+    assert_eq!(state.find_current, 1);
+    assert_eq!(
+        state.editor.cursor().cursor,
+        Some(Cursor {
+            block: BlockId(2),
+            offset: 4
+        })
+    );
+    state.find_next(true);
+    assert_eq!(state.find_current, 0, "next 应循环回第一处");
+    state.find_next(false);
+    assert_eq!(state.find_current, 1, "prev 从第一处循环到最后一处");
+    state.close_find();
+    assert!(!state.find_open);
+    assert!(state.find_matches.is_empty());
+    assert_eq!(
+        state.editor.cursor().cursor,
+        Some(Cursor {
+            block: BlockId(2),
+            offset: 2
+        }),
+        "关闭查找应恢复打开前光标"
+    );
+}
+
+#[test]
+fn find_replace_current_and_all_are_single_batches_and_undoable() {
+    let (mut state, _mock) = state_with_find_blocks(vec![
+        Block {
+            id: BlockId(1),
+            kind: BlockKind::Paragraph,
+            text: "hello world".to_owned(),
+        },
+        Block {
+            id: BlockId(2),
+            kind: BlockKind::Paragraph,
+            text: "say hello hello".to_owned(),
+        },
+    ]);
+    state.open_find(false);
+    state.find_query = "hello".to_owned();
+    state.find_replace = "hi".to_owned();
+    state.ensure_find_matches();
+    state.replace_find_current();
+    assert_eq!(state.editor.document().blocks[0].text, "hi world");
+    assert_eq!(state.editor.document().blocks[1].text, "say hello hello");
+
+    // 剩下两处都在第二块；全部替换应是一个批次（一次撤销全部恢复）。
+    state.replace_find_all();
+    assert_eq!(state.editor.document().blocks[1].text, "say hi hi");
+    let _ = state.editor.undo().unwrap();
+    assert_eq!(
+        state.editor.document().blocks[1].text,
+        "say hello hello",
+        "一次撤销应恢复全部替换"
+    );
+    assert_eq!(
+        state.editor.document().blocks[0].text,
+        "hi world",
+        "前一次单处替换应保持"
+    );
+}
+
+#[test]
+fn find_shortcuts_open_bar_and_escape_closes() {
+    let (mut state, mock) = state_with_find_blocks(vec![Block {
+        id: BlockId(1),
+        kind: BlockKind::Paragraph,
+        text: "hello world".to_owned(),
+    }]);
+    let backend: Arc<dyn Backend> = mock.clone();
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+    let run_key = |ctx: &egui::Context, state: &mut UiState, key: egui::Key, mods: Modifiers| {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                focused: true,
+                events: vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: mods,
+                }],
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, state),
+        );
+        out.drop_without_applying_deltas();
+    };
+    run_key(&ctx, &mut state, egui::Key::F, Modifiers::COMMAND);
+    assert!(state.find_open, "Ctrl/Cmd+F 应打开查找");
+    let texts = render_texts(&ctx, &backend, &mut state, screen);
+    assert!(texts.iter().any(|(text, _)| text == "查找"));
+    assert!(texts.iter().any(|(text, _)| text == "替换"));
+    // Ctrl/Cmd+H 聚焦替换框（打开状态仍保持）。
+    run_key(&ctx, &mut state, egui::Key::H, Modifiers::COMMAND);
+    assert!(state.find_open);
+    // Esc 关闭查找并清空高亮。
+    run_key(&ctx, &mut state, egui::Key::Escape, Modifiers::NONE);
+    assert!(!state.find_open, "Esc 应关闭查找");
+    assert!(state.find_query.is_empty());
+}

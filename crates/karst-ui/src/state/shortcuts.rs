@@ -7,6 +7,31 @@ use crate::backend::Backend;
 use super::persistence::save_current_note;
 use super::{ToastLevel, UiState};
 
+/// 精确消费 Ctrl/Cmd+<key>（忽略 Alt/Shift 的额外组合，避免抢占 Ctrl+Shift+H 高亮）。
+fn consume_find_shortcut(ctx: &Context, key: Key) -> bool {
+    let mut hit = false;
+    ctx.input_mut(|input| {
+        if let Some(index) = input.events.iter().position(|event| {
+            matches!(
+                event,
+                egui::Event::Key {
+                    key: pressed_key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if *pressed_key == key
+                    && modifiers.matches_logically(Modifiers::COMMAND)
+                    && !modifiers.shift
+                    && !modifiers.alt
+            )
+        }) {
+            input.events.remove(index);
+            hit = true;
+        }
+    });
+    hit
+}
+
 pub(crate) fn handle_shortcuts(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
     // 模态弹窗打开时，主界面快捷键全部失效；只允许当前弹窗自身的导航。
     // Esc/遮罩关闭由统一 Modal 处理（删除确认等不可关闭）。
@@ -15,6 +40,20 @@ pub(crate) fn handle_shortcuts(ctx: &Context, backend: &Arc<dyn Backend>, state:
             super::palette::handle_palette_modal_keys(ctx, backend, state);
         }
         return;
+    }
+    // 当前笔记查找替换：Ctrl/Cmd+F 打开并按需聚焦查找框，Ctrl/Cmd+H 聚焦替换框；
+    // Esc 关闭查找浮层并恢复打开前光标。放在其它快捷键前，避免被编辑器格式化快捷键占用。
+    let open_find = consume_find_shortcut(ctx, Key::F);
+    let open_replace = consume_find_shortcut(ctx, Key::H);
+    if state.find_open && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+        state.close_find();
+    }
+    if open_find {
+        state.open_find(false);
+        ctx.request_repaint();
+    } else if open_replace {
+        state.open_find(true);
+        ctx.request_repaint();
     }
     // M7c：Ctrl/Cmd+Shift+\ 切换右侧 AI 面板（仅右侧面板；Ctrl/Cmd+\ 留待后续）。
     let toggle_right_panel = ctx.input_mut(|i| {
