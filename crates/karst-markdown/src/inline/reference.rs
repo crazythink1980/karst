@@ -5,30 +5,15 @@
 //! `[text][ref]` / `[text][]`，产出与内联链接一致的 LINK 样式 run，保留源码
 //! 标记元数据以便光标进入时灰显。引用定义行由块解析器保留为 Paragraph，避免丢数据。
 
+use super::protect::is_reference_scannable;
 use super::run::{InlineRun, InlineRunKind, InlineStyle, MarkerInfo, MarkerSpan};
-
-fn is_scanable(run: &InlineRun) -> bool {
-    !run.is_reveal_marker()
-        && !run.has_style(InlineStyle::CODE)
-        && !run.has_style(InlineStyle::LINK)
-        && !matches!(
-            run.kind,
-            InlineRunKind::Math
-                | InlineRunKind::WikiLink
-                | InlineRunKind::FootnoteRef
-                | InlineRunKind::Image
-                | InlineRunKind::TaskListMarker(_)
-                | InlineRunKind::Comment
-                | InlineRunKind::Tag
-        )
-}
 
 pub(super) fn apply_reference_links(runs: &mut Vec<InlineRun>) {
     let mut merged: Vec<InlineRun> = Vec::with_capacity(runs.len());
     for run in runs.iter() {
         if let Some(last) = merged.last_mut()
-            && is_scanable(last)
-            && is_scanable(run)
+            && is_reference_scannable(last)
+            && is_reference_scannable(run)
             && last.style == run.style
             && last.kind == run.kind
             && last.image == run.image
@@ -47,7 +32,7 @@ pub(super) fn apply_reference_links(runs: &mut Vec<InlineRun>) {
 
     let mut out = Vec::with_capacity(merged.len());
     for run in merged.iter() {
-        if !is_scanable(run) {
+        if !is_reference_scannable(run) {
             out.push(run.clone());
             continue;
         }

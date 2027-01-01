@@ -4,6 +4,28 @@ use std::ops::Range;
 
 use super::run::{InlineRun, InlineRunKind, InlineStyle};
 
+/// 基础可扫描性：后处理器（注释/标签/高亮/脚注/引用链接）只在这些 run 的文本上
+/// 匹配语法。新增一个不可扫描的 run kind 时只需改这里（`protected_ranges` 也由它派生）。
+pub(super) fn is_scannable(run: &InlineRun) -> bool {
+    !run.is_reveal_marker()
+        && !run.has_style(InlineStyle::CODE)
+        && !matches!(
+            run.kind,
+            InlineRunKind::Math
+                | InlineRunKind::WikiLink
+                | InlineRunKind::FootnoteRef
+                | InlineRunKind::Image
+                | InlineRunKind::TaskListMarker(_)
+                | InlineRunKind::Comment
+                | InlineRunKind::Tag
+        )
+}
+
+/// 引用式链接后处理额外排除已解析出的 LINK 样式，避免 `[text](url)` 的可见文本被再次匹配。
+pub(super) fn is_reference_scannable(run: &InlineRun) -> bool {
+    is_scannable(run) && !run.has_style(InlineStyle::LINK)
+}
+
 /// 返回源码 char 偏移中不应被注释/标签扫描命中的范围。
 ///
 /// 保护：代码、数学、Wikilink、图片、脚注引用、任务标记、已有注释/标签 run；
@@ -13,18 +35,7 @@ pub(super) fn protected_ranges(runs: &[InlineRun], source: &str) -> Vec<Range<us
     let len = chars.len();
     let mut ranges: Vec<Range<usize>> = Vec::new();
     for run in runs {
-        let protected = run.has_style(InlineStyle::CODE)
-            || matches!(
-                run.kind,
-                InlineRunKind::Math
-                    | InlineRunKind::WikiLink
-                    | InlineRunKind::FootnoteRef
-                    | InlineRunKind::Image
-                    | InlineRunKind::TaskListMarker(_)
-                    | InlineRunKind::Comment
-                    | InlineRunKind::Tag
-            );
-        if protected {
+        if !is_scannable(run) {
             let start = run.source_start.min(len);
             let end = run.source_end.min(len).max(start);
             if start < end {

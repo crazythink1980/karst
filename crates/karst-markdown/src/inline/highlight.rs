@@ -4,7 +4,8 @@
 //! 分隔符做一次后处理，保留已有样式（粗体/斜体/链接等）的叠加，并跳过代码、
 //! 数学、图片等受保护 run 内部的 `==`。
 
-use super::run::{InlineRun, InlineRunKind, InlineStyle};
+use super::protect::is_scannable;
+use super::run::{InlineRun, InlineStyle};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Delimiter {
@@ -12,26 +13,11 @@ enum Delimiter {
     Close,
 }
 
-fn is_scanable(run: &InlineRun) -> bool {
-    !run.is_reveal_marker()
-        && !run.has_style(InlineStyle::CODE)
-        && !matches!(
-            run.kind,
-            InlineRunKind::Math
-                | InlineRunKind::WikiLink
-                | InlineRunKind::FootnoteRef
-                | InlineRunKind::Image
-                | InlineRunKind::TaskListMarker(_)
-                | InlineRunKind::Comment
-                | InlineRunKind::Tag
-        )
-}
-
 pub(super) fn apply_highlights(runs: &mut Vec<InlineRun>) {
     // 收集 `==` 出现位置（run 下标 + run.text 内 char 下标）。
     let mut occurrences: Vec<(usize, usize)> = Vec::new();
     for (ri, run) in runs.iter().enumerate() {
-        if !is_scanable(run) {
+        if !is_scannable(run) {
             continue;
         }
         let chars: Vec<char> = run.text.chars().collect();
@@ -69,7 +55,7 @@ pub(super) fn apply_highlights(runs: &mut Vec<InlineRun>) {
     let mut out: Vec<InlineRun> = Vec::with_capacity(runs.len());
     let mut active = false;
     for (ri, run) in runs.iter().enumerate() {
-        if !is_scanable(run) || actions[ri].is_empty() {
+        if !is_scannable(run) || actions[ri].is_empty() {
             let mut new_run = run.clone();
             if active {
                 new_run.style.insert(InlineStyle::HIGHLIGHT);

@@ -4,22 +4,8 @@
 //! `Event::FootnoteReference`；渲染层对单块调用 `parse_inline` 时没有定义表，
 //! 因此这里按源码再做一次轻量扫描，让脚注引用在任意块内都能渲染为上标链接。
 
+use super::protect::is_scannable;
 use super::run::{InlineRun, InlineRunKind, InlineStyle};
-
-fn is_scanable(run: &InlineRun) -> bool {
-    !run.is_reveal_marker()
-        && !run.has_style(InlineStyle::CODE)
-        && !matches!(
-            run.kind,
-            InlineRunKind::Math
-                | InlineRunKind::WikiLink
-                | InlineRunKind::FootnoteRef
-                | InlineRunKind::Image
-                | InlineRunKind::TaskListMarker(_)
-                | InlineRunKind::Comment
-                | InlineRunKind::Tag
-        )
-}
 
 pub(super) fn apply_footnote_refs(runs: &mut Vec<InlineRun>) {
     // pulldown-cmark 会把未定义的 `[^1]` 拆成 `[`、`^`、`1`、`]` 多个 Text run；
@@ -27,8 +13,8 @@ pub(super) fn apply_footnote_refs(runs: &mut Vec<InlineRun>) {
     let mut merged: Vec<InlineRun> = Vec::with_capacity(runs.len());
     for run in runs.iter() {
         if let Some(last) = merged.last_mut()
-            && is_scanable(last)
-            && is_scanable(run)
+            && is_scannable(last)
+            && is_scannable(run)
             && last.style == run.style
             && last.kind == run.kind
             && last.image == run.image
@@ -46,7 +32,7 @@ pub(super) fn apply_footnote_refs(runs: &mut Vec<InlineRun>) {
     }
     let mut out = Vec::with_capacity(merged.len());
     for run in merged.iter() {
-        if !is_scanable(run) {
+        if !is_scannable(run) {
             out.push(run.clone());
             continue;
         }

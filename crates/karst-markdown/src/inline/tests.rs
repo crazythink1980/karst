@@ -592,3 +592,83 @@ fn table_cell_pipe_escape_keeps_existing_escapes() {
     let table = parse_table(text).unwrap();
     assert_eq!(table.headers.len(), 2);
 }
+
+#[test]
+fn semantic_matrix_comments_suppress_nested_tag_highlight_footnote_and_bold() {
+    let runs = parse_inline("前 %%#hidden ==hi== [^n] **粗**%% 后 #shown");
+    let comment = runs
+        .iter()
+        .find(|run| run.kind == InlineRunKind::Comment)
+        .expect("应解析出注释");
+    assert_eq!(comment.text, "%%#hidden ==hi== [^n] **粗**%%");
+    assert!(
+        !runs
+            .iter()
+            .any(|run| run.kind == InlineRunKind::Tag && run.text == "#hidden")
+    );
+    assert!(!runs.iter().any(|run| run.has_style(InlineStyle::HIGHLIGHT)));
+    assert!(
+        !runs
+            .iter()
+            .any(|run| run.kind == InlineRunKind::FootnoteRef)
+    );
+    assert!(!runs.iter().any(|run| run.has_style(InlineStyle::BOLD)));
+    assert!(
+        runs.iter()
+            .any(|run| run.kind == InlineRunKind::Tag && run.text == "#shown")
+    );
+
+    let runs = parse_inline("**a %%comment%% b**");
+    assert!(runs.iter().any(|run| run.kind == InlineRunKind::Comment));
+    assert_eq!(
+        runs.iter()
+            .filter(|run| run.has_style(InlineStyle::BOLD))
+            .map(|run| run.text.as_str())
+            .collect::<String>(),
+        "a  b",
+        "注释两侧的粗体文本仍应保留"
+    );
+}
+
+#[test]
+fn semantic_matrix_code_link_urls_and_cross_run_markers_are_protected() {
+    let runs = parse_inline("`#tag ==x== %%c%% [^n]` #real");
+    assert!(
+        runs.iter()
+            .any(|run| run.has_style(InlineStyle::CODE) && run.text.contains("#tag"))
+    );
+    assert!(!runs.iter().any(|run| run.kind == InlineRunKind::Comment));
+    assert!(
+        !runs
+            .iter()
+            .any(|run| run.kind == InlineRunKind::Tag && run.text == "#tag"),
+        "行内代码里的 #tag 不应成为标签"
+    );
+    assert!(!runs.iter().any(|run| run.has_style(InlineStyle::HIGHLIGHT)));
+    assert_eq!(
+        runs.iter()
+            .filter(|run| run.kind == InlineRunKind::Tag)
+            .map(|run| run.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["#real"]
+    );
+
+    let runs = parse_inline("[label](https://x/#tag?q=%%c%%)");
+    assert!(!runs.iter().any(|run| run.kind == InlineRunKind::Tag));
+    assert!(!runs.iter().any(|run| run.kind == InlineRunKind::Comment));
+    assert!(
+        !runs
+            .iter()
+            .any(|run| run.kind == InlineRunKind::FootnoteRef)
+    );
+
+    let runs = parse_inline("#a==b==");
+    assert!(
+        runs.iter()
+            .any(|run| run.kind == InlineRunKind::Tag && run.text == "#a")
+    );
+    assert!(
+        runs.iter()
+            .any(|run| run.text == "b" && run.has_style(InlineStyle::HIGHLIGHT))
+    );
+}
