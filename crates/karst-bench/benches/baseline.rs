@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use egui::{Event, Pos2, RawInput, Rect, Vec2};
 use karst_core::{
-    Block, BlockId, BlockKind, Document, Frontmatter, NoteId, NoteSummary, ParsedNote,
-    SessionState, fnv1a64, parse_rfc3339_utc,
+    Block, BlockId, BlockKind, Cursor, Document, EditorSelectionSnapshot, Frontmatter, NoteId,
+    NoteSummary, ParsedNote, SessionState, fnv1a64, parse_rfc3339_utc,
 };
 use karst_editor::{BlockIdAllocator, Style, parse_fragment};
 use karst_editor_egui::render::RevealState;
@@ -784,6 +784,25 @@ fn bench_reveal_state_compute(quick: bool) {
         }
     });
     report("reveal_state::compute x4 offsets", &mut times);
+
+    // 缓存命中路径：EditorView::reveal_state 在文本/光标/块不变时的每帧成本。
+    let (mut view, _) = make_view(&block.text);
+    let ctx = egui::Context::default();
+    view.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(1),
+            offset: len / 2,
+        }),
+        selection: None,
+    });
+    editor_frame(&ctx, &mut view, Vec::new());
+    editor_frame(&ctx, &mut view, Vec::new());
+    let cache_iterations = if quick { 200 } else { 5_000 };
+    let mut cache_times = measure(cache_iterations, || {
+        let reveal = view.reveal_state();
+        std::hint::black_box(reveal);
+    });
+    report("EditorView::reveal_state cache hit", &mut cache_times);
     println!("  chars={len}, offsets={offsets:?}");
 }
 

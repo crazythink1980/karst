@@ -100,6 +100,8 @@ pub struct EditorView {
     code_highlight_pending: HashMap<BlockId, (u64, Instant)>,
     /// `RevealState` 缓存：`(block_id, visible_text_hash, cursor_offset, state)`。
     cached_reveal: Option<(BlockId, u64, usize, RevealState)>,
+    /// 当前文档版本下已计算的 `(block_id, revision, visible_text_hash)`，避免缓存命中时重复哈希长文本。
+    reveal_hash_cache: Option<(BlockId, u64, u64)>,
     #[cfg(test)]
     pub(crate) reveal_compute_count: usize,
     /// 已为哪个文档版本建立 `block_index` 与列表编号缓存。
@@ -201,6 +203,7 @@ impl EditorView {
             source_paints: HashMap::new(),
             code_highlight_pending: HashMap::new(),
             cached_reveal: None,
+            reveal_hash_cache: None,
             #[cfg(test)]
             reveal_compute_count: 0,
             cached_revision: 0,
@@ -312,6 +315,7 @@ impl EditorView {
         self.source_paints.clear();
         self.code_highlight_pending.clear();
         self.cached_reveal = None;
+        self.reveal_hash_cache = None;
         self.image_cache.clear();
         self.layout_width = None;
         self.layout_pixels_per_point = None;
@@ -685,31 +689,55 @@ impl EditorView {
     ///
     /// 缓存 key = `(block_id, 可见文本 hash, cursor_offset)`（失焦时不读缓存也不写入）；
     /// 光标在块内不动、文本不变时每帧复用，避免重复 `parse_inline`。
-    pub(crate) fn reveal_state(&mut self) -> RevealState {
+    fn revealed_text_hash(&mut self, block_id: BlockId, revision: u64) -> Option<u64> {
+        if let Some((cached_id, cached_revision, hash)) = self.reveal_hash_cache
+            && cached_id == block_id
+            && cached_revision == revision
+        {
+            return Some(hash);
+        }
+        let hash = {
+            let block = self.block_by_id(block_id)?;
+            fnv1a64(strip_ai_marker(&block.text).as_bytes())
+        };
+        self.reveal_hash_cache = Some((block_id, revision, hash));
+        Some(hash)
+    }
+
+    /// 当前光标所在块的行内揭示状态（带缓存；bench/诊断也可直接调用）。
+    pub fn reveal_state(&mut self) -> RevealState {
         if !self.focused {
             return RevealState::default();
         }
         let Some(cursor) = self.current_cursor() else {
             return RevealState::default();
         };
-        let Some(block) = self.block_by_id(cursor.block) else {
+        let block_id = cursor.block;
+        let Some(is_source_block) = self.block_by_id(block_id).map(|block| {
+            matches!(
+                block.kind,
+                BlockKind::CodeBlock { .. }
+                    | BlockKind::Divider
+                    | BlockKind::Table
+                    | BlockKind::Image { .. }
+            )
+        }) else {
             return RevealState::default();
         };
-        let block_id = block.id;
-        if matches!(
-            block.kind,
-            BlockKind::CodeBlock { .. }
-                | BlockKind::Divider
-                | BlockKind::Table
-                | BlockKind::Image { .. }
-        ) {
+        if is_source_block {
             return RevealState {
                 source_block: Some(block_id),
                 ..RevealState::default()
             };
         }
-        let visible = strip_ai_marker(&block.text);
-        let text_hash = fnv1a64(visible.as_bytes());
+        let revision = self.document_revision();
+        let text_hash = self
+            .revealed_text_hash(block_id, revision)
+            .unwrap_or_else(|| {
+                self.block_by_id(block_id)
+                    .map(|block| fnv1a64(strip_ai_marker(&block.text).as_bytes()))
+                    .unwrap_or(0)
+            });
         if let Some((cached_id, cached_hash, cached_offset, cached)) = &self.cached_reveal
             && *cached_id == block_id
             && *cached_hash == text_hash
@@ -717,6 +745,9 @@ impl EditorView {
         {
             return cached.clone();
         }
+        let Some(block) = self.block_by_id(block_id) else {
+            return RevealState::default();
+        };
         let state = RevealState::compute(block, cursor.offset);
         #[cfg(test)]
         {

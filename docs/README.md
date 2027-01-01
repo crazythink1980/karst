@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | [DESIGN.md](DESIGN.md) | 架构主文档：crate 边界、数据模型、命令模型、持久化、索引、线程/窗口设计 | 架构或契约变更时 |
 | [UOS-ACCEPTANCE.md](UOS-ACCEPTANCE.md) | UOS/信创实机验收清单：渲染/字体/CPU、剪藏扩展、图片本地化、reqwest/aws-lc 构建等 | 发布前/目标环境验证时 |
+| [REVIEW-BATCH2A-REPORT-2027-01-01.md](REVIEW-BATCH2A-REPORT-2027-01-01.md) | 评审后第二批 A 实施报告：前置确认 10 项、查找替换/链接标签/大纲/搜索导航、验收与遗留问题 | 阅读第二批 A 改动时 |
 | [REVIEW-BATCH1-REPORT-2027-01-01.md](REVIEW-BATCH1-REPORT-2027-01-01.md) | 评审后第一批实施报告：前置确认、4 个前置项、5 个性能项、bench 前后对比、验证与遗留问题 | 阅读第一批改动时 |
 | [PROJECT-REVIEW-2027-01-01-HORTUS.md](PROJECT-REVIEW-2027-01-01-HORTUS.md) | 结合 Hortus 的项目评审：代码结构/可扩展性/可读性/Markdown 与编辑体验，分阶段改进路线 | 规划与重构前 |
 | [HORTUS-MARKDOWN-REFERENCE-2027-01-01.md](HORTUS-MARKDOWN-REFERENCE-2027-01-01.md) | 参考 Hortus 的 Markdown 设计分析：注释/行内标签/表格转义本轮实现与后续优先级 | Markdown 演进时 |

@@ -253,6 +253,9 @@ impl Theme {
 | `Ctrl/Cmd+Shift+T` | 切换主题 | UI 层（M2.5） |
 | `Ctrl/Cmd+P` | 命令面板 | UI 层（M5 已实现） |
 | `Ctrl/Cmd+N` | 新建笔记 | UI 层（M5.5a 已实现） |
+| `Ctrl/Cmd+F` | 当前笔记内查找（查找浮层，Enter 下一处 / Shift+Enter 上一处，Esc 关闭并恢复原光标） | UI 层（评审后第二批 A 已实现） |
+| `Ctrl/Cmd+H` | 当前笔记内查找并聚焦替换框（替换/全部替换走命令批次，可一次撤销） | UI 层（评审后第二批 A 已实现） |
+| `Collapse`/`Esc` | 关闭查找/搜索浮层，或退出补全/搜索状态 | UI 层 |
 | `Ctrl/Cmd+Shift+P` | 打开当前笔记属性 | UI 层（M5.5a 已实现） |
 | `F2` | 重命名标题（侧栏选中项优先，否则当前笔记） | UI 层（M5.5a 已实现） |
 | `Delete` | 删除侧栏选中的笔记（仅侧栏焦点；编辑器焦点仍删除字符） | UI 层（M5.5a 已实现） |
@@ -260,7 +263,7 @@ impl Theme {
 | 方向键/Enter/Backspace/Delete | 编辑/光标 | 编辑器 |
 | `Esc` | 关闭浮层/退出表格源码编辑 | UI 层 / 编辑器 |
 
-**冲突协调**：命令面板使用 `Ctrl/Cmd+P`；`Ctrl/Cmd+K` 保留给编辑器链接快捷键（避免与命令面板冲突）。`Delete` 只有在 `sidebar_focused` 且侧栏有选中项时由 UI 层消费；编辑器聚焦时不消费，交给 `karst-editor-egui` 删字符。`Ctrl/Cmd+Shift+P` 必须早于命令面板处理，避免被 `Ctrl/Cmd+P` 误消费。
+**冲突协调**：命令面板使用 `Ctrl/Cmd+P`；`Ctrl/Cmd+K` 保留给编辑器链接快捷键（避免与命令面板冲突）。`Delete` 只有在 `sidebar_focused` 且侧栏有选中项时由 UI 层消费；编辑器聚焦时不消费，交给 `karst-editor-egui` 删字符。`Ctrl/Cmd+Shift+P` 必须早于命令面板处理，避免被 `Ctrl/Cmd+P` 误消费。`Ctrl/Cmd+F`/`Ctrl/Cmd+H` 与侧栏全局搜索区分：前者只查当前笔记并可替换，后者筛笔记列表；`Ctrl/Cmd+H` 不抢占编辑器 `Ctrl/Cmd+Shift+H` 高亮（仅精确匹配无 Shift/Alt 的 Cmd/Ctrl+H）。
 
 ---
 
