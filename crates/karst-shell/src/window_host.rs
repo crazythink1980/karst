@@ -22,6 +22,43 @@ pub struct WindowHostImpl {
     ime_cursor_area: ImeAreaCache,
 }
 
+/// 用系统默认程序打开 URL（Linux: xdg-open；Windows: cmd /C start；macOS: open）。
+pub(crate) fn open_url_with_system(url: &str) -> Result<(), String> {
+    let url = url.trim();
+    if url.is_empty() {
+        return Err("链接为空".to_owned());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(url)
+            .spawn()
+            .map_err(|e| format!("打开链接失败：{e}"))?;
+        Ok(())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn()
+            .map_err(|e| format!("打开链接失败：{e}"))?;
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(url)
+            .spawn()
+            .map_err(|e| format!("打开链接失败：{e}"))?;
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    {
+        let _ = url;
+        Err("当前平台暂不支持打开链接".to_owned())
+    }
+}
+
 impl WindowHostImpl {
     pub fn new(window: Arc<Window>) -> Self {
         Self {
@@ -95,6 +132,10 @@ impl karst_ui::WindowHost for WindowHostImpl {
     fn window_size(&self) -> (f32, f32) {
         let phys = self.window.inner_size();
         to_logical_size(phys.width, phys.height, self.window.scale_factor())
+    }
+
+    fn open_url(&self, url: &str) -> Result<(), String> {
+        open_url_with_system(url)
     }
 }
 

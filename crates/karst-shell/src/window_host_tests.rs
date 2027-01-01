@@ -33,3 +33,8 @@ fn ime_area_cache_only_reports_real_changes() {
     assert!(!cache.changed(egui::pos2(10.2, 19.8), egui::vec2(2.1, 18.1)));
     assert!(cache.changed(egui::pos2(10.0, 21.0), egui::vec2(2.0, 18.0)));
 }
+
+#[test]
+fn open_url_with_system_rejects_empty_url() {
+    assert!(open_url_with_system("   ").is_err());
+}

@@ -350,6 +350,7 @@ impl Theme {
 ### 11.6 M5.5a 实现记录与 M5.5b 完成记录
 
 **M5.5a（2026-12-25 完成）**：
+- 平台外部打开：`WindowHost::open_url`（`karst-shell` 实现；`NoteStore` 不承担链接打开）；UI `open_link_request` 在调用前做 http/https/mailto 白名单校验，危险 scheme 拒绝并 Toast。
 - `Backend: Send + Sync + NoteStore + Annotations`：`create_new_note() -> (NoteId, PathBuf)`、`delete_note(&NoteId)`、`rename_note_title`、`open_trash_dir`、`set_tags`、`set_property`；M2 方法签名不变。
 - `karst-app::writer` 新增 `CreateNote` / `DeleteNote` / `UpdateMeta`：创建失败回滚；删除先原子写 `.karst/trash/<id>-<ms>[-counter].md` 再删原文件，并清理 journal 与 `.state`；不删附件。
 - 当前笔记 `title/tags/source_url` 走 `EditorView::apply_batch` 的一个 `SetMeta` 批次（一次撤销）；非当前笔记重命名走 Backend + 缓存失效。

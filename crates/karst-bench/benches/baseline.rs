@@ -370,6 +370,9 @@ impl WindowHost for BenchHost {
     fn window_size(&self) -> (f32, f32) {
         (1200.0, 900.0)
     }
+    fn open_url(&self, _url: &str) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 fn bench_large_paste(quick: bool) {

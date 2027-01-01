@@ -48,6 +48,8 @@ pub trait WindowHost: Send + Sync {
     fn set_ime_cursor_area(&self, pos: Pos2, size: Vec2);
     /// 窗口内容区尺寸：**逻辑像素**（物理像素 ÷ `scale_factor`）。
     fn window_size(&self) -> (f32, f32);
+    /// 用系统默认程序打开外部 URL（平台能力；UI 侧已做 scheme 白名单校验）。
+    fn open_url(&self, url: &str) -> Result<(), String>;
 }
 
 /// `EditorView::show` 的返回值。

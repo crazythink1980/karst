@@ -52,7 +52,6 @@ struct MockInner {
     clipper_token: String,
     ai_config: AiConfigView,
     saved_ai_config: Option<AiConfigView>,
-    opened_urls: Vec<String>,
 }
 
 struct MockBackend {
@@ -207,10 +206,6 @@ impl Backend for MockBackend {
 }
 
 impl crate::backend::NoteStore for MockBackend {
-    fn open_url(&self, url: &str) -> Result<(), UiError> {
-        self.lock().opened_urls.push(url.to_owned());
-        Ok(())
-    }
     fn create_new_note(&self) -> Result<(NoteId, PathBuf), UiError> {
         let mut guard = self.lock();
         guard.calls.push("create_new_note");
@@ -299,6 +294,7 @@ impl crate::backend::Annotations for MockBackend {
 struct MockHost {
     size: (f32, f32),
     ime_allowed: Mutex<Option<bool>>,
+    opened_urls: Mutex<Vec<String>>,
 }
 
 impl MockHost {
@@ -306,6 +302,7 @@ impl MockHost {
         Self {
             size,
             ime_allowed: Mutex::new(None),
+            opened_urls: Mutex::new(Vec::new()),
         }
     }
 }
@@ -317,6 +314,13 @@ impl WindowHost for MockHost {
     fn set_ime_cursor_area(&self, _pos: Pos2, _size: Vec2) {}
     fn window_size(&self) -> (f32, f32) {
         self.size
+    }
+    fn open_url(&self, url: &str) -> Result<(), String> {
+        self.opened_urls
+            .lock()
+            .expect("锁可用")
+            .push(url.to_owned());
+        Ok(())
     }
 }
 
@@ -7155,24 +7159,22 @@ fn search_filter_chips_render_and_click_removes_filter() {
 fn open_link_request_allows_safe_schemes_and_rejects_dangerous_ones() {
     let mock = mock_with_two_notes();
     let backend: Arc<dyn Backend> = mock.clone();
-    let mut state = init(&backend, host());
+    let host = host();
+    let mut state = init(&backend, host.clone());
     state.open_link_request(&backend, "https://example.com/path");
     state.open_link_request(&backend, "mailto:user@example.com");
-    {
-        let guard = mock.lock();
-        assert_eq!(
-            guard.opened_urls,
-            vec![
-                "https://example.com/path".to_owned(),
-                "mailto:user@example.com".to_owned()
-            ]
-        );
-    }
-    let before = state.toasts.len();
+    assert_eq!(
+        *host.opened_urls.lock().expect("锁可用"),
+        vec![
+            "https://example.com/path".to_owned(),
+            "mailto:user@example.com".to_owned()
+        ]
+    );
     state.open_link_request(&backend, "javascript:alert(1)");
-    assert!(
-        mock.lock().opened_urls.len() == 2,
-        "危险 scheme 不得调用 open_url"
+    assert_eq!(
+        host.opened_urls.lock().expect("锁可用").len(),
+        2,
+        "危险 scheme 不得调用 WindowHost::open_url"
     );
     assert!(
         state
@@ -7182,7 +7184,28 @@ fn open_link_request_allows_safe_schemes_and_rejects_dangerous_ones() {
             .any(|toast| toast.message.contains("已拒绝不安全的链接")),
         "危险 scheme 应给出 Toast"
     );
-    let _ = before;
+}
+
+#[test]
+fn open_link_request_relative_md_switches_note_without_opening_url() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let host = host();
+    let mut state = init(&backend, host.clone());
+    assert_eq!(
+        state.current_note_path.as_deref(),
+        Some(Path::new("/vault/notes/a.md"))
+    );
+    state.open_link_request(&backend, "b.md");
+    assert_eq!(
+        state.current_note_path.as_deref(),
+        Some(Path::new("/vault/notes/b.md")),
+        "相对 .md 应走内部 switch_note 而不是外部打开"
+    );
+    assert!(
+        host.opened_urls.lock().expect("锁可用").is_empty(),
+        "内部笔记跳转不应调用系统 open_url"
+    );
 }
 
 #[test]

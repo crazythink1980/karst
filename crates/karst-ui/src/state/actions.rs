@@ -993,7 +993,7 @@ impl UiState {
         });
         if let Some(scheme) = scheme {
             if matches!(scheme.as_str(), "http" | "https" | "mailto") {
-                if let Err(e) = backend.open_url(target) {
+                if let Err(e) = self.window_host.open_url(target) {
                     self.error_message = Some(format!("打开链接失败：{e}"));
                 }
             } else {

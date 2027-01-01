@@ -173,11 +173,6 @@ pub trait NoteStore: Send + Sync {
     fn reveal_note_in_file_manager(&self, _path: &Path) -> Result<(), UiError> {
         Err(UiError::new("当前后端不支持在文件管理器中显示笔记"))
     }
-
-    /// 用系统默认程序打开外部 URL（`http/https/mailto`；UI 侧已做 scheme 校验）。
-    fn open_url(&self, _url: &str) -> Result<(), UiError> {
-        Err(UiError::new("当前后端不支持打开链接"))
-    }
 }
 
 /// 笔记元数据注解能力（M5.5a）：当前打开笔记由编辑器 `SetMeta` 批次处理，

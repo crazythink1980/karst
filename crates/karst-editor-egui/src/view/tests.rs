@@ -568,6 +568,9 @@ impl WindowHost for MockHost {
     fn window_size(&self) -> (f32, f32) {
         self.size
     }
+    fn open_url(&self, _url: &str) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 #[test]
