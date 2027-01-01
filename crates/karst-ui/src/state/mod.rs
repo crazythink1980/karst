@@ -30,6 +30,7 @@ mod render;
 mod search_query;
 mod shortcuts;
 mod sidebar;
+mod sidebar_model;
 mod wikilink;
 
 #[cfg(test)]
@@ -135,8 +136,17 @@ pub struct UiState {
     dirty: bool,
     /// 笔记列表（`init` 时 `list_notes`；`NoteList` 事件刷新）
     pub note_list: Vec<NoteSummary>,
+    /// 笔记列表版本：任何 `note_list` 内容变化都必须递增（用于 SidebarModel 缓存失效）。
+    pub(crate) note_list_revision: u64,
     /// 笔记本列表（`notes/` 下的文件夹，含图标）
     pub notebook_list: Vec<NotebookInfo>,
+    /// 笔记本列表版本（SidebarModel 缓存失效）。
+    pub(crate) notebook_list_revision: u64,
+    /// 侧栏派生数据缓存（见 `sidebar_model.rs`）。
+    pub(crate) sidebar_model: Option<sidebar_model::SidebarModel>,
+    sidebar_model_key: Option<sidebar_model::SidebarModelKey>,
+    #[cfg(test)]
+    pub(crate) sidebar_model_build_count: usize,
     /// 侧栏折叠的笔记本（key 为笔记本名；空串表示根目录“未分类”）
     pub collapsed_notebooks: BTreeSet<String>,
     /// 侧栏搜索框是否展开（第一张图风格：搜索图标切换）

@@ -6813,6 +6813,19 @@ fn sidebar_many_tags_scroll_while_all_notes_row_stays_fixed() {
     };
     let all_pos = find("全部笔记");
     let first_tag = find("tag00");
+    let tag_positions = |texts: &[(String, Pos2)]| -> Vec<(String, f32)> {
+        texts
+            .iter()
+            .filter(|(text, _)| text.starts_with("tag") && text.len() == 5)
+            .map(|(text, pos)| (text.clone(), pos.y))
+            .collect()
+    };
+    let before_tags = tag_positions(&texts);
+    assert!(
+        before_tags.len() < 30,
+        "虚拟化后不应一次渲染全部标签: {}",
+        before_tags.len()
+    );
     // 在标签行上滚动滚轮
     let pointer = first_tag + Vec2::new(20.0, 6.0);
     for _ in 0..3 {
@@ -6847,9 +6860,148 @@ fn sidebar_many_tags_scroll_while_all_notes_row_stays_fixed() {
         (find_after("全部笔记").y - all_pos.y).abs() < 0.5,
         "“全部笔记”行应固定不随标签滚动"
     );
+    let after_tags = tag_positions(&texts);
+    let max_before = before_tags
+        .iter()
+        .filter_map(|(tag, _)| tag[3..].parse::<usize>().ok())
+        .max()
+        .unwrap_or(0);
     assert!(
-        find_after("tag00").y < first_tag.y - 10.0,
-        "标签列表应可独立滚动: before={first_tag:?} after={:?}",
-        find_after("tag00")
+        after_tags.iter().any(|(tag, _)| {
+            tag[3..]
+                .parse::<usize>()
+                .is_ok_and(|index| index > max_before)
+        }),
+        "标签列表应可独立滚动并显示后续标签: before={before_tags:?} after={after_tags:?}"
+    );
+}
+
+// ---------- 侧栏 SidebarModel 缓存与虚拟化（评审后第一批） ----------
+
+#[test]
+fn sidebar_model_cache_hits_and_invalidates_on_filter_collapse_and_note_list() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+
+    let _ = render_texts(&ctx, &backend, &mut state, screen);
+    let builds = state.sidebar_model_build_count;
+    assert_eq!(builds, 1, "首次渲染应构建 SidebarModel");
+    let model = state.sidebar_model_snapshot().expect("模型应存在");
+    assert_eq!(model.total_notes, 2);
+    assert_eq!(model.rows.len(), 3, "未分类标题 + 2 篇笔记");
+    assert!(model.unique_tags.contains(&"rust".to_owned()));
+
+    let _ = render_texts(&ctx, &backend, &mut state, screen);
+    assert_eq!(
+        state.sidebar_model_build_count, builds,
+        "输入不变时应命中缓存、不重复构建"
+    );
+
+    state.tags_filter.push("rust".to_owned());
+    let _ = render_texts(&ctx, &backend, &mut state, screen);
+    let builds = state.sidebar_model_build_count;
+    assert_eq!(builds, 2, "tags_filter 变化应重建模型");
+    let model = state.sidebar_model_snapshot().expect("模型应存在");
+    assert_eq!(model.rows.len(), 2, "过滤后只剩未分类标题 + 1 篇命中笔记");
+    let filtered_notes = model
+        .rows
+        .iter()
+        .filter(|row| matches!(&row.kind, super::sidebar_model::SidebarRowKind::Note { .. }))
+        .count();
+    assert_eq!(filtered_notes, 1, "只有带 rust 标签的笔记应保留");
+
+    state.collapsed_notebooks.insert(String::new());
+    let _ = render_texts(&ctx, &backend, &mut state, screen);
+    let builds = state.sidebar_model_build_count;
+    assert_eq!(builds, 3, "collapsed_notebooks 变化应重建 flat_rows");
+    let model = state.sidebar_model_snapshot().expect("模型应存在");
+    assert_eq!(model.rows.len(), 1, "折叠后只保留未分类标题行");
+    assert!(matches!(
+        model.rows[0].kind,
+        super::sidebar_model::SidebarRowKind::Notebook { .. }
+    ));
+
+    // 模拟 NoteList 事件（note_list 写入点）→ revision 递增并重建模型。
+    let new_note = NoteSummary {
+        id: NoteId::parse("22222222222222222222222222222222").unwrap(),
+        title: "新笔记".to_owned(),
+        path: PathBuf::from("/vault/notes/new.md"),
+        updated: karst_core::parse_rfc3339_utc("2026-12-20T15:00:00Z").unwrap(),
+        tags: vec!["rust".to_owned()],
+        notebook: None,
+    };
+    let mut notes = state.note_list.clone();
+    notes.push(new_note);
+    state.handle_backend_events(&backend, vec![BackendEvent::NoteList(notes)]);
+    let _ = render_texts(&ctx, &backend, &mut state, screen);
+    assert!(
+        state.sidebar_model_build_count > builds,
+        "note_list 变化应触发模型重建"
+    );
+}
+
+#[test]
+fn sidebar_virtualization_renders_only_visible_rows() {
+    let mock = Arc::new(MockBackend::new());
+    {
+        let mut inner = mock.lock();
+        inner.session = Some(SessionState {
+            active_note_path: Some(PathBuf::from("/vault/notes/active.md")),
+            ..SessionState::default()
+        });
+        inner.open = Some(Box::new(|_| {
+            Ok((sample_doc("doc"), BlockIdAllocator::new(5)))
+        }));
+        inner.first = Some(Box::new(|| Ok(PathBuf::from("/vault/notes/active.md"))));
+        inner.notebooks = vec![karst_core::NotebookInfo {
+            name: "工作".to_owned(),
+            icon: "folder".to_owned(),
+        }];
+        for index in 0..200 {
+            inner.note_list.push(NoteSummary {
+                id: NoteId::parse(&format!("{:032x}", index + 1)).unwrap(),
+                title: format!("笔记{index:03}"),
+                path: PathBuf::from(format!("/vault/notes/work-{index}.md")),
+                updated: karst_core::parse_rfc3339_utc("2026-12-19T15:00:00Z").unwrap(),
+                tags: vec![format!("标签{index:03}")],
+                notebook: Some("工作".to_owned()),
+            });
+        }
+    }
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+    let texts = render_texts(&ctx, &backend, &mut state, screen);
+    let model = state.sidebar_model_snapshot().expect("模型应存在");
+    assert_eq!(model.rows.len(), 201, "工作标题 + 200 篇笔记");
+    assert!(
+        model.total_height > 6_000.0,
+        "虚拟化内容总高应覆盖全部行: {}",
+        model.total_height
+    );
+    let rendered_notes = texts
+        .iter()
+        .filter(|(text, _)| text.starts_with("笔记") && text.len() == 5)
+        .count();
+    assert!(
+        rendered_notes < 50,
+        "笔记树只应渲染视口内的笔记行，实际渲染 {rendered_notes} 行"
+    );
+    assert!(texts.iter().any(|(text, _)| text == "笔记000"));
+    assert!(
+        !texts.iter().any(|(text, _)| text == "笔记199"),
+        "视口外的笔记行不应被构造/绘制"
+    );
+    let rendered_tags = texts
+        .iter()
+        .filter(|(text, _)| text.starts_with("标签") && text.len() == 5)
+        .count();
+    assert!(
+        rendered_tags < 50,
+        "标签区也应按视口虚拟化，实际渲染 {rendered_tags} 行"
     );
 }

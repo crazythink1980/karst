@@ -40,11 +40,15 @@ impl UiState {
         }
         let (note_id, path) = backend.create_new_note_in_notebook(notebook)?;
         match backend.list_notes() {
-            Ok(notes) => self.note_list = notes,
+            Ok(notes) => {
+                self.note_list = notes;
+                self.note_list_revision = self.note_list_revision.wrapping_add(1);
+            }
             Err(e) => self.error_message = Some(format!("刷新笔记列表失败：{e}")),
         }
         if let Ok(notebooks) = backend.list_notebooks() {
             self.notebook_list = notebooks;
+            self.notebook_list_revision = self.notebook_list_revision.wrapping_add(1);
         }
         if let Some(name) = notebook {
             self.collapsed_notebooks.remove(name);
@@ -65,7 +69,10 @@ impl UiState {
     ) -> Result<(), UiError> {
         let info = backend.create_notebook(name, icon)?;
         match backend.list_notebooks() {
-            Ok(list) => self.notebook_list = list,
+            Ok(list) => {
+                self.notebook_list = list;
+                self.notebook_list_revision = self.notebook_list_revision.wrapping_add(1);
+            }
             Err(e) => self.error_message = Some(format!("刷新笔记本列表失败：{e}")),
         }
         self.collapsed_notebooks.remove(&info.name);
@@ -113,6 +120,7 @@ impl UiState {
             self.invalidate_cached_note(&path);
         }
         self.note_list.retain(|note| &note.id != note_id);
+        self.note_list_revision = self.note_list_revision.wrapping_add(1);
         if self.sidebar_selected.as_ref() == Some(note_id) {
             self.sidebar_selected = None;
         }
@@ -203,11 +211,16 @@ impl UiState {
         if effects.iter().any(|effect| effect.content_changed) {
             self.mark_content_changed();
             self.sync_current_note_title();
+            let mut updated_note = false;
             if let Some(path) = self.current_note_path.clone()
                 && let Some(note) = self.note_list.iter_mut().find(|note| note.path == path)
             {
                 note.tags = new_tags;
                 note.updated = self.editor.document().meta.updated;
+                updated_note = true;
+            }
+            if updated_note {
+                self.note_list_revision = self.note_list_revision.wrapping_add(1);
             }
             let existing_tags: std::collections::BTreeSet<String> = self
                 .note_list
@@ -281,6 +294,7 @@ impl UiState {
             }
             if let Some(note) = self.note_list.iter_mut().find(|note| note.id == target) {
                 note.title = title;
+                self.note_list_revision = self.note_list_revision.wrapping_add(1);
             }
         }
         self.rename_note_id = None;

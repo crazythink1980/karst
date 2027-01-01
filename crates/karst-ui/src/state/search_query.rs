@@ -198,38 +198,63 @@ impl UiState {
     }
 
     /// `@`/`#` 自动补全候选：按前缀（不区分大小写）匹配，最多 8 个。
+    ///
+    /// 优先复用 `SidebarModel` 缓存中的唯一标签/笔记本列表，避免每次按键全量扫描 note_list。
     pub(crate) fn search_completion_candidates(
         &self,
         kind: FilterKind,
         prefix: &str,
     ) -> Vec<String> {
         let lower = prefix.to_lowercase();
-        let mut names: BTreeSet<String> = BTreeSet::new();
+        let matches = |name: &str| lower.is_empty() || name.to_lowercase().starts_with(&lower);
+        let mut out: Vec<String> = Vec::new();
         match kind {
             FilterKind::Notebook => {
-                names.insert(UNFILED_NOTEBOOK.to_owned());
-                for info in &self.notebook_list {
-                    names.insert(info.name.clone());
-                }
-                for note in &self.note_list {
-                    if let Some(notebook) = &note.notebook {
-                        names.insert(notebook.clone());
+                if let Some(model) = &self.sidebar_model {
+                    for name in &model.unique_notebooks {
+                        if matches(name) {
+                            out.push(name.clone());
+                            if out.len() == 8 {
+                                break;
+                            }
+                        }
                     }
+                } else {
+                    let mut names: BTreeSet<String> = BTreeSet::new();
+                    names.insert(UNFILED_NOTEBOOK.to_owned());
+                    for info in &self.notebook_list {
+                        names.insert(info.name.clone());
+                    }
+                    for note in &self.note_list {
+                        if let Some(notebook) = &note.notebook {
+                            names.insert(notebook.clone());
+                        }
+                    }
+                    out.extend(names.into_iter().filter(|name| matches(name)).take(8));
                 }
             }
             FilterKind::Tag => {
-                for note in &self.note_list {
-                    for tag in &note.tags {
-                        names.insert(tag.clone());
+                if let Some(model) = &self.sidebar_model {
+                    for name in &model.unique_tags {
+                        if matches(name) {
+                            out.push(name.clone());
+                            if out.len() == 8 {
+                                break;
+                            }
+                        }
                     }
+                } else {
+                    let mut names: BTreeSet<String> = BTreeSet::new();
+                    for note in &self.note_list {
+                        for tag in &note.tags {
+                            names.insert(tag.clone());
+                        }
+                    }
+                    out.extend(names.into_iter().filter(|name| matches(name)).take(8));
                 }
             }
         }
-        names
-            .into_iter()
-            .filter(|name| lower.is_empty() || name.to_lowercase().starts_with(&lower))
-            .take(8)
-            .collect()
+        out
     }
 
     /// 把末尾的 `@`/`#` token 替换为选中的补全名称并追加空格（名称含空格时加引号）。

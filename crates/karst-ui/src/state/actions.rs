@@ -106,10 +106,15 @@ impl UiState {
         let title = self
             .live_note_title()
             .unwrap_or_else(|| "无标题笔记".to_owned());
+        let mut changed = false;
         if let Some(note) = self.note_list.iter_mut().find(|note| note.path == path)
             && note.title != title
         {
             note.title = title;
+            changed = true;
+        }
+        if changed {
+            self.note_list_revision = self.note_list_revision.wrapping_add(1);
         }
     }
 
@@ -519,8 +524,10 @@ impl UiState {
             match ev {
                 BackendEvent::NoteList(notes) => {
                     self.note_list = notes;
+                    self.note_list_revision = self.note_list_revision.wrapping_add(1);
                     if let Ok(notebooks) = backend.list_notebooks() {
                         self.notebook_list = notebooks;
+                        self.notebook_list_revision = self.notebook_list_revision.wrapping_add(1);
                     }
                 }
                 BackendEvent::SearchResults { request_id, result } => {
@@ -868,12 +875,17 @@ impl UiState {
             self.sync_current_note_title();
             let title = self.current_note_title();
             let meta = self.editor.document().meta.clone();
+            let mut updated_note = false;
             if let Some(path) = self.current_note_path.clone()
                 && let Some(note) = self.note_list.iter_mut().find(|note| note.path == path)
             {
                 note.title = title;
                 note.tags = meta.tags.clone();
                 note.updated = meta.updated;
+                updated_note = true;
+            }
+            if updated_note {
+                self.note_list_revision = self.note_list_revision.wrapping_add(1);
             }
             let existing_tags: std::collections::BTreeSet<String> = self
                 .note_list
