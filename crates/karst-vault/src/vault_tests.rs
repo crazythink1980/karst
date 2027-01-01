@@ -236,10 +236,9 @@ fn list_notes_sorted_by_updated_desc_and_ignores_non_md() {
 #[test]
 fn list_notes_missing_directory_returns_empty() {
     let tmp = TempDir::new("vault-list-missing");
-    let vault = Vault {
-        root: tmp.path().to_path_buf(),
-    };
-    // 未调用 open → notes/ 不存在
+    let vault = Vault::open(tmp.path().to_path_buf()).unwrap();
+    // 打开后删除 notes/ 模拟目录缺失
+    std::fs::remove_dir_all(vault.notes_dir()).unwrap();
     assert!(vault.list_notes().unwrap().is_empty());
 }
 
@@ -534,4 +533,67 @@ fn list_notes_merges_frontmatter_and_inline_tags() {
         1,
         "frontmatter 与正文重复标签应去重: {tags:?}"
     );
+}
+
+#[test]
+fn list_notes_tag_cache_hits_skips_parse_and_invalidates_on_change_and_clear() {
+    let tmp = TempDir::new("vault-tag-cache");
+    let vault = Vault::open(tmp.path().to_path_buf()).unwrap();
+    let fm = fm_with("缓存测试", "2026-12-19T15:00:00Z");
+    let path = vault.note_path(&fm.id);
+    let blocks = vec![karst_core::Block {
+        id: BlockId(1),
+        kind: BlockKind::Paragraph,
+        text: "正文 #alpha".to_owned(),
+    }];
+    vault.write_note(&path, &fm, &blocks).unwrap();
+
+    let notes = vault.list_notes().unwrap();
+    assert!(notes[0].tags.iter().any(|tag| tag == "alpha"));
+    assert_eq!(vault.tag_parse_count(), 1, "首次应解析正文标签");
+
+    let notes = vault.list_notes().unwrap();
+    assert!(notes[0].tags.iter().any(|tag| tag == "alpha"));
+    assert_eq!(
+        vault.tag_parse_count(),
+        1,
+        "内容 hash 未变时应命中缓存，跳过正文解析"
+    );
+
+    // 显式清理（删除/改名路径）后应重新解析。
+    vault.clear_tag_cache_for_path(&path);
+    let _ = vault.list_notes().unwrap();
+    assert_eq!(vault.tag_parse_count(), 2);
+
+    // 内容变化（hash 变化）必须使缓存失效并重新提取。
+    let blocks = vec![karst_core::Block {
+        id: BlockId(2),
+        kind: BlockKind::Paragraph,
+        text: "正文改成了 #beta 并且内容长度也变了".to_owned(),
+    }];
+    vault.write_note(&path, &fm, &blocks).unwrap();
+    let notes = vault.list_notes().unwrap();
+    assert!(notes[0].tags.iter().any(|tag| tag == "beta"));
+    assert!(!notes[0].tags.iter().any(|tag| tag == "alpha"));
+    assert_eq!(vault.tag_parse_count(), 3, "hash 变化应重算标签");
+}
+
+#[test]
+fn tag_cache_lru_evicts_oldest_and_remove_clears_entry() {
+    let mut cache = TagCache::with_capacity(2);
+    cache.insert(std::path::Path::new("/a.md"), 1, vec!["a".to_owned()]);
+    cache.insert(std::path::Path::new("/b.md"), 1, vec!["b".to_owned()]);
+    assert!(cache.get(std::path::Path::new("/a.md"), 1).is_some());
+    cache.insert(std::path::Path::new("/c.md"), 1, vec!["c".to_owned()]);
+    assert_eq!(cache.entries.len(), 2, "容量上限为 2");
+    assert!(
+        cache.get(std::path::Path::new("/b.md"), 1).is_none(),
+        "最久未使用的 b 应被淘汰"
+    );
+    assert!(cache.get(std::path::Path::new("/a.md"), 1).is_some());
+    assert!(cache.get(std::path::Path::new("/c.md"), 1).is_some());
+
+    cache.remove(std::path::Path::new("/a.md"));
+    assert!(cache.get(std::path::Path::new("/a.md"), 1).is_none());
+    assert_eq!(cache.entries.len(), 1);
 }

@@ -5,8 +5,10 @@
 //! - `read_note` / `write_note` 直接复用 `karst_markdown` 的 `parse_markdown` /
 //!   `serialize_markdown`（vault 只是文件层，不做命令流）。
 
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use karst_core::{Block, Frontmatter, NoteId, NotebookInfo};
 use karst_markdown::{inline_display, parse_inline, parse_markdown, serialize_markdown};
@@ -20,13 +22,100 @@ use crate::error::{VaultError, io_err};
 #[derive(Clone, Debug)]
 pub struct Vault {
     root: PathBuf,
+    /// 正文行内标签缓存（按 `(PathBuf, content_hash)` 复用；键为路径，hash 变化即失效）。
+    tag_cache: Arc<Mutex<TagCache>>,
+    #[cfg(test)]
+    tag_parse_count: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+const TAG_CACHE_CAPACITY: usize = 2048;
+
+#[derive(Debug)]
+struct TagCacheEntry {
+    content_hash: u64,
+    tags: Vec<String>,
+    last_used: u64,
+}
+
+#[derive(Debug, Default)]
+struct TagCache {
+    entries: HashMap<PathBuf, TagCacheEntry>,
+    /// LRU 顺序：tick -> path（tick 单调递增）。
+    order: BTreeMap<u64, PathBuf>,
+    tick: u64,
+    capacity: usize,
+}
+
+impl TagCache {
+    fn new() -> Self {
+        Self::with_capacity(TAG_CACHE_CAPACITY)
+    }
+
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            capacity: capacity.max(1),
+            ..Self::default()
+        }
+    }
+
+    fn get(&mut self, path: &Path, content_hash: u64) -> Option<Vec<String>> {
+        let (tags, old_tick) = {
+            let entry = self.entries.get(path)?;
+            if entry.content_hash != content_hash {
+                return None;
+            }
+            (entry.tags.clone(), entry.last_used)
+        };
+        self.order.remove(&old_tick);
+        self.tick = self.tick.wrapping_add(1);
+        let tick = self.tick;
+        self.order.insert(tick, path.to_path_buf());
+        if let Some(entry) = self.entries.get_mut(path) {
+            entry.last_used = tick;
+        }
+        Some(tags)
+    }
+
+    fn insert(&mut self, path: &Path, content_hash: u64, tags: Vec<String>) {
+        if let Some(old) = self.entries.remove(path) {
+            self.order.remove(&old.last_used);
+        }
+        self.tick = self.tick.wrapping_add(1);
+        let tick = self.tick;
+        self.order.insert(tick, path.to_path_buf());
+        self.entries.insert(
+            path.to_path_buf(),
+            TagCacheEntry {
+                content_hash,
+                tags,
+                last_used: tick,
+            },
+        );
+        while self.entries.len() > self.capacity {
+            let Some((_, old_path)) = self.order.pop_first() else {
+                break;
+            };
+            self.entries.remove(&old_path);
+        }
+    }
+
+    fn remove(&mut self, path: &Path) {
+        if let Some(entry) = self.entries.remove(path) {
+            self.order.remove(&entry.last_used);
+        }
+    }
 }
 
 impl Vault {
     /// 打开（必要时创建）Vault 目录结构：
     /// `root/`、`notes/`、`attachments/`、`.karst/`、`.karst/journal/`、`.karst/sessions/`。
     pub fn open(root: PathBuf) -> Result<Self, VaultError> {
-        let vault = Self { root };
+        let vault = Self {
+            root,
+            tag_cache: Arc::new(Mutex::new(TagCache::new())),
+            #[cfg(test)]
+            tag_parse_count: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        };
         for dir in [
             vault.root().to_path_buf(),
             vault.notes_dir(),
@@ -343,8 +432,20 @@ impl Vault {
             let notebook = notebook_for_note_path(&notes_dir, &path);
             // 参考 Hortus / Obsidian：正文 `#tag`（含 `#父/子`）与 frontmatter tags 一并
             // 作为笔记标签，供侧栏标签筛选与搜索框 `#标签` 使用。
+            let content_hash = karst_core::fnv1a64(text.as_bytes());
+            let inline_tags = match self.cached_inline_tags(&path, body, content_hash) {
+                Some(tags) => tags,
+                None => {
+                    #[cfg(test)]
+                    self.tag_parse_count
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let tags = karst_markdown::extract_inline_tags(body);
+                    self.store_inline_tags(&path, content_hash, tags.clone());
+                    tags
+                }
+            };
             let mut tags = fm.tags;
-            for raw in karst_markdown::extract_inline_tags(body) {
+            for raw in inline_tags {
                 let tag = raw.trim().trim_start_matches('#').trim().to_owned();
                 if tag.is_empty()
                     || tags
@@ -367,6 +468,39 @@ impl Vault {
 
         summaries.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| a.path.cmp(&b.path)));
         Ok(summaries)
+    }
+
+    fn cached_inline_tags(
+        &self,
+        path: &Path,
+        body: &str,
+        content_hash: u64,
+    ) -> Option<Vec<String>> {
+        let _ = body;
+        self.tag_cache
+            .lock()
+            .expect("tag cache 锁可用")
+            .get(path, content_hash)
+    }
+
+    fn store_inline_tags(&self, path: &Path, content_hash: u64, tags: Vec<String>) {
+        self.tag_cache
+            .lock()
+            .expect("tag cache 锁可用")
+            .insert(path, content_hash, tags);
+    }
+
+    /// 删除笔记后显式清理该路径的正文标签缓存，避免长期运行后残留。
+    pub fn clear_tag_cache_for_path(&self, path: &Path) {
+        if let Ok(mut cache) = self.tag_cache.lock() {
+            cache.remove(path);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tag_parse_count(&self) -> usize {
+        self.tag_parse_count
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 }
 

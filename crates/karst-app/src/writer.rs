@@ -600,6 +600,7 @@ impl WriterWorker {
             .write_note(&target, &fm, &blocks)
             .map_err(|e| format!("写入垃圾箱副本失败：{e}"))?;
         std::fs::remove_file(&path).map_err(|e| format!("删除原笔记失败：{e}"))?;
+        self.vault.clear_tag_cache_for_path(&path);
         {
             let mut db = self.index.lock().expect("index 锁可用");
             db.remove_note(note_id)
