@@ -6,6 +6,86 @@ use karst_editor::{MemoryLayoutCache, Style};
 
 use super::text_offset_x;
 
+/// 把块源码 char 范围映射为行内渲染 galleys 中的逐行矩形（相对 galley 左上角）。
+///
+/// 优先按真实字形 advance 计算：CJK/等宽/比例混排不会按“行宽均分”切到半个字。
+/// `source_map` 为 `Some` 时表示 galley 文本是隐藏 Markdown 标记后的显示文本，
+/// 值为显示边界 → 源码 char 偏移；`None` 时直接按 galley 文本 char 偏移。
+pub(crate) fn galley_char_rects(
+    galley: &egui::Galley,
+    source_map: Option<&[usize]>,
+    start: usize,
+    end: usize,
+) -> Vec<Rect> {
+    let text_chars = galley.job.text.chars().count();
+    let (display_start, display_end) = match source_map {
+        Some(map) => {
+            let map_offset = |offset: usize| -> usize {
+                map.iter()
+                    .position(|&source| source >= offset)
+                    .unwrap_or(map.len().saturating_sub(1))
+                    .min(text_chars)
+            };
+            (map_offset(start), map_offset(end))
+        }
+        None => (start.min(text_chars), end.min(text_chars)),
+    };
+    if display_start >= display_end {
+        return Vec::new();
+    }
+    let mut rects = Vec::new();
+    let mut char_cursor = 0usize;
+    for placed in &galley.rows {
+        let glyphs = &placed.row.glyphs;
+        let row_start = char_cursor;
+        let row_end = row_start + glyphs.len();
+        let s = display_start.max(row_start);
+        let e = display_end.min(row_end);
+        if s < e {
+            let x_at = |index: usize| -> f32 {
+                if let Some(glyph) = glyphs.get(index) {
+                    glyph.pos.x
+                } else if let Some(last) = glyphs.last() {
+                    last.pos.x + last.advance_width
+                } else {
+                    0.0
+                }
+            };
+            let x1 = x_at(s - row_start);
+            let x2 = x_at(e - row_start);
+            if x2 > x1 {
+                let y1 = placed.pos.y;
+                let y2 = y1 + placed.row.size.y.max(1.0);
+                rects.push(Rect::from_min_max(egui::pos2(x1, y1), egui::pos2(x2, y2)));
+            }
+        }
+        char_cursor += placed.char_count_including_newline().0;
+        if char_cursor >= display_end && row_end >= display_end {
+            break;
+        }
+    }
+    rects
+}
+
+/// 按 `galley_char_rects` 的结果在屏幕坐标绘制一段字符范围高亮。
+pub(crate) fn paint_galley_char_range(
+    painter: &Painter,
+    galley: &egui::Galley,
+    origin: egui::Pos2,
+    source_map: Option<&[usize]>,
+    start: usize,
+    end: usize,
+    fill: Color32,
+) {
+    for rect in galley_char_rects(galley, source_map, start, end) {
+        painter.rect_filled(rect.translate(origin.to_vec2()), 0.0, fill);
+    }
+}
+
+/// 文字范围高亮绘制回调（由 `EditorView` 提供 galley 字形精确绘制）。
+pub(crate) type TextRangePainter<'a> =
+    &'a dyn Fn(&Painter, &karst_core::Block, f32, usize, usize, Color32);
+
 /// 绘制选区。
 ///
 /// - 行内文本块：按行盒绘制文本范围高亮；
@@ -24,6 +104,7 @@ pub(crate) fn paint_selection(
     fill: Color32,
     accent: Color32,
     radius: f32,
+    text_range_painter: Option<TextRangePainter<'_>>,
 ) {
     let Some(ai) = document
         .blocks
@@ -102,6 +183,10 @@ pub(crate) fn paint_selection(
         if lo >= hi {
             continue;
         }
+        if let Some(paint_range) = text_range_painter {
+            paint_range(painter, block, top, lo, hi, fill);
+            continue;
+        }
         let x_off = text_left + text_offset_x(block);
         for line in &layout.lines {
             let s = lo.max(line.char_start);
@@ -127,5 +212,59 @@ pub(crate) fn paint_selection(
             );
             painter.rect_filled(rect, 0.0, fill);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn galley_char_rects_use_real_glyph_advances_and_source_map() {
+        let ctx = egui::Context::default();
+        let out = ctx.run_pass(egui::RawInput::default(), |_| {});
+        out.drop_without_applying_deltas();
+        let galley = crate::measurer::layout_galley(
+            &ctx,
+            "iiWW中文mix",
+            egui::FontId::proportional(16.0),
+            20.0,
+            f32::INFINITY,
+            Color32::BLACK,
+        );
+        let total_chars = galley.job.text.chars().count();
+        let row = &galley.rows[0];
+        assert!(row.row.glyphs.len() >= 8, "测试字体应逐个字符产生 glyph");
+
+        // 选中单个宽字符 "W"（char 2..3）：左右边界必须等于实际字形位置，而不是行宽/字符数均分。
+        let rects = galley_char_rects(&galley, None, 2, 3);
+        assert_eq!(rects.len(), 1);
+        let expected_x1 = row.row.glyphs[2].pos.x;
+        let expected_x2 = row.row.glyphs[3].pos.x;
+        assert!((rects[0].min.x - expected_x1).abs() < 0.01);
+        assert!((rects[0].max.x - expected_x2).abs() < 0.01);
+        assert!(
+            ((rects[0].width()) - row.row.glyphs[2].advance_width).abs() < 0.01,
+            "选中宽度应等于字形 advance_width（不是按行宽/字符数均分）"
+        );
+        let ww = galley_char_rects(&galley, None, 2, 4);
+        assert_eq!(ww.len(), 1);
+        assert!((ww[0].min.x - row.row.glyphs[2].pos.x).abs() < 0.01);
+        assert!((ww[0].max.x - row.row.glyphs[4].pos.x).abs() < 0.01);
+
+        // 选中 "中文"（char 4..6）：边界仍按真实字形位置。
+        let cjk = galley_char_rects(&galley, None, 4, 6);
+        assert_eq!(cjk.len(), 1);
+        assert!((cjk[0].min.x - row.row.glyphs[4].pos.x).abs() < 0.01);
+        assert!((cjk[0].max.x - row.row.glyphs[6].pos.x).abs() < 0.01);
+
+        // source_map：显示文本省略了 2 个源码标记字符；源码范围 2..4 映射到显示 0..2。
+        let map = vec![2, 3, 4, 5, 6, 7, 8, 9, 10, total_chars + 2];
+        let mapped = galley_char_rects(&galley, Some(&map), 2, 4);
+        assert_eq!(mapped.len(), 1);
+        assert!((mapped[0].min.x - row.row.glyphs[0].pos.x).abs() < 0.01);
+        assert!((mapped[0].max.x - row.row.glyphs[2].pos.x).abs() < 0.01);
+
+        assert!(galley_char_rects(&galley, None, 5, 5).is_empty());
     }
 }

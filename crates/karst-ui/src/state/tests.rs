@@ -7710,3 +7710,63 @@ fn find_next_scrolls_to_match_even_when_editor_not_focused() {
         state.editor.scroll_y()
     );
 }
+
+#[test]
+fn outline_click_scrolls_clicked_heading_to_viewport_top() {
+    let mut blocks = vec![Block {
+        id: BlockId(1),
+        kind: BlockKind::Heading(1),
+        text: "第一章".to_owned(),
+    }];
+    let mut next_id = 2u64;
+    for index in 0..6 {
+        blocks.push(Block {
+            id: BlockId(next_id),
+            kind: BlockKind::Paragraph,
+            text: format!("第一章正文段落 {index}"),
+        });
+        next_id += 1;
+    }
+    blocks.push(Block {
+        id: BlockId(next_id),
+        kind: BlockKind::Heading(2),
+        text: "第二章".to_owned(),
+    });
+    next_id += 1;
+    for index in 0..30 {
+        blocks.push(Block {
+            id: BlockId(next_id),
+            kind: BlockKind::Paragraph,
+            text: format!("第二章正文段落 {index}"),
+        });
+        next_id += 1;
+    }
+    let heading2 = BlockId(8);
+    let (mut state, mock) = state_with_find_blocks(blocks);
+    state.right_panel_open = true;
+    state.right_panel_tab = RightPanelTab::Outline;
+    state.editor.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(1),
+            offset: 0,
+        }),
+        selection: None,
+    });
+    let backend: Arc<dyn Backend> = mock.clone();
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 600.0));
+    let _ = render_texts(&ctx, &backend, &mut state, screen);
+    assert_eq!(state.outline_active_index(), Some(0));
+    click_text(&ctx, &backend, &mut state, screen, "第二章");
+    let _ = render_texts(&ctx, &backend, &mut state, screen);
+    assert_eq!(
+        state.editor.top_visible_block(),
+        Some(heading2),
+        "点击大纲标题后应滚动到该标题位于视口顶部，而不是仅保证可见"
+    );
+    assert_eq!(
+        state.outline_active_index(),
+        Some(1),
+        "大纲高亮应与刚点击的标题一致"
+    );
+}

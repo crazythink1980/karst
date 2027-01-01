@@ -10,6 +10,86 @@ use crate::rendered::{self, RenderPalette, RenderedPaint};
 use super::{EditorView, EditorViewOutput};
 
 impl EditorView {
+    /// 绘制块内文字范围高亮：优先使用实际绘制用的 galley 字形位置（CJK/混排不切半字）；
+    /// 无 galley（如表格/尚未缓存源码）时退回行盒比例估算。
+    #[allow(clippy::too_many_arguments)]
+    fn paint_text_range(
+        &self,
+        painter: &egui::Painter,
+        content_rect: egui::Rect,
+        text_left: f32,
+        block: &karst_core::Block,
+        top: f32,
+        lo: usize,
+        hi: usize,
+        fill: egui::Color32,
+    ) {
+        if lo >= hi {
+            return;
+        }
+        let x_off = text_left + render::text_offset_x(block);
+        if let Some(rendered::RenderedPaint::Inline {
+            galley: Some(galley),
+            source_map,
+            top_pad,
+            ..
+        }) = self.rendered_paints.get(&block.id)
+        {
+            let origin = egui::pos2(x_off, content_rect.top() + top + *top_pad);
+            render::paint_galley_char_range(
+                painter,
+                galley,
+                origin,
+                Some(source_map),
+                lo,
+                hi,
+                fill,
+            );
+            return;
+        }
+        if let Some(galley) = self
+            .source_paints
+            .get(&block.id)
+            .and_then(|paint| paint.galley.as_ref())
+        {
+            let top_pad = if block.kind.is_heading() {
+                self.style.heading_gap_before.max(0.0)
+            } else {
+                0.0
+            };
+            let origin = egui::pos2(x_off, content_rect.top() + top + top_pad);
+            render::paint_galley_char_range(painter, galley, origin, None, lo, hi, fill);
+            return;
+        }
+        let Some(layout) = self.layout_cache.block_layout(block.id) else {
+            return;
+        };
+        for line in &layout.lines {
+            let s = lo.max(line.char_start);
+            let e = hi.min(line.char_end);
+            if s >= e {
+                continue;
+            }
+            let chars = line.char_end.saturating_sub(line.char_start);
+            let x_for = |offset: usize| -> f32 {
+                if chars == 0 || line.width <= 0.0 {
+                    0.0
+                } else {
+                    line.width
+                        * (offset.saturating_sub(line.char_start).min(chars) as f32 / chars as f32)
+                }
+            };
+            let rect = egui::Rect::from_min_max(
+                egui::pos2(x_off + x_for(s), content_rect.top() + top + line.y),
+                egui::pos2(
+                    x_off + x_for(e),
+                    content_rect.top() + top + line.y + line.height,
+                ),
+            );
+            painter.rect_filled(rect, 0.0, fill);
+        }
+    }
+
     fn render_colors(&self) -> render::RenderColors {
         render::RenderColors::from_style(&self.render_style)
     }
@@ -646,7 +726,6 @@ impl EditorView {
 
         // 查找命中高亮（其它匹配弱背景，当前匹配强调背景；选区/光标绘制在其上）。
         if !self.find_highlights.is_empty() {
-            let document = self.session.document();
             for &(block_id, start, end) in &self.find_highlights {
                 let Some(block) = self.block_by_id(block_id) else {
                     continue;
@@ -672,27 +751,18 @@ impl EditorView {
                 } else {
                     self.render_style.accent_weak
                 };
-                let selection = karst_core::Selection {
-                    anchor: karst_core::Cursor {
-                        block: block_id,
-                        offset: start,
-                    },
-                    focus: karst_core::Cursor {
-                        block: block_id,
-                        offset: end,
-                    },
+                let Some(top) = self.layout_cache.block_top(block_id) else {
+                    continue;
                 };
-                render::paint_selection(
+                self.paint_text_range(
                     ui.painter(),
                     content_rect,
                     text_left,
-                    &selection,
-                    document,
-                    &self.layout_cache,
-                    &self.style,
+                    block,
+                    top,
+                    start,
+                    end,
                     fill,
-                    self.render_style.accent,
-                    self.render_style.radius_md,
                 );
             }
         }
@@ -701,6 +771,14 @@ impl EditorView {
         if let Some(selection) = &snapshot.selection
             && self.focused
         {
+            let text_range_painter = |painter: &egui::Painter,
+                                      block: &karst_core::Block,
+                                      top: f32,
+                                      lo: usize,
+                                      hi: usize,
+                                      fill: egui::Color32| {
+                self.paint_text_range(painter, content_rect, text_left, block, top, lo, hi, fill);
+            };
             render::paint_selection(
                 ui.painter(),
                 content_rect,
@@ -712,6 +790,7 @@ impl EditorView {
                 self.render_style.accent_weak,
                 self.render_style.accent,
                 self.render_style.radius_md,
+                Some(&text_range_painter),
             );
         }
 
@@ -724,11 +803,17 @@ impl EditorView {
         self.last_caret_rect = caret_rect;
         // 程序性跳转（查找上下处/大纲点击/脚注返回）即使焦点在查找框等控件，
         // 也必须滚动编辑器到目标光标；光标绘制仍只在编辑器聚焦时进行。
-        if scroll_to_cursor
-            && let Some(target) = self.caret_rect(&snapshot, content_rect, text_left, ui.ctx())
-        {
-            // 键盘输入/回车后立即跟随，避免编辑时先动画滚动、光标短暂不可见。
-            ui.scroll_to_rect_animation(target, None, egui::style::ScrollAnimation::none());
+        if scroll_to_cursor {
+            let align = if self.pending_scroll_align_top {
+                Some(egui::Align::TOP)
+            } else {
+                None
+            };
+            if let Some(target) = self.caret_rect(&snapshot, content_rect, text_left, ui.ctx()) {
+                // 键盘输入/回车后立即跟随；大纲点击跳转对齐顶部，其余仅保证可见。
+                ui.scroll_to_rect_animation(target, align, egui::style::ScrollAnimation::none());
+            }
+            self.pending_scroll_align_top = false;
         }
         if let Some(caret) = caret_rect {
             let accent = self.render_style.accent;

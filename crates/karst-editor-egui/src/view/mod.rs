@@ -132,6 +132,8 @@ pub struct EditorView {
     navigation_back: Vec<Cursor>,
     /// 下一次绘制后滚动到光标（脚注跳转等程序性光标移动用）。
     pending_scroll_to_cursor: bool,
+    /// 程序性滚动时把目标对齐到视口顶部（大纲点击跳转用；默认仅保证可见）。
+    pending_scroll_align_top: bool,
     /// 行内块鼠标按下时捕获的链接/标签目标（避免揭示标记改变布局后松手命中偏移）。
     pending_click_wikilink: Option<String>,
     pending_click_footnote: Option<String>,
@@ -221,6 +223,7 @@ impl EditorView {
             last_caret_rect: None,
             navigation_back: Vec::new(),
             pending_scroll_to_cursor: false,
+            pending_scroll_align_top: false,
             pending_click_wikilink: None,
             pending_click_footnote: None,
             pending_click_link: None,
@@ -294,9 +297,10 @@ impl EditorView {
     pub fn set_cursor_and_scroll(&mut self, snapshot: EditorSelectionSnapshot) {
         self.set_cursor(snapshot);
         self.pending_scroll_to_cursor = true;
+        self.pending_scroll_align_top = false;
     }
 
-    /// 滚动到指定块并把光标移到块首；块不存在返回 `false`。
+    /// 滚动到指定块并把光标移到块首（标题对齐到视口顶部）；块不存在返回 `false`。
     pub fn scroll_to_block(&mut self, block: BlockId) -> bool {
         if self.block_by_id(block).is_none() {
             return false;
@@ -305,6 +309,7 @@ impl EditorView {
             cursor: Some(karst_core::Cursor { block, offset: 0 }),
             selection: None,
         });
+        self.pending_scroll_align_top = true;
         true
     }
 

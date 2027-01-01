@@ -26,7 +26,7 @@ pub(crate) use block::{SourcePaint, build_source_paint, paint_block, paint_selec
 pub(crate) use callout::{CalloutPalette, callout_colors, paint_callout_chrome};
 pub(crate) use preedit::paint_preedit;
 pub use reveal::RevealState;
-pub(crate) use selection::paint_selection;
+pub(crate) use selection::{paint_galley_char_range, paint_selection};
 pub(crate) use task::{paint_task_checkbox, task_checkbox_hit_rect, task_checkbox_rect};
 
 /// 当前主题下绘制块所需的颜色。

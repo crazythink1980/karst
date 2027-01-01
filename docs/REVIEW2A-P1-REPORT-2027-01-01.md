@@ -82,3 +82,11 @@
 - **实机验收观察（P2/backlog）**：侧栏放大镜首次点击只展开搜索框不自动聚焦；结果列表当前笔记与键盘选中使用相同底色导致视觉双高亮；查找浮层覆盖首行匹配（顶部居中悬浮，未做避让/拖拽）。
 - **原生 Wayland 验收限制**：本轮验收在 Fedora Wayland 会话内通过 XWayland 真实窗口完成，键鼠注入/截图均基于 X11；原生 Wayland surface 的输入验证仍需用户或具备 Wayland 自动化工具的环境补充。
 - 未在验收中实机点击外部 `https://` 链接（避免打开浏览器），其平台打开行为依赖 shell `open_url_with_system` 与单元测试/用户实机确认。
+
+
+## 7. 验收后修正（2027-01-01）
+
+用户实机反馈两项后补充修正（新增 commit，仍限于既有交互的正确性，不扩展功能）：
+- **选区/查找高亮按实际字形绘制**：原 `paint_selection` 用行宽 × 字符比例估算 x，对 CJK/中英文混排会切到半个汉字。新增 `render::selection::galley_char_rects` / `paint_galley_char_range`，使用实际绘制 galley 的逐 glyph `pos.x`/`advance_width` 计算每行矩形；行内渲染块通过 `source_map` 把源码 char 范围映射到显示 char 范围，源码/活动块使用 `SourcePaint` galley；无 galley 时保留行盒回退。查找命中与普通文字选区都走该路径；当前匹配仍使用半透明 `highlight_bg`（140 alpha）。
+- **大纲点击标题滚动到视口顶部**：`EditorView::scroll_to_block` 设置 `pending_scroll_align_top`，`paint_contents` 用 `egui::Align::TOP` 调用 `scroll_to_rect_animation`，使点击的标题位于视口顶部，大纲视口 scroll-spy 高亮与点击项一致；查找跳转/脚注跳转仍保持默认“仅保证可见”滚动。
+- 测试：`galley_char_rects_use_real_glyph_advances_and_source_map`（真实 glyph 边界/宽度、source_map 映射）、`outline_click_scrolls_clicked_heading_to_viewport_top`（点击第二章后视口顶部块=第二章且大纲高亮=第二章），测试数 961 → **963**。
