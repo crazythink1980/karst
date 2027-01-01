@@ -37,9 +37,6 @@ pub(crate) struct SidebarRow {
 }
 
 pub(crate) struct SidebarModel {
-    /// 按 `tags_filter` 过滤后的笔记分组（保持 note_list 顺序；侧栏渲染主要消费扁平行）。
-    #[allow(dead_code)]
-    pub groups: BTreeMap<Option<String>, Vec<NoteSummary>>,
     /// 基于全部 note_list 的标签计数（按标签名排序）。
     pub tag_counts: Vec<(String, usize)>,
     pub unique_tags: Vec<String>,
@@ -141,7 +138,6 @@ impl SidebarModel {
         let total_height = rows.last().map(|row| row.top + row.height).unwrap_or(0.0);
 
         Self {
-            groups,
             tag_counts,
             unique_tags,
             unique_notebooks,

@@ -7437,3 +7437,121 @@ fn find_shortcuts_open_bar_and_escape_closes() {
     assert!(!state.find_open, "Esc 应关闭查找");
     assert!(state.find_query.is_empty());
 }
+
+// ---------- 大纲面板（评审后第二批 A） ----------
+
+#[test]
+fn outline_extracts_heading_tree_and_scroll_spy() {
+    let blocks = vec![
+        Block {
+            id: BlockId(1),
+            kind: BlockKind::Paragraph,
+            text: "intro".to_owned(),
+        },
+        Block {
+            id: BlockId(2),
+            kind: BlockKind::Heading(1),
+            text: "第一章".to_owned(),
+        },
+        Block {
+            id: BlockId(3),
+            kind: BlockKind::Paragraph,
+            text: "正文".to_owned(),
+        },
+        Block {
+            id: BlockId(4),
+            kind: BlockKind::Heading(2),
+            text: "小节".to_owned(),
+        },
+        Block {
+            id: BlockId(5),
+            kind: BlockKind::Paragraph,
+            text: "更多正文".to_owned(),
+        },
+    ];
+    let meta = Frontmatter {
+        id: NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap(),
+        ..Frontmatter::default()
+    };
+    let doc = Document { meta, blocks };
+    let entries = super::outline::extract_outline(&doc);
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].level, 1);
+    assert_eq!(entries[0].text, "第一章");
+    assert_eq!(entries[1].level, 2);
+    assert_eq!(entries[1].text, "小节");
+    assert_eq!(
+        super::outline::current_outline_index(&entries, Some(BlockId(1)), &doc),
+        None,
+        "首个标题之前不高亮"
+    );
+    assert_eq!(
+        super::outline::current_outline_index(&entries, Some(BlockId(2)), &doc),
+        Some(0)
+    );
+    assert_eq!(
+        super::outline::current_outline_index(&entries, Some(BlockId(3)), &doc),
+        Some(0),
+        "第一章正文应高亮第一章"
+    );
+    assert_eq!(
+        super::outline::current_outline_index(&entries, Some(BlockId(5)), &doc),
+        Some(1),
+        "小节正文应高亮小节"
+    );
+}
+
+#[test]
+fn outline_panel_renders_tabs_empty_state_and_click_jumps() {
+    let (mut state, mock) = state_with_find_blocks(vec![
+        Block {
+            id: BlockId(1),
+            kind: BlockKind::Paragraph,
+            text: "intro".to_owned(),
+        },
+        Block {
+            id: BlockId(2),
+            kind: BlockKind::Heading(1),
+            text: "第一章".to_owned(),
+        },
+        Block {
+            id: BlockId(3),
+            kind: BlockKind::Heading(2),
+            text: "小节".to_owned(),
+        },
+    ]);
+    state.right_panel_open = true;
+    state.right_panel_tab = RightPanelTab::Outline;
+    let backend: Arc<dyn Backend> = mock.clone();
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 700.0));
+    let texts = render_texts(&ctx, &backend, &mut state, screen);
+    assert!(texts.iter().any(|(text, _)| text == "大纲"));
+    assert!(texts.iter().any(|(text, _)| text == "第一章"));
+    assert!(texts.iter().any(|(text, _)| text == "小节"));
+    click_text(&ctx, &backend, &mut state, screen, "小节");
+    assert_eq!(
+        state.editor.cursor().cursor.as_ref().map(|c| c.block),
+        Some(BlockId(3)),
+        "点击大纲标题应跳转到对应块"
+    );
+
+    // 切到 AI 标签页（chip 点击）后显示 AI 提案内容。
+    click_text(&ctx, &backend, &mut state, screen, "AI 提案");
+    assert_eq!(state.right_panel_tab, RightPanelTab::Ai);
+
+    // 无标题内容时显示空状态。
+    let (mut empty_state, empty_mock) = state_with_find_blocks(vec![Block {
+        id: BlockId(1),
+        kind: BlockKind::Paragraph,
+        text: "只有正文".to_owned(),
+    }]);
+    empty_state.right_panel_open = true;
+    empty_state.right_panel_tab = RightPanelTab::Outline;
+    let empty_backend: Arc<dyn Backend> = empty_mock.clone();
+    let texts = render_texts(&ctx, &empty_backend, &mut empty_state, screen);
+    assert!(
+        texts.iter().any(|(text, _)| text == "无标题大纲"),
+        "无标题时应显示空状态"
+    );
+}

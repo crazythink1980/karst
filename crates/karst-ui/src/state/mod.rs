@@ -25,6 +25,7 @@ mod init;
 mod notebooks;
 mod notes;
 mod notes_ui;
+mod outline;
 mod palette;
 mod persistence;
 mod render;
@@ -53,6 +54,14 @@ pub const AUTO_SAVE_RETRY_DELAY: Duration = Duration::from_secs(5);
 const NOTE_ROW_HEIGHT: f32 = 48.0;
 /// 最近文档 EditorView 缓存容量（含文档与撤销栈；移入缓存时释放可视化缓存）
 const NOTE_CACHE_CAPACITY: usize = 2;
+
+/// 右侧面板当前标签页。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum RightPanelTab {
+    #[default]
+    Ai,
+    Outline,
+}
 
 /// 设置弹窗左侧导航分区。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -263,6 +272,8 @@ pub struct UiState {
     pub(crate) ai_config_loaded: bool,
     /// M7c：右侧 AI 面板是否展开（默认折叠；开合状态写 session）。
     pub(crate) right_panel_open: bool,
+    /// 右侧面板当前标签页（AI 提案 / 大纲）。
+    pub(crate) right_panel_tab: RightPanelTab,
     /// M7c：AI 提案历史（全局最多 20 条；只保留摘要/来源/结果状态）。
     pub(crate) ai_proposal_history: VecDeque<AiProposalHistoryEntry>,
     /// 正在后台生成 AI 建议的笔记集合（用于持续“AI 生成中…”UI 指示）。

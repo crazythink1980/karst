@@ -9,7 +9,7 @@ use karst_editor_egui::WindowHost;
 use crate::backend::{Backend, Intent};
 use crate::design::{self, Theme};
 
-use super::{PendingOpen, UiState, WINDOW_ID};
+use super::{PendingOpen, RightPanelTab, UiState, WINDOW_ID};
 
 /// 启动流程（M2）：读 session → 打开 `active_note_path` → 加载笔记列表 → 恢复光标/侧边栏宽度。
 ///
@@ -199,6 +199,7 @@ pub fn init(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) -> UiS
         ai_config: crate::backend::AiConfigView::default(),
         ai_config_loaded: false,
         right_panel_open,
+        right_panel_tab: RightPanelTab::Ai,
         ai_proposal_history: std::collections::VecDeque::new(),
         ai_inflight: std::collections::HashSet::new(),
         modal_was_open: false,
@@ -361,6 +362,7 @@ pub fn init_async(backend: &Arc<dyn Backend>, window_host: Arc<dyn WindowHost>) 
         ai_config: crate::backend::AiConfigView::default(),
         ai_config_loaded: false,
         right_panel_open,
+        right_panel_tab: RightPanelTab::Ai,
         ai_proposal_history: std::collections::VecDeque::new(),
         ai_inflight: std::collections::HashSet::new(),
         modal_was_open: false,

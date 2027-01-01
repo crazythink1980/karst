@@ -13,8 +13,8 @@ use crate::backend::Backend;
 use crate::icons::{Icon, icon_button_sized};
 use crate::widgets;
 
-use super::UiState;
 use super::ai::source_label;
+use super::{RightPanelTab, UiState};
 
 pub(crate) fn render_ai_panel(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, state: &mut UiState) {
     let tokens = state.tokens.clone();
@@ -36,18 +36,32 @@ pub(crate) fn render_ai_panel(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, sta
         )
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("AI 提案")
-                        .size(14.0)
-                        .family(egui::FontFamily::Name(crate::STRONG_FONT_FAMILY.into()))
-                        .color(tokens.colors.text_primary),
-                );
+                if widgets::chip(
+                    ui,
+                    &tokens,
+                    "AI 提案",
+                    state.right_panel_tab == RightPanelTab::Ai,
+                )
+                .clicked()
+                {
+                    state.right_panel_tab = RightPanelTab::Ai;
+                }
+                if widgets::chip(
+                    ui,
+                    &tokens,
+                    "大纲",
+                    state.right_panel_tab == RightPanelTab::Outline,
+                )
+                .clicked()
+                {
+                    state.right_panel_tab = RightPanelTab::Outline;
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if icon_button_sized(
                         ui,
                         &tokens,
                         Icon::Close,
-                        "收起 AI 面板 (Ctrl/Cmd+Shift+\\)",
+                        "收起右侧面板 (Ctrl/Cmd+Shift+\\)",
                         tokens.colors.bg_sidebar,
                         28.0,
                     )
@@ -58,6 +72,10 @@ pub(crate) fn render_ai_panel(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, sta
                 });
             });
             ui.add_space(8.0);
+            if state.right_panel_tab == RightPanelTab::Outline {
+                super::outline::render_outline_panel(ui, state);
+                return;
+            }
             let busy = current_note_id
                 .as_ref()
                 .is_some_and(|id| state.ai_inflight.contains(id));

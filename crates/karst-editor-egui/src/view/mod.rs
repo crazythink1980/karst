@@ -291,6 +291,18 @@ impl EditorView {
         self.pending_scroll_to_cursor = true;
     }
 
+    /// 滚动到指定块并把光标移到块首；块不存在返回 `false`。
+    pub fn scroll_to_block(&mut self, block: BlockId) -> bool {
+        if self.block_by_id(block).is_none() {
+            return false;
+        }
+        self.set_cursor_and_scroll(EditorSelectionSnapshot {
+            cursor: Some(karst_core::Cursor { block, offset: 0 }),
+            selection: None,
+        });
+        true
+    }
+
     pub fn clear_visual_caches(&mut self) {
         self.find_highlights.clear();
         self.find_current = None;
