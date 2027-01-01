@@ -22,7 +22,7 @@ mod task;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use block::{paint_block, paint_selected_code_block};
+pub(crate) use block::{SourcePaint, build_source_paint, paint_block, paint_selected_code_block};
 pub(crate) use callout::{CalloutPalette, callout_colors, paint_callout_chrome};
 pub(crate) use preedit::paint_preedit;
 pub use reveal::RevealState;
@@ -46,6 +46,28 @@ pub(crate) struct RenderColors {
     pub error_weak: Color32,
     pub border: Color32,
     pub bg_content: Color32,
+}
+
+impl RenderColors {
+    /// 从 `RenderStyle` 派生源码块绘制颜色（与 `view::paint` 的 `render_colors` 一致）。
+    pub(crate) fn from_style(style: &RenderStyle) -> Self {
+        Self {
+            text: style.text_primary,
+            text_secondary: style.text_secondary,
+            code_bg: style.code_bg,
+            quote: style.accent,
+            divider: style.border_subtle,
+            code_radius: style.radius_md,
+            accent: style.accent,
+            accent_weak: style.accent_weak,
+            warning: style.warning,
+            warning_bg: style.warning_bg,
+            error: style.error,
+            error_weak: style.error_weak,
+            border: style.border,
+            bg_content: style.bg_content,
+        }
+    }
 }
 
 /// 由 `karst-ui::design::DesignTokens` 注入的渲染颜色（M2.5）。

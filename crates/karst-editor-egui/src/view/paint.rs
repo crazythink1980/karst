@@ -11,22 +11,7 @@ use super::{EditorView, EditorViewOutput};
 
 impl EditorView {
     fn render_colors(&self) -> render::RenderColors {
-        render::RenderColors {
-            text: self.render_style.text_primary,
-            text_secondary: self.render_style.text_secondary,
-            code_bg: self.render_style.code_bg,
-            quote: self.render_style.accent,
-            divider: self.render_style.border_subtle,
-            code_radius: self.render_style.radius_md,
-            accent: self.render_style.accent,
-            accent_weak: self.render_style.accent_weak,
-            warning: self.render_style.warning,
-            warning_bg: self.render_style.warning_bg,
-            error: self.render_style.error,
-            error_weak: self.render_style.error_weak,
-            border: self.render_style.border,
-            bg_content: self.render_style.bg_content,
-        }
+        render::RenderColors::from_style(&self.render_style)
     }
 
     /// 在 `ScrollArea` 闭包内绘制内容并处理点击定位。
@@ -421,6 +406,7 @@ impl EditorView {
             || reveal != reveal_before
             || output.doc_changed
             || self.selected_block != selected_before
+            || self.has_due_code_highlight(std::time::Instant::now())
         {
             self.refresh_layout(ui.ctx(), layout_viewport, active, palette, reveal);
         }
@@ -454,6 +440,10 @@ impl EditorView {
             };
             let pos = egui::pos2(text_left, content_rect.top() + top);
             let marker = self.cached_list_markers.get(&id).map(String::as_str);
+            let source_galley = self
+                .source_paints
+                .get(&id)
+                .and_then(|paint| paint.galley.as_ref());
             if self.selected_block == Some(id) && matches!(block.kind, BlockKind::CodeBlock { .. })
             {
                 render::paint_selected_code_block(
@@ -463,6 +453,7 @@ impl EditorView {
                     pos,
                     &self.style,
                     self.render_colors(),
+                    source_galley,
                 );
             } else if Some(id) == active {
                 render::paint_block(
@@ -488,6 +479,7 @@ impl EditorView {
                         bg_content: self.render_style.bg_content,
                     },
                     marker,
+                    source_galley,
                 );
             } else if block.kind.is_image() {
                 super::image::paint_image_block(
@@ -542,6 +534,7 @@ impl EditorView {
                         bg_content: self.render_style.bg_content,
                     },
                     marker,
+                    source_galley,
                 );
             }
         }

@@ -4737,3 +4737,164 @@ fn ai_marker_cursor_skips_marker_and_end_jumps_to_visible_end() {
     let (cursor, _) = pointer.expect("应命中文本块");
     assert_eq!(cursor.offset, 3, "点击标记区之后应夹到可见末尾");
 }
+
+#[test]
+fn source_paint_cache_hits_invalidates_on_edit_and_keeps_text_current() {
+    let mut v = view(vec![
+        Block {
+            id: BlockId(1),
+            kind: BlockKind::CodeBlock {
+                lang: Some("rust".to_owned()),
+            },
+            text: "fn main() {}\n".to_owned(),
+        },
+        para(2, "tail"),
+    ]);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(500.0, 300.0));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    let first = v
+        .source_paints
+        .get(&BlockId(1))
+        .expect("源码块应建立 SourcePaint 缓存")
+        .clone();
+    assert!(
+        first
+            .galley
+            .as_ref()
+            .is_some_and(|g| g.text().contains("fn main")),
+        "首帧应生成代码块 galley"
+    );
+    let _ = frame_texts(&ctx, &mut v, rect);
+    let second = v
+        .source_paints
+        .get(&BlockId(1))
+        .expect("缓存应保留")
+        .clone();
+    assert!(
+        std::sync::Arc::ptr_eq(&first, &second),
+        "无文本/宽度/主题变化时应命中 SourcePaint 缓存"
+    );
+
+    run_editor_frame(&ctx, &mut v, rect, vec![egui::Event::Text("x".to_owned())]);
+    let _ = frame_texts(&ctx, &mut v, rect);
+    let edited = v
+        .source_paints
+        .get(&BlockId(1))
+        .expect("编辑后应重建缓存")
+        .clone();
+    assert!(
+        !std::sync::Arc::ptr_eq(&second, &edited),
+        "文本变化后应重建 SourcePaint"
+    );
+    assert!(
+        edited
+            .galley
+            .as_ref()
+            .is_some_and(|g| g.text().starts_with('x')),
+        "新缓存应反映最新源码文本"
+    );
+    assert!(
+        v.code_highlight_pending.is_empty(),
+        "8KB 以内代码块编辑应立即高亮、不进入防抖"
+    );
+}
+
+#[test]
+fn source_paint_cache_is_pruned_when_block_scrolls_offscreen() {
+    let mut blocks = vec![Block {
+        id: BlockId(1),
+        kind: BlockKind::CodeBlock {
+            lang: Some("rust".to_owned()),
+        },
+        text: "fn main() {}\n".to_owned(),
+    }];
+    for i in 2..=300u64 {
+        blocks.push(para(i, "line"));
+    }
+    let mut v = view(blocks);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(500.0, 400.0));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    assert!(v.source_paints.contains_key(&BlockId(1)));
+    let total = v.layout_cache.total_height();
+    v.set_cursor(EditorSelectionSnapshot {
+        cursor: Some(Cursor {
+            block: BlockId(300),
+            offset: 0,
+        }),
+        selection: None,
+    });
+    let palette = RenderPalette::from_render_style(&v.render_style);
+    let reveal = v.reveal_state();
+    let active = v.source_block_id();
+    v.refresh_layout(
+        &ctx,
+        Viewport {
+            scroll_y: total - 400.0,
+            height: 400.0,
+            width: 500.0,
+        },
+        active,
+        palette,
+        reveal,
+    );
+    assert!(
+        !v.source_paints.contains_key(&BlockId(1)),
+        "离屏源码块应释放 SourcePaint 缓存"
+    );
+    assert!(!v.code_highlight_pending.contains_key(&BlockId(1)));
+}
+
+#[test]
+fn large_code_block_highlight_debounces_only_while_editing() {
+    let mut code = String::new();
+    for i in 0..600 {
+        code.push_str(&format!("let value_{i} = {i};\n"));
+    }
+    assert!(code.len() > 8 * 1024, "测试块应超过即时高亮阈值");
+    let mut v = view(vec![Block {
+        id: BlockId(1),
+        kind: BlockKind::CodeBlock {
+            lang: Some("rust".to_owned()),
+        },
+        text: code,
+    }]);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(500.0, 300.0));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    assert!(
+        v.code_highlight_pending.is_empty(),
+        "首次打开/未编辑不应处于防抖"
+    );
+
+    run_editor_frame(&ctx, &mut v, rect, vec![egui::Event::Text("x".to_owned())]);
+    assert!(
+        v.code_highlight_pending.contains_key(&BlockId(1)),
+        "大代码块编辑中应进入高亮防抖"
+    );
+    let deferred = v
+        .source_paints
+        .get(&BlockId(1))
+        .expect("防抖期间仍应有纯文本布局缓存")
+        .clone();
+    assert!(
+        deferred
+            .galley
+            .as_ref()
+            .is_some_and(|g| g.text().starts_with('x')),
+        "防抖只延迟高亮，文本必须立即更新"
+    );
+
+    std::thread::sleep(std::time::Duration::from_millis(60));
+    let _ = frame_texts(&ctx, &mut v, rect);
+    assert!(
+        !v.code_highlight_pending.contains_key(&BlockId(1)),
+        "deadline 到期后应清除防抖状态"
+    );
+    let highlighted = v.source_paints.get(&BlockId(1)).expect("缓存存在");
+    assert!(
+        !std::sync::Arc::ptr_eq(&deferred, highlighted),
+        "deadline 到期后应重建带语法高亮的 SourcePaint"
+    );
+}

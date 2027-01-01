@@ -53,7 +53,58 @@ fn block_text_galley(
     ctx.fonts_mut(|fonts| fonts.layout_job(job))
 }
 
+/// 源码/活动块的缓存绘制数据（`SourcePaint` 与渲染态 `RenderedPaint` 分开缓存）。
+pub(crate) struct SourcePaint {
+    pub(crate) galley: Option<std::sync::Arc<egui::Galley>>,
+}
+
+/// 构建源码块缓存（CodeBlock 走词法高亮，其余源码块使用 `block_text_galley`）。
+///
+/// 调用方（`view/layout.rs`）负责按块内容 hash、宽度、字体/行高、调色板与源/渲染态
+/// 失效缓存；`highlight_code=false` 仅用于正在编辑的大代码块高亮防抖。
+pub(crate) fn build_source_paint(
+    ctx: &egui::Context,
+    block: &Block,
+    layout: &BlockLayout,
+    style: &Style,
+    colors: RenderColors,
+    highlight_code: bool,
+) -> SourcePaint {
+    if block.kind.is_divider() || block.text.is_empty() {
+        return SourcePaint { galley: None };
+    }
+    let avail_w = layout.width.max(1.0);
+    let (font_id, line_height) = font_and_line_height(block, style);
+    let galley = match &block.kind {
+        BlockKind::CodeBlock { lang } => {
+            if highlight_code {
+                highlighted_code_galley(
+                    ctx,
+                    &block.text,
+                    lang.as_deref(),
+                    font_id,
+                    line_height,
+                    avail_w,
+                    colors.text,
+                    colors.accent,
+                    colors.warning,
+                    colors.text_secondary,
+                )
+            } else {
+                layout_galley(ctx, &block.text, font_id, line_height, avail_w, colors.text)
+            }
+        }
+        _ => block_text_galley(ctx, &block.text, font_id, line_height, avail_w, colors),
+    };
+    SourcePaint {
+        galley: Some(galley),
+    }
+}
+
 /// 绘制一个块（`pos` 为块左上的屏幕坐标；`layout_width` 为文本列总宽）。
+///
+/// `cached_galley` 来自 `EditorView::source_paints` 的源码块缓存；为 `None` 时按原路径重建。
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_block(
     painter: &Painter,
     block: &Block,
@@ -62,6 +113,7 @@ pub(crate) fn paint_block(
     style: &Style,
     colors: RenderColors,
     list_marker: Option<&str>,
+    cached_galley: Option<&std::sync::Arc<egui::Galley>>,
 ) {
     let ctx = painter.ctx();
     let x_off = text_offset_x(block);
@@ -92,19 +144,24 @@ pub(crate) fn paint_block(
             );
             painter.rect_filled(bg, colors.code_radius, colors.code_bg);
             if !block.text.is_empty() {
-                let (font_id, line_height) = font_and_line_height(block, style);
-                let galley = highlighted_code_galley(
-                    ctx,
-                    &block.text,
-                    lang.as_deref(),
-                    font_id,
-                    line_height,
-                    avail_w,
-                    colors.text,
-                    colors.accent,
-                    colors.warning,
-                    colors.text_secondary,
-                );
+                let galley = match cached_galley {
+                    Some(galley) => galley.clone(),
+                    None => {
+                        let (font_id, line_height) = font_and_line_height(block, style);
+                        highlighted_code_galley(
+                            ctx,
+                            &block.text,
+                            lang.as_deref(),
+                            font_id,
+                            line_height,
+                            avail_w,
+                            colors.text,
+                            colors.accent,
+                            colors.warning,
+                            colors.text_secondary,
+                        )
+                    }
+                };
                 painter.galley(text_pos, galley, colors.text);
             }
         }
@@ -116,9 +173,13 @@ pub(crate) fn paint_block(
             );
             painter.rect_filled(bg, colors.code_radius, colors.code_bg);
             if !block.text.is_empty() {
-                let (font_id, line_height) = font_and_line_height(block, style);
-                let galley =
-                    block_text_galley(ctx, &block.text, font_id, line_height, avail_w, colors);
+                let galley = match cached_galley {
+                    Some(galley) => galley.clone(),
+                    None => {
+                        let (font_id, line_height) = font_and_line_height(block, style);
+                        block_text_galley(ctx, &block.text, font_id, line_height, avail_w, colors)
+                    }
+                };
                 painter.galley(text_pos, galley, colors.text);
             }
         }
@@ -155,9 +216,13 @@ pub(crate) fn paint_block(
                 );
             }
             if !block.text.is_empty() {
-                let (font_id, line_height) = font_and_line_height(block, style);
-                let galley =
-                    block_text_galley(ctx, &block.text, font_id, line_height, avail_w, colors);
+                let galley = match cached_galley {
+                    Some(galley) => galley.clone(),
+                    None => {
+                        let (font_id, line_height) = font_and_line_height(block, style);
+                        block_text_galley(ctx, &block.text, font_id, line_height, avail_w, colors)
+                    }
+                };
                 painter.galley(text_pos, galley, colors.text);
             }
         }
@@ -192,17 +257,25 @@ pub(crate) fn paint_block(
                 painter.galley(marker_pos, marker_galley, colors.text);
             }
             if !block.text.is_empty() {
-                let (font_id, line_height) = font_and_line_height(block, style);
-                let galley =
-                    block_text_galley(ctx, &block.text, font_id, line_height, avail_w, colors);
+                let galley = match cached_galley {
+                    Some(galley) => galley.clone(),
+                    None => {
+                        let (font_id, line_height) = font_and_line_height(block, style);
+                        block_text_galley(ctx, &block.text, font_id, line_height, avail_w, colors)
+                    }
+                };
                 painter.galley(text_pos, galley, colors.text);
             }
         }
         _ => {
             if !block.text.is_empty() {
-                let (font_id, line_height) = font_and_line_height(block, style);
-                let galley =
-                    block_text_galley(ctx, &block.text, font_id, line_height, avail_w, colors);
+                let galley = match cached_galley {
+                    Some(galley) => galley.clone(),
+                    None => {
+                        let (font_id, line_height) = font_and_line_height(block, style);
+                        block_text_galley(ctx, &block.text, font_id, line_height, avail_w, colors)
+                    }
+                };
                 painter.galley(text_pos, galley, colors.text);
             }
         }
@@ -218,6 +291,7 @@ pub(crate) fn paint_selected_code_block(
     pos: Pos2,
     style: &Style,
     colors: RenderColors,
+    cached_galley: Option<&std::sync::Arc<egui::Galley>>,
 ) {
     let ctx = painter.ctx();
     let x_off = text_offset_x(block);
@@ -238,23 +312,28 @@ pub(crate) fn paint_selected_code_block(
         colors.text_secondary,
     );
     if !block.text.is_empty() {
-        let (font_id, code_line_h) = font_and_line_height(block, style);
-        let lang = match &block.kind {
-            BlockKind::CodeBlock { lang } => lang.as_deref(),
-            _ => None,
+        let galley = match cached_galley {
+            Some(galley) => galley.clone(),
+            None => {
+                let (font_id, code_line_h) = font_and_line_height(block, style);
+                let lang = match &block.kind {
+                    BlockKind::CodeBlock { lang } => lang.as_deref(),
+                    _ => None,
+                };
+                highlighted_code_galley(
+                    ctx,
+                    &block.text,
+                    lang,
+                    font_id,
+                    code_line_h,
+                    avail_w,
+                    colors.text,
+                    colors.accent,
+                    colors.warning,
+                    colors.text_secondary,
+                )
+            }
         };
-        let galley = highlighted_code_galley(
-            ctx,
-            &block.text,
-            lang,
-            font_id,
-            code_line_h,
-            avail_w,
-            colors.text,
-            colors.accent,
-            colors.warning,
-            colors.text_secondary,
-        );
         painter.galley(egui::pos2(fence_x, pos.y + line_h), galley, colors.text);
     }
     let bottom_y = pos.y + content_h - line_h;

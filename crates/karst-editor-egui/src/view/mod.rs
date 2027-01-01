@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
 
 use egui::{Pos2, Vec2};
 use karst_core::{
@@ -17,6 +18,7 @@ use karst_markdown::list_item_numbers;
 use crate::error::EditorError;
 use crate::render::RenderStyle;
 use crate::render::RevealState;
+use crate::render::SourcePaint;
 use crate::rendered::{RenderPalette, RenderedPaint};
 
 mod code_edit;
@@ -92,6 +94,10 @@ pub struct EditorView {
     render_style_dirty: bool,
     /// 非当前块的渲染结果（行内样式 galley / 表格网格），按块 ID 缓存。
     rendered_paints: HashMap<BlockId, RenderedPaint>,
+    /// 源码/活动块的缓存绘制数据（CodeBlock 高亮/数学/表格源码/图片源码等），按块 ID 缓存。
+    source_paints: HashMap<BlockId, Arc<SourcePaint>>,
+    /// 正在编辑的大代码块高亮防抖 deadline：`block_id -> (content_hash, deadline)`。
+    code_highlight_pending: HashMap<BlockId, (u64, Instant)>,
     /// 已为哪个文档版本建立 `block_index` 与列表编号缓存。
     cached_revision: u64,
     /// `BlockId -> document.blocks` 下标，避免每帧线性查找块。
@@ -178,6 +184,8 @@ impl EditorView {
             layout_palette: None,
             render_style_dirty: false,
             rendered_paints: HashMap::new(),
+            source_paints: HashMap::new(),
+            code_highlight_pending: HashMap::new(),
             cached_revision: 0,
             block_index: HashMap::new(),
             cached_list_markers: HashMap::new(),
@@ -214,6 +222,8 @@ impl EditorView {
         self.image_cache.clear();
         self.layout_hashes.clear();
         self.rendered_paints.clear();
+        self.source_paints.clear();
+        self.code_highlight_pending.clear();
     }
 
     /// 注入由 `karst-ui` 设计 token 派生的渲染颜色（M2.5）。
@@ -225,6 +235,8 @@ impl EditorView {
             self.layout_cache.clear();
             self.layout_hashes.clear();
             self.rendered_paints.clear();
+            self.source_paints.clear();
+            self.code_highlight_pending.clear();
             self.layout_active = None;
             self.layout_reveal = None;
             self.layout_ai_marker_block = None;
@@ -236,6 +248,8 @@ impl EditorView {
     pub fn invalidate_rendered_galleys(&mut self) {
         self.layout_hashes.clear();
         self.rendered_paints.clear();
+        self.source_paints.clear();
+        self.code_highlight_pending.clear();
     }
 
     /// 移入最近文档缓存前释放可重建的可视化缓存（布局高度、文档与撤销栈保留）。
@@ -243,6 +257,8 @@ impl EditorView {
         self.layout_cache.clear();
         self.layout_hashes.clear();
         self.rendered_paints.clear();
+        self.source_paints.clear();
+        self.code_highlight_pending.clear();
         self.image_cache.clear();
         self.layout_width = None;
         self.layout_pixels_per_point = None;
@@ -252,6 +268,13 @@ impl EditorView {
         self.layout_ai_marker_block = None;
         self.layout_palette = None;
         self.render_style_dirty = false;
+    }
+
+    /// 是否有正在防抖的大代码块高亮已到 deadline（用于驱动下一帧刷新布局/绘制）。
+    pub(crate) fn has_due_code_highlight(&self, now: Instant) -> bool {
+        self.code_highlight_pending
+            .values()
+            .any(|(_, deadline)| now >= *deadline)
     }
 
     pub(crate) fn mark_doc_changed(&mut self, output: &mut EditorViewOutput) {
