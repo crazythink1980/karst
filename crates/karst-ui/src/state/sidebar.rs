@@ -2,6 +2,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use egui::text::{LayoutJob, TextFormat};
+use egui::{FontId, Galley};
+
 use karst_core::SearchHit;
 
 use crate::backend::Backend;
@@ -18,6 +21,7 @@ use super::{NOTE_ROW_HEIGHT, SEARCH_DEBOUNCE_MS, UiState};
 pub(crate) fn render_sidebar(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, state: &mut UiState) {
     // 每帧开始时按输入版本/过滤/折叠重建（或复用）侧栏派生模型；后续渲染不再 clone/filter 全量列表。
     state.ensure_sidebar_model();
+    let mut search_open_path: Option<PathBuf> = None;
     let tokens = state.tokens.clone();
     let bg_sidebar = tokens.colors.bg_sidebar;
 
@@ -60,9 +64,16 @@ pub(crate) fn render_sidebar(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, stat
         // `@`/`#` 自动补全：先消费弹窗导航键，避免 TextEdit 把 Enter/Tab/上下当普通输入。
         let mut completion_apply: Option<(CompletionToken, String)> = None;
         let mut completion_dismiss = false;
-        if state.search_focused
+        let completion_available = state.search_focused
             && !state.search_completion_dismissed
-            && let Some(token) = trailing_completion_token(&state.search_query)
+            && trailing_completion_token(&state.search_query)
+                .map(|token| {
+                    !state
+                        .search_completion_candidates(token.kind, &token.prefix)
+                        .is_empty()
+                })
+                .unwrap_or(false);
+        if completion_available && let Some(token) = trailing_completion_token(&state.search_query)
         {
             let candidates = state.search_completion_candidates(token.kind, &token.prefix);
             if !candidates.is_empty() {
@@ -97,6 +108,43 @@ pub(crate) fn render_sidebar(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, stat
         if completion_dismiss {
             state.search_completion_dismissed = true;
         }
+        // 没有补全弹窗时：搜索结果列表的 ↑/↓/Enter/Esc 导航（在 TextEdit 创建前消费）。
+        if state.search_focused
+            && !completion_available
+            && state
+                .search_results
+                .as_ref()
+                .is_some_and(|results| !results.is_empty())
+        {
+            let down = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown));
+            let up = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp));
+            let enter = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+            let esc = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+            let len = state.search_results.as_ref().map_or(0, Vec::len);
+            if len > 0 {
+                if down {
+                    state.search_result_selected = (state.search_result_selected + 1).min(len - 1);
+                    state.search_result_scroll_to = Some(state.search_result_selected);
+                }
+                if up {
+                    state.search_result_selected = state.search_result_selected.saturating_sub(1);
+                    state.search_result_scroll_to = Some(state.search_result_selected);
+                }
+                if enter {
+                    let index = state.search_result_selected.min(len - 1);
+                    if let Some(hit) = state.search_results.as_ref().and_then(|r| r.get(index)) {
+                        search_open_path = Some(hit.path.clone());
+                    }
+                }
+                if esc {
+                    state.search_open = false;
+                    state.clear_search();
+                    state.search_focused = false;
+                    state.search_result_selected = 0;
+                    state.search_result_scroll_to = None;
+                }
+            }
+        }
         let mut applied_completion = false;
         if let Some((token, name)) = completion_apply {
             state.apply_search_completion(&token, &name);
@@ -119,6 +167,8 @@ pub(crate) fn render_sidebar(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, stat
             state.pending_search_request_id = None;
             state.search_suggestion_selected = 0;
             state.search_completion_dismissed = false;
+            state.search_result_selected = 0;
+            state.search_result_scroll_to = None;
             if state.search_query.is_empty() {
                 state.search_results = None;
             }
@@ -169,6 +219,9 @@ pub(crate) fn render_sidebar(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, stat
         state.search_focused = false;
         state.search_completion_visible = false;
     }
+    if state.search_open {
+        render_search_filter_chips(ui, &tokens, state);
+    }
 
     let model = state
         .sidebar_model
@@ -187,6 +240,12 @@ pub(crate) fn render_sidebar(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, stat
     }
     render_tags_section(ui, state, &model);
     state.sidebar_model = Some(model);
+
+    if let Some(path) = search_open_path
+        && let Err(e) = state.switch_note(backend, path)
+    {
+        state.error_message = Some(format!("切换笔记失败：{e}"));
+    }
 }
 
 /// 搜索框 `@`/`#` 自动补全弹窗：显示候选项并返回点击选中的下标。
@@ -680,37 +739,88 @@ pub(crate) fn render_search_results(
         return None;
     }
     let mut to_open: Option<PathBuf> = None;
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show_rows(ui, NOTE_ROW_HEIGHT, results.len(), |ui, range| {
-            for i in range {
-                let Some(hit) = results.get(i) else { continue };
-                let is_current = state.current_note_path.as_ref() == Some(&hit.path);
-                let ctx = ui.ctx().clone();
-                let notebook = state
-                    .note_list
-                    .iter()
-                    .find(|note| note.id == hit.note_id)
-                    .and_then(|note| note.notebook.as_deref());
-                let display_title = super::format::note_display_title(notebook, &hit.title);
-                let resp = note_row(
-                    ui,
-                    &ctx,
-                    &state.tokens,
-                    &display_title,
-                    &hit.snippet,
-                    is_current,
-                );
-                if resp.clicked() && !is_current {
-                    to_open = Some(hit.path.clone());
-                }
+    let selected_index = state
+        .search_result_selected
+        .min(results.len().saturating_sub(1));
+    let terms: Vec<String> = SearchQuery::parse(&state.search_query)
+        .keywords
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    let scroll_offset = state
+        .search_result_scroll_to
+        .take()
+        .map(|index| index as f32 * (NOTE_ROW_HEIGHT + ui.spacing().item_spacing.y));
+    let scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
+    let scroll = if let Some(offset) = scroll_offset {
+        scroll.vertical_scroll_offset(offset)
+    } else {
+        scroll
+    };
+    scroll.show_rows(ui, NOTE_ROW_HEIGHT, results.len(), |ui, range| {
+        for i in range {
+            let Some(hit) = results.get(i) else { continue };
+            let is_current = state.current_note_path.as_ref() == Some(&hit.path);
+            let is_selected = is_current || i == selected_index;
+            let ctx = ui.ctx().clone();
+            let notebook = state
+                .note_list
+                .iter()
+                .find(|note| note.id == hit.note_id)
+                .and_then(|note| note.notebook.as_deref());
+            let display_title = super::format::note_display_title(notebook, &hit.title);
+            let resp = note_row(
+                ui,
+                &ctx,
+                &state.tokens,
+                &display_title,
+                &hit.snippet,
+                is_selected,
+                &terms,
+            );
+            if resp.clicked() && !is_current {
+                to_open = Some(hit.path.clone());
             }
-        });
+        }
+    });
 
     to_open
 }
 
-/// 侧边栏笔记行：两行（标题 + 时间/摘要）、48px 高、selected 使用 accent 弱背景与圆角指示条。
+/// 搜索过滤条件 chips（`@笔记本` / `#标签`，点击 × 移除该条件）。
+fn render_search_filter_chips(ui: &mut egui::Ui, tokens: &DesignTokens, state: &mut UiState) {
+    let parsed = SearchQuery::parse(&state.search_query);
+    if !parsed.has_filters() {
+        return;
+    }
+    let mut remove: Option<(FilterKind, String)> = None;
+    ui.horizontal_wrapped(|ui| {
+        for notebook in &parsed.notebooks {
+            if widgets::chip(ui, tokens, &format!("笔记本: {notebook} ×"), true).clicked() {
+                remove = Some((FilterKind::Notebook, notebook.clone()));
+            }
+        }
+        for tag in &parsed.tags {
+            if widgets::chip(ui, tokens, &format!("标签: {tag} ×"), true).clicked() {
+                remove = Some((FilterKind::Tag, tag.clone()));
+            }
+        }
+    });
+    if let Some((kind, value)) = remove {
+        state.search_query = SearchQuery::remove_filter(&state.search_query, kind, &value);
+        state.search_deadline = Some(Instant::now());
+        state.pending_search_request_id = None;
+        state.search_result_selected = 0;
+        state.search_result_scroll_to = None;
+        state.search_suggestion_selected = 0;
+        state.search_completion_dismissed = false;
+        ui.ctx().request_repaint();
+    }
+}
+
+/// 侧边栏笔记行：两行（标题 + 摘要）、48px 高、selected 使用 accent 弱背景与圆角指示条。
+///
+/// `highlight_terms` 非空时用 `highlight_bg` 标出标题/摘要中的搜索命中。
 pub(crate) fn note_row(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -718,6 +828,7 @@ pub(crate) fn note_row(
     title: &str,
     subtitle: &str,
     selected: bool,
+    highlight_terms: &[String],
 ) -> egui::Response {
     let width = ui.available_width();
     let (rect, response) =
@@ -757,21 +868,118 @@ pub(crate) fn note_row(
     let text_left = rect.left() + 14.0;
     let text_width = (rect.width() - 24.0).max(20.0);
     let title = truncate_to_width(ctx, title, title_font.clone(), text_width);
-    ui.painter().text(
-        egui::pos2(text_left, rect.top() + 8.0),
-        egui::Align2::LEFT_TOP,
+    let title_galley = highlighted_text_galley(
+        ctx,
         title,
         title_font,
+        tokens.colors.text_primary,
+        tokens.colors.highlight_bg,
+        highlight_terms,
+    );
+    ui.painter().galley(
+        egui::pos2(text_left, rect.top() + 8.0),
+        title_galley,
         tokens.colors.text_primary,
     );
     let subtitle = subtitle.split_whitespace().collect::<Vec<_>>().join(" ");
     let subtitle = truncate_to_width(ctx, &subtitle, egui::FontId::proportional(12.0), text_width);
-    ui.painter().text(
-        egui::pos2(text_left, rect.top() + 27.0),
-        egui::Align2::LEFT_TOP,
+    let subtitle_galley = highlighted_text_galley(
+        ctx,
         subtitle,
         egui::FontId::proportional(12.0),
         tokens.colors.text_tertiary,
+        tokens.colors.highlight_bg,
+        highlight_terms,
+    );
+    ui.painter().galley(
+        egui::pos2(text_left, rect.top() + 27.0),
+        subtitle_galley,
+        tokens.colors.text_tertiary,
     );
     response
+}
+
+fn highlighted_text_galley(
+    ctx: &egui::Context,
+    text: String,
+    font_id: FontId,
+    base_color: egui::Color32,
+    highlight_bg: egui::Color32,
+    terms: &[String],
+) -> Arc<Galley> {
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = f32::INFINITY;
+    let ranges = search_highlight_ranges(&text, terms);
+    let mut cursor = 0usize;
+    for (start, end) in ranges {
+        if start > cursor {
+            job.append(
+                &text[cursor..start],
+                0.0,
+                TextFormat {
+                    font_id: font_id.clone(),
+                    color: base_color,
+                    ..Default::default()
+                },
+            );
+        }
+        job.append(
+            &text[start..end],
+            0.0,
+            TextFormat {
+                font_id: font_id.clone(),
+                color: base_color,
+                background: highlight_bg,
+                ..Default::default()
+            },
+        );
+        cursor = end;
+    }
+    if cursor < text.len() {
+        job.append(
+            &text[cursor..],
+            0.0,
+            TextFormat {
+                font_id,
+                color: base_color,
+                ..Default::default()
+            },
+        );
+    }
+    ctx.fonts_mut(|fonts| fonts.layout_job(job))
+}
+
+pub(crate) fn search_highlight_ranges(text: &str, terms: &[String]) -> Vec<(usize, usize)> {
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    let lower = text.to_lowercase();
+    let lowered_ok = lower.len() == text.len();
+    for term in terms {
+        let term = term.trim();
+        if term.is_empty() {
+            continue;
+        }
+        let lower_term = term.to_lowercase();
+        if lowered_ok {
+            for (start, _) in lower.match_indices(&lower_term) {
+                let end = start + lower_term.len();
+                if end <= text.len() && text.is_char_boundary(start) && text.is_char_boundary(end) {
+                    ranges.push((start, end));
+                }
+            }
+        } else if let Some(start) = text.find(term) {
+            ranges.push((start, start + term.len()));
+        }
+    }
+    ranges.sort_unstable();
+    let mut merged: Vec<(usize, usize)> = Vec::new();
+    for (start, end) in ranges {
+        if let Some(last) = merged.last_mut()
+            && start <= last.1
+        {
+            last.1 = last.1.max(end);
+            continue;
+        }
+        merged.push((start, end));
+    }
+    merged
 }

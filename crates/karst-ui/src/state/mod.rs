@@ -163,6 +163,10 @@ pub struct UiState {
     pub search_query: String,
     /// 搜索结果；`None` 表示显示笔记列表
     pub search_results: Option<Vec<SearchHit>>,
+    /// 搜索结果键盘导航当前选中项（0-based，列表非空时生效）。
+    pub(crate) search_result_selected: usize,
+    /// 本帧需要把搜索结果列表滚动到选中项（键盘上下移动后设置一次）。
+    pub(crate) search_result_scroll_to: Option<usize>,
     /// 下一个搜索请求 id（单调递增）
     pub next_search_request_id: u64,
     /// 当前等待中的搜索请求 id；过期结果直接丢弃

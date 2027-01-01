@@ -70,6 +70,37 @@ impl SearchQuery {
         !self.notebooks.is_empty() || !self.tags.is_empty()
     }
 
+    /// 从查询字符串中移除一个 `@笔记本` / `#标签` 过滤器（保留其余关键词与过滤条件）。
+    pub(crate) fn remove_filter(raw: &str, kind: FilterKind, value: &str) -> String {
+        let mut parsed = Self::parse(raw);
+        match kind {
+            FilterKind::Notebook => parsed.notebooks.retain(|item| item != value),
+            FilterKind::Tag => parsed.tags.retain(|item| item != value),
+        }
+        parsed.to_query_string()
+    }
+
+    fn to_query_string(&self) -> String {
+        let quote = |value: &str| -> String {
+            if value.chars().any(char::is_whitespace) {
+                format!("\"{value}\"")
+            } else {
+                value.to_owned()
+            }
+        };
+        let mut parts: Vec<String> = Vec::new();
+        for notebook in &self.notebooks {
+            parts.push(format!("@{}", quote(notebook)));
+        }
+        for tag in &self.tags {
+            parts.push(format!("#{}", quote(tag)));
+        }
+        if !self.keywords.is_empty() {
+            parts.push(self.keywords.clone());
+        }
+        parts.join(" ")
+    }
+
     /// 笔记元数据是否满足 `@笔记本`（AND）、`#标签`（AND）条件。
     pub(crate) fn matches_note(&self, note: &NoteSummary) -> bool {
         let notebook_ok = self
@@ -364,5 +395,26 @@ mod tests {
         assert!(trailing_completion_token("hello").is_none());
         assert!(trailing_completion_token(r#"@"工作 项目""#).is_none());
         assert!(trailing_completion_token("").is_none());
+    }
+}
+
+#[cfg(test)]
+mod remove_filter_tests {
+    use super::*;
+
+    #[test]
+    fn remove_filter_rebuilds_query_and_keeps_other_filters() {
+        assert_eq!(
+            SearchQuery::remove_filter("@工作 #rust hello", FilterKind::Tag, "rust"),
+            "@工作 hello"
+        );
+        assert_eq!(
+            SearchQuery::remove_filter("@工作 #rust hello", FilterKind::Notebook, "工作"),
+            "#rust hello"
+        );
+        assert_eq!(
+            SearchQuery::remove_filter(r#"@"工作 项目" #x y"#, FilterKind::Notebook, "工作 项目"),
+            "#x y"
+        );
     }
 }

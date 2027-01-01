@@ -7005,3 +7005,141 @@ fn sidebar_virtualization_renders_only_visible_rows() {
         "标签区也应按视口虚拟化，实际渲染 {rendered_tags} 行"
     );
 }
+
+// ---------- 搜索键盘导航 / 命中高亮 / 过滤 chip（评审后第二批 A） ----------
+
+#[test]
+fn search_highlight_ranges_are_case_insensitive_and_merged() {
+    let ranges = super::sidebar::search_highlight_ranges(
+        "Hello world, hello Rust",
+        &["hello".to_owned(), "rust".to_owned()],
+    );
+    assert_eq!(ranges, vec![(0, 5), (13, 18), (19, 23)]);
+    assert!(
+        super::sidebar::search_highlight_ranges("abc", &[" ".to_owned()]).is_empty(),
+        "空/空白词不应产生高亮"
+    );
+}
+
+#[test]
+fn search_result_keyboard_navigation_opens_selected_and_escape_closes() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.search_open = true;
+    state.search_query = "hello".to_owned();
+    state.search_deadline = None;
+    let hit = |id: &str, path: &str, title: &str| karst_core::SearchHit {
+        note_id: NoteId::parse(id).unwrap(),
+        path: PathBuf::from(path),
+        title: title.to_owned(),
+        snippet: "hello snippet".to_owned(),
+        score: 0.0,
+    };
+    state.search_results = Some(vec![
+        hit(
+            "9f2c7a1b4e8d4f60a3c5b7d9e1f20304",
+            "/vault/notes/a.md",
+            "笔记甲",
+        ),
+        hit(
+            "11111111111111111111111111111111",
+            "/vault/notes/b.md",
+            "笔记乙",
+        ),
+    ]);
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+    let _ = render_texts(&ctx, &backend, &mut state, screen);
+    ctx.memory_mut(|m| m.request_focus(egui::Id::unique("karst_search")));
+    let _ = render_texts(&ctx, &backend, &mut state, screen);
+    assert!(state.search_focused, "搜索框应聚焦");
+
+    fn press_key(
+        ctx: &egui::Context,
+        backend: &Arc<dyn Backend>,
+        state: &mut UiState,
+        screen: egui::Rect,
+        press: egui::Key,
+    ) {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                focused: true,
+                events: vec![egui::Event::Key {
+                    key: press,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                }],
+                ..Default::default()
+            },
+            |ctx| render(ctx, backend, state),
+        );
+        out.drop_without_applying_deltas();
+    }
+    press_key(&ctx, &backend, &mut state, screen, egui::Key::ArrowDown);
+    assert_eq!(state.search_result_selected, 1);
+    press_key(&ctx, &backend, &mut state, screen, egui::Key::ArrowUp);
+    assert_eq!(state.search_result_selected, 0);
+    press_key(&ctx, &backend, &mut state, screen, egui::Key::ArrowDown);
+    press_key(&ctx, &backend, &mut state, screen, egui::Key::Enter);
+    assert_eq!(
+        state.current_note_path.as_deref(),
+        Some(Path::new("/vault/notes/b.md")),
+        "Enter 应打开当前选中的搜索结果"
+    );
+
+    // 重新打开搜索并验证 Esc 关闭搜索、清空查询/结果。
+    state.search_open = true;
+    state.search_query = "hello".to_owned();
+    state.search_results = Some(vec![hit(
+        "11111111111111111111111111111111",
+        "/vault/notes/b.md",
+        "笔记乙",
+    )]);
+    ctx.memory_mut(|m| m.request_focus(egui::Id::unique("karst_search")));
+    let out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    press_key(&ctx, &backend, &mut state, screen, egui::Key::Escape);
+    assert!(!state.search_open, "Esc 应关闭搜索框");
+    assert!(state.search_query.is_empty(), "Esc 应清空查询");
+    assert!(state.search_results.is_none(), "Esc 应清空结果");
+}
+
+#[test]
+fn search_filter_chips_render_and_click_removes_filter() {
+    let mock = mock_with_two_notes();
+    let backend: Arc<dyn Backend> = mock.clone();
+    let mut state = init(&backend, host());
+    state.search_open = true;
+    state.search_query = "#rust hello".to_owned();
+    state.search_deadline = None;
+    state.search_results = Some(vec![karst_core::SearchHit {
+        note_id: NoteId::parse("9f2c7a1b4e8d4f60a3c5b7d9e1f20304").unwrap(),
+        path: PathBuf::from("/vault/notes/a.md"),
+        title: "笔记甲".to_owned(),
+        snippet: "hello".to_owned(),
+        score: 0.0,
+    }]);
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+    let texts = render_texts(&ctx, &backend, &mut state, screen);
+    assert!(
+        texts.iter().any(|(text, _)| text == "标签: rust ×"),
+        "应渲染标签过滤 chip"
+    );
+    click_text(&ctx, &backend, &mut state, screen, "标签: rust ×");
+    assert_eq!(
+        state.search_query, "hello",
+        "点击 chip 应只移除对应过滤条件"
+    );
+}
