@@ -155,6 +155,8 @@ impl UiState {
         self.auto_save_retry_at = None;
         self.ai_proposal = None;
         self.ai_request = None;
+        self.reset_search_highlights();
+        self.apply_pending_search_highlight();
         self.maybe_show_pending_ai_proposal();
     }
 
@@ -228,6 +230,8 @@ impl UiState {
         self.auto_save_retry_at = None;
         self.ai_proposal = None;
         self.ai_request = None;
+        self.reset_search_highlights();
+        self.apply_pending_search_highlight();
         self.maybe_show_pending_ai_proposal();
     }
 
@@ -243,6 +247,8 @@ impl UiState {
         self.auto_save_retry_at = None;
         self.ai_proposal = None;
         self.ai_request = None;
+        self.pending_search_highlight = None;
+        self.reset_search_highlights();
     }
 
     /// 处理拖入窗口的文件：图片写入 `attachments/` 并插入图片语法，其它文件写入附件并插入链接。
@@ -625,6 +631,7 @@ impl UiState {
                         }
                         Err(e) => {
                             self.pending_restore_cursor = None;
+                            self.pending_search_highlight = None;
                             self.error_message = Some(format!("打开笔记失败：{e}"));
                         }
                     }

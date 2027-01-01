@@ -90,3 +90,11 @@
 - **选区/查找高亮按实际字形绘制**：原 `paint_selection` 用行宽 × 字符比例估算 x，对 CJK/中英文混排会切到半个汉字。新增 `render::selection::galley_char_rects` / `paint_galley_char_range`，使用实际绘制 galley 的逐 glyph `pos.x`/`advance_width` 计算每行矩形；行内渲染块通过 `source_map` 把源码 char 范围映射到显示 char 范围，源码/活动块使用 `SourcePaint` galley；无 galley 时保留行盒回退。查找命中与普通文字选区都走该路径；当前匹配仍使用半透明 `highlight_bg`（140 alpha）。
 - **大纲点击标题滚动到视口顶部**：`EditorView::scroll_to_block` 设置 `pending_scroll_align_top`，`paint_contents` 用 `egui::Align::TOP` 调用 `scroll_to_rect_animation`，使点击的标题位于视口顶部，大纲视口 scroll-spy 高亮与点击项一致；查找跳转/脚注跳转仍保持默认“仅保证可见”滚动。
 - 测试：`galley_char_rects_use_real_glyph_advances_and_source_map`（真实 glyph 边界/宽度、source_map 映射）、`outline_click_scrolls_clicked_heading_to_viewport_top`（点击第二章后视口顶部块=第二章且大纲高亮=第二章），测试数 961 → **963**。
+
+
+## 8. 实机反馈后的体验修正（2027-01-01）
+
+用户手工验收通过后反馈两项体验问题，补充修正（不新增依赖，不改无关 UI）：
+- **查找/替换条不再遮挡正文**：从顶部居中悬浮 `Area` 改为主顶栏下方的独立 `Panel::top("karst_find_bar")`，查找/替换条占用布局高度，打开时把侧栏与正文整体下推；结果在视口顶部时不再被查找框盖住，也无需额外滚动避让。测试 `find_shortcuts_open_bar_and_escape_closes` 增加断言：打开查找后正文 y 坐标下移 >20（之前会被悬浮框覆盖）。
+- **侧栏搜索结果打开笔记后高亮匹配**：新增 `search_highlight_query/key/matches` 与 `pending_search_highlight (path, keywords)`；`open_search_result` 在打开前捕获 `SearchQuery.keywords`，目标笔记安装（同步/缓存/异步加载）完成后计算不区分大小写的匹配、跳到第一处匹配并以黄色高亮所有匹配项（与查找面板的当前/其它匹配高亮共用编辑器高亮通道，查找面板打开时优先显示查找结果，关闭后恢复搜索高亮）；编辑变更按文档 revision 重新计算；清除侧栏搜索或切换普通笔记时清理。测试新增 `search_result_open_highlights_matches_and_jumps_to_first`（964 测试）。
+- 已知边界：关键词匹配采用当前 `SearchQuery.keywords` 的整短语子串（与索引查询一致），仅 `@笔记本`/`#标签` 过滤结果无关键词高亮；搜索高亮保持到清除搜索/切换笔记，期间编辑会随文档内容更新。

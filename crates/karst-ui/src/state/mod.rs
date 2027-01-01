@@ -173,6 +173,12 @@ pub struct UiState {
     pub search_query: String,
     /// 搜索结果；`None` 表示显示笔记列表
     pub search_results: Option<Vec<SearchHit>>,
+    /// 侧栏搜索结果打开笔记后的关键词高亮（与查找浮层互不共享状态）。
+    pub(crate) search_highlight_query: Option<String>,
+    pub(crate) search_highlight_key: Option<(String, u64)>,
+    pub(crate) search_highlight_matches: Vec<find::FindMatch>,
+    /// 等待目标笔记安装后应用的关键词高亮（`(目标路径, 关键词)`）。
+    pub(crate) pending_search_highlight: Option<(PathBuf, String)>,
     /// 搜索结果键盘导航当前选中项（0-based，列表非空时生效）。
     pub(crate) search_result_selected: usize,
     /// 本帧需要把搜索结果列表滚动到选中项（键盘上下移动后设置一次）。

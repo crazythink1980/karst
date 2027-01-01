@@ -7447,11 +7447,28 @@ fn find_shortcuts_open_bar_and_escape_closes() {
         );
         out.drop_without_applying_deltas();
     };
+    let base_texts = render_texts(&ctx, &backend, &mut state, screen);
+    let base_y = base_texts
+        .iter()
+        .filter(|(text, pos)| text == "hello world" && pos.y > 50.0)
+        .map(|(_, pos)| pos.y)
+        .fold(f32::MIN, f32::max);
+    assert!(base_y.is_finite(), "应渲染正文");
     run_key(&ctx, &mut state, egui::Key::F, Modifiers::COMMAND);
     assert!(state.find_open, "Ctrl/Cmd+F 应打开查找");
     let texts = render_texts(&ctx, &backend, &mut state, screen);
     assert!(texts.iter().any(|(text, _)| text == "查找"));
     assert!(texts.iter().any(|(text, _)| text == "替换"));
+    let pushed_y = texts
+        .iter()
+        .filter(|(text, pos)| text == "hello world" && pos.y > 50.0)
+        .map(|(_, pos)| pos.y)
+        .fold(f32::MIN, f32::max);
+    assert!(pushed_y.is_finite(), "查找栏打开后仍应渲染正文");
+    assert!(
+        pushed_y > base_y + 20.0,
+        "查找栏应占用顶部面板将正文向下推，避免遮挡匹配内容: base={base_y}, pushed={pushed_y}"
+    );
     // Ctrl/Cmd+H 聚焦替换框（打开状态仍保持）。
     run_key(&ctx, &mut state, egui::Key::H, Modifiers::COMMAND);
     assert!(state.find_open);
@@ -7768,5 +7785,57 @@ fn outline_click_scrolls_clicked_heading_to_viewport_top() {
         state.outline_active_index(),
         Some(1),
         "大纲高亮应与刚点击的标题一致"
+    );
+}
+
+#[test]
+fn search_result_open_highlights_matches_and_jumps_to_first() {
+    let (mut state, mock) = state_with_find_blocks(vec![
+        Block {
+            id: BlockId(1),
+            kind: BlockKind::Paragraph,
+            text: "prefix paragraph".to_owned(),
+        },
+        Block {
+            id: BlockId(2),
+            kind: BlockKind::Paragraph,
+            text: "first needle here".to_owned(),
+        },
+        Block {
+            id: BlockId(3),
+            kind: BlockKind::Paragraph,
+            text: "second needle later".to_owned(),
+        },
+    ]);
+    let backend: Arc<dyn Backend> = mock.clone();
+    state.search_query = "needle".to_owned();
+    state
+        .open_search_result(&backend, PathBuf::from("/vault/notes/find.md"))
+        .unwrap();
+    assert_eq!(
+        state.search_highlight_query.as_deref(),
+        Some("needle"),
+        "打开搜索结果后应保留关键词高亮"
+    );
+    assert_eq!(state.search_highlight_matches.len(), 2);
+    assert_eq!(
+        state
+            .editor
+            .cursor()
+            .cursor
+            .as_ref()
+            .map(|c| (c.block, c.offset)),
+        Some((BlockId(2), 6)),
+        "应跳到第一处匹配"
+    );
+    assert!(state.search_query.is_empty(), "打开结果后侧栏搜索已清空");
+    assert!(state.search_results.is_none());
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+    let _ = render_texts(&ctx, &backend, &mut state, screen);
+    assert_eq!(
+        state.search_highlight_matches.len(),
+        2,
+        "渲染后搜索结果高亮仍应保持"
     );
 }

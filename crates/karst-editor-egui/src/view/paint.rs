@@ -738,7 +738,8 @@ impl EditorView {
                 {
                     continue;
                 }
-                let is_current = self.find_current == Some((block_id, start, end));
+                let is_current = self.find_current == Some((block_id, start, end))
+                    || self.find_current.is_none();
                 let fill = if is_current {
                     // 叠加在文字之上，必须保留透明通道，避免当前匹配的底色遮住文字。
                     let highlight = self.render_style.highlight_bg;

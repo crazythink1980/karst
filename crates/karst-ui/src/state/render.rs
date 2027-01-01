@@ -398,6 +398,8 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
             }
         });
 
+        super::find::render_find_bar(ui, state);
+
         let sidebar_tokens = state.tokens.clone();
         let sidebar_width = state.sidebar_width;
         let panel_resp = widgets::sidebar(ui, &sidebar_tokens, sidebar_width, |ui| {
@@ -472,8 +474,6 @@ pub fn render(ctx: &Context, backend: &Arc<dyn Backend>, state: &mut UiState) {
                     tag_target = Some(tag);
                 }
             });
-
-        super::find::render_find_bar(ctx, state);
 
         // Toast（右下角，队列顺序显示，3 秒淡出）
         if let Some(toast) = state.toasts.front().cloned()

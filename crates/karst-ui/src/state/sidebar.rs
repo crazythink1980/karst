@@ -54,6 +54,8 @@ pub(crate) fn render_sidebar(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, stat
                     ui.memory_mut(|m| m.request_focus(egui::Id::unique("karst_search")));
                 } else {
                     state.clear_search();
+                    state.reset_search_highlights();
+                    state.prepare_find_highlights();
                 }
             }
         });
@@ -139,6 +141,8 @@ pub(crate) fn render_sidebar(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, stat
                 if esc {
                     state.search_open = false;
                     state.clear_search();
+                    state.reset_search_highlights();
+                    state.prepare_find_highlights();
                     state.search_focused = false;
                     state.search_result_selected = 0;
                     state.search_result_scroll_to = None;
@@ -171,6 +175,8 @@ pub(crate) fn render_sidebar(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, stat
             state.search_result_scroll_to = None;
             if state.search_query.is_empty() {
                 state.search_results = None;
+                state.reset_search_highlights();
+                state.prepare_find_highlights();
             }
             // 保证防抖到期时一定有下一帧（即使光标闪烁未触发重绘）。
             ui.ctx()
@@ -231,7 +237,7 @@ pub(crate) fn render_sidebar(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, stat
         let to_open = render_search_results(ui, state, &results);
         state.search_results = Some(results);
         if let Some(path) = to_open
-            && let Err(e) = state.switch_note(backend, path)
+            && let Err(e) = state.open_search_result(backend, path)
         {
             state.error_message = Some(format!("切换笔记失败：{e}"));
         }
@@ -242,7 +248,7 @@ pub(crate) fn render_sidebar(ui: &mut egui::Ui, backend: &Arc<dyn Backend>, stat
     state.sidebar_model = Some(model);
 
     if let Some(path) = search_open_path
-        && let Err(e) = state.switch_note(backend, path)
+        && let Err(e) = state.open_search_result(backend, path)
     {
         state.error_message = Some(format!("切换笔记失败：{e}"));
     }
