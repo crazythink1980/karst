@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | [DESIGN.md](DESIGN.md) | 架构主文档：crate 边界、数据模型、命令模型、持久化、索引、线程/窗口设计 | 架构或契约变更时 |
 | [UOS-ACCEPTANCE.md](UOS-ACCEPTANCE.md) | UOS/信创实机验收清单：渲染/字体/CPU、剪藏扩展、图片本地化、reqwest/aws-lc 构建等 | 发布前/目标环境验证时 |
+| [PROJECT-REVIEW-2027-01-01-HORTUS.md](PROJECT-REVIEW-2027-01-01-HORTUS.md) | 结合 Hortus 的项目评审：代码结构/可扩展性/可读性/Markdown 与编辑体验，分阶段改进路线 | 规划与重构前 |
 | [HORTUS-MARKDOWN-REFERENCE-2027-01-01.md](HORTUS-MARKDOWN-REFERENCE-2027-01-01.md) | 参考 Hortus 的 Markdown 设计分析：注释/行内标签/表格转义本轮实现与后续优先级 | Markdown 演进时 |
 | [WINDOWS-FIX-2026-12-27.md](WINDOWS-FIX-2026-12-27.md) | Windows 修复记录：glutin WGL 特性与窗口句柄交接、微软雅黑字体优先级/粗体 | 平台修复时 |
 | [M7c-REPORT-2026-12-27.md](M7c-REPORT-2026-12-27.md) | M7c 报告：AI 来源标记、右侧 AI 面板、竞态收紧（content_hash + revision）、历史记录、降级三组测试与手工验收模板 | 每次大阶段结束后 |
