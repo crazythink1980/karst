@@ -9,6 +9,21 @@
 //! - [`inline`]：行内 Markdown、表格与灰色揭示标记解析
 //! - [`frontmatter`]：frontmatter 与正文拆分
 //! - [`options`]：统一解析配置
+//!
+//! # 行内解析管线
+//!
+//! `parse_inline_with` / `parse_inline_multiline_with` 固定按以下顺序处理（与代码一致）：
+//!
+//! 1. `pulldown-cmark` 事件 → 基础 [`InlineRun`]（含 INLINE_GUARD 前缀与源码 char 范围）；
+//! 2. `comments::apply_comments`（`ParseOptions.comments`）：`%%...%%` / HTML 注释遮蔽内部语义；
+//! 3. `tags::apply_tags`（`ParseOptions.inline_tags`）：`#tag` / `#父/子`；
+//! 4. `highlight::apply_highlights`：`==text==`；
+//! 5. `footnote_ref::apply_footnote_refs`：`[^label]`；
+//! 6. `reference::apply_reference_links`：`[text][ref]` / `[text][]`；
+//! 7. `markers::attach_marker_info`：为可揭示 run 写入源码标记元数据。
+//!
+//! 代码/数学/Wikilink/图片/脚注引用/任务标记/注释/标签的受保护判定统一由
+//! `inline::protect::is_scannable` / `is_reference_scannable` 提供；引用式链接额外排除 LINK。
 
 pub mod block;
 pub mod frontmatter;
