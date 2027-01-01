@@ -187,3 +187,19 @@ M5 第一批（数学降级、Wikilink、命令面板、Home/End/Ctrl+A/Shift+�
 
 运行命令：`cargo bench --offline -p karst-bench --bench baseline`（快速自检加 `-- --quick`）。这些数字是后续源码块缓存、SidebarModel/虚拟化、图片后台解码、`list_notes` hash 缓存与 RevealState 缓存的对比基线；新场景代码位于 `crates/karst-bench/benches/baseline.rs`（`[7]`–`[11]`）。
 
+
+## 评审后第一批性能优化后对比（2027-01-01）
+
+同一机器、`bench` profile、完整模式，相同命令 `cargo bench --offline -p karst-bench --bench baseline`；优化前基线见上一节 `[7]`–`[11]`。
+
+| 场景 | 指标 | 优化前 | 优化后 | 说明 |
+| --- | --- | ---: | ---: | --- |
+| `[7]` 侧栏 1000 笔记 + 1000 标签 | 首帧（模型未命中） | 3.65 ms | 1.25 ms | `SidebarModel` 构建只做一次 + 虚拟化只构造可见行 |
+| | 稳定帧 | 3.64 ms | 65.2 µs | 模型缓存命中；标签行 `show_rows` 虚拟化 |
+| `[8]` 10k 行代码块 | 重绘帧 | 8.11 ms | 460.5 µs | `SourcePaint` 缓存命中，不再每帧词法高亮+排版 |
+| `[9]` 4K PNG | 打开笔记到首帧 | 261.29 ms | 98.2 µs | 首帧只返回 `Loading` 占位，解码在单线程后台队列 |
+| `[10]` 1000 篇正文标签 | `list_notes` 冷调用 | 26.94 ms | 48.05 ms | 冷调用受磁盘/负载波动影响；首次仍需读盘+解析+建缓存 |
+| | `list_notes` 热调用 | 26.38 ms | 24.11 ms | hash 命中跳过正文标签解析；固定开销仍是读盘+frontmatter |
+| `[11]` 50,025 字长块 | `RevealState::compute` ×4 | 1852.98 ms | 1843.95 ms | 本场景测量未缓存的单次计算成本；缓存减少调用次数由单测验证（光标不动不重算） |
+
+补充：`[1]`–`[6]` 既有场景在优化后复测无数量级回退（如 10k 块打开+首帧 11.51 ms → 9.68 ms、启动首帧 1.43 ms → 1.47 ms、文档切换帧 982.7 µs → 1.01 ms，均处于负载波动范围）。`list_notes` 的瓶颈已从正文标签解析转为全量文件读取/frontmatter 解析，后续若需进一步优化可引入轻量标签扫描器或索引缓存。

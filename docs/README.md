@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | [DESIGN.md](DESIGN.md) | 架构主文档：crate 边界、数据模型、命令模型、持久化、索引、线程/窗口设计 | 架构或契约变更时 |
 | [UOS-ACCEPTANCE.md](UOS-ACCEPTANCE.md) | UOS/信创实机验收清单：渲染/字体/CPU、剪藏扩展、图片本地化、reqwest/aws-lc 构建等 | 发布前/目标环境验证时 |
+| [REVIEW-BATCH1-REPORT-2027-01-01.md](REVIEW-BATCH1-REPORT-2027-01-01.md) | 评审后第一批实施报告：前置确认、4 个前置项、5 个性能项、bench 前后对比、验证与遗留问题 | 阅读第一批改动时 |
 | [PROJECT-REVIEW-2027-01-01-HORTUS.md](PROJECT-REVIEW-2027-01-01-HORTUS.md) | 结合 Hortus 的项目评审：代码结构/可扩展性/可读性/Markdown 与编辑体验，分阶段改进路线 | 规划与重构前 |
 | [HORTUS-MARKDOWN-REFERENCE-2027-01-01.md](HORTUS-MARKDOWN-REFERENCE-2027-01-01.md) | 参考 Hortus 的 Markdown 设计分析：注释/行内标签/表格转义本轮实现与后续优先级 | Markdown 演进时 |
 | [WINDOWS-FIX-2026-12-27.md](WINDOWS-FIX-2026-12-27.md) | Windows 修复记录：glutin WGL 特性与窗口句柄交接、微软雅黑字体优先级/粗体 | 平台修复时 |
@@ -22,7 +23,7 @@
 | [PROJECT-REVIEW-2026-12-25.md](PROJECT-REVIEW-2026-12-25.md) | 2026-12-25 复审：当前状态、UI 缺口、剪藏+AI 排版建议与里程碑调整 | 每次大阶段结束后 |
 | [PROJECT-REVIEW-2026-12.md](PROJECT-REVIEW-2026-12.md) | 2026-12 初次整体评审（历史基线，保留发现与整改记录） | 已归档性质，不再更新 |
 | [ROADMAP.md](ROADMAP.md) | 当前里程碑计划与验收标准（2026-12-25 复审版：新增 M5.5 UI 补全，M6/M7 含剪藏与 AI 排版建议；取代旧文档中的 M3–M6 排期） | 里程碑调整时 |
-| [BENCH-BASELINE.md](BENCH-BASELINE.md) | 性能基线（4 个场景）与回归对比方法 | 每次基准运行后 |
+| [BENCH-BASELINE.md](BENCH-BASELINE.md) | 性能基线（11 个场景）与回归对比方法 | 每次基准运行后 |
 | [PERFORMANCE-GUIDELINES.md](PERFORMANCE-GUIDELINES.md) | 内存、CPU、字体、缓存、重绘/IME 与 notify 的工程规约、测量方法和评审清单 | 性能/缓存/事件循环约定变更时 |
 | [DESIGN-UI.md](DESIGN-UI.md) | UI 设计规范：token、组件、主题、行内揭示 | UI 规范变更时 |
 | [MARKDOWN-EDITOR-SPEC.md](MARKDOWN-EDITOR-SPEC.md) | Markdown 语法矩阵、交互与渲染规范 | 接入新语法前 |

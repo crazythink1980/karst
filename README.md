@@ -59,6 +59,7 @@ cargo bench --offline -p karst-bench --bench baseline
 
 - [设计文档](docs/DESIGN.md) — 架构、数据模型、命令模型、持久化与里程碑契约
 - [M5.5 与近期优化报告（2026-12-26）](docs/M5.5-REPORT-2026-12-26.md) — M5.5 完成项、性能/体积/字体/粘贴修复、验证结果与 M6 前置事项
+- [评审后第一批实施报告（2027-01-01）](docs/REVIEW-BATCH1-REPORT-2027-01-01.md) — 前置确认、check-docs/谓词/模块文档/bench、5 个性能项与前后对比
 - [结合 Hortus 的项目评审（2027-01-01）](docs/PROJECT-REVIEW-2027-01-01-HORTUS.md) — 代码结构、可扩展性、可读性、Markdown 功能与编辑体验的分阶段改进方案
 - [Hortus Markdown 参考分析（2027-01-01）](docs/HORTUS-MARKDOWN-REFERENCE-2027-01-01.md) — 参考 Hortus 的差异矩阵、本轮注释/行内标签/表格转义实现与后续优先级
 - [Windows 修复记录（2026-12-27）](docs/WINDOWS-FIX-2026-12-27.md) — glow/WGL 后端修复、Windows 微软雅黑字体与粗体选择

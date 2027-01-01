@@ -53,14 +53,20 @@ karst-shell: proportional=Noto Sans (wght 400, 0.68MB, index=0), monospace=Noto 
 | --- | --- | --- |
 | 最近文档 `note_cache` | 2 个完整 `EditorView`；移入缓存时调用 `clear_visual_caches()` 释放布局/渲染/图片缓存，保留 Document、undo、滚动位置 | `karst-ui/src/state/actions.rs` |
 | `UndoStack` | 最大深度 256；命令文本粗估 8MB 预算；超限从最旧记录淘汰，始终保留最新一条 | `karst-editor/src/undo.rs` |
-| 图片纹理 `ImageCache` | 最多 32 项；约 64MB RGBA8 像素预算（16M 像素）；按 LRU 淘汰；滚回可重新加载；单张纹理上传前最大边长 2048 | `karst-editor-egui/src/view/image.rs` |
+| 图片纹理 `ImageCache` | 最多 32 项；约 64MB RGBA8 像素预算（16M 像素）；按 LRU 淘汰；滚回可重新加载；单张纹理上传前最大边长 2048；本地图片由**单线程后台队列**解码（generation 取消），按 `(path, mtime, len)` 失效 | `karst-editor-egui/src/view/image.rs` |
 | `rendered_paints` | 只保留视口上下各 2 个缓冲块 + active/cursor/selected/表格编辑块 | `karst-editor-egui/src/view/layout.rs` |
+| `source_paints` | 源码/活动块（CodeBlock 高亮、MathBlock/Table 源码等）galley 缓存，与 `rendered_paints` 同视口裁剪；内容 hash/宽度/字体/主题/块类型变化失效 | `karst-editor-egui/src/view/layout.rs` |
+| 代码高亮防抖 | 仅当前光标 `CodeBlock`：≤8KB 即时；≤32KB 45ms；>32KB 180ms；非活动块与缓存命中零开销；文本立即更新，高亮延后 | `karst-editor-egui/src/view/layout.rs` |
+| `RevealState` | 单条缓存 `(block_id, visible_text_hash, cursor_offset)`；失焦不写缓存，切块/文本/光标变化失效 | `karst-editor-egui/src/view/mod.rs` |
+| `SidebarModel` | 按 `note_list_revision`/`notebook_list_revision`/`tags_filter`/`collapsed_notebooks` 失效；缓存过滤分组、标签计数、唯一标签/笔记本、扁平行与总高；笔记树/标签列表仅构造视口内行 | `karst-ui/src/state/sidebar_model.rs` |
+| 正文标签缓存 | 每个笔记路径保存 `(content_hash, inline_tags, last_used)`；LRU 容量 2048；内容 hash 变化/删除笔记显式清理 | `karst-vault/src/vault.rs` |
 | 布局高度 | 离屏释放行盒，但通过 `MemoryLayoutCache::release_layout_preserving_height` 写入高度估算；`total_height`/`block_top` 必须稳定 | `karst-editor/src/layout.rs` |
 
 额外规则：
 
 - **不得**把 `MemoryLayoutCache` 的高度/前缀和简单丢弃：滚动条依赖总高，离屏只能释放“行盒细节/渲染 galley”，不能释放高度。
 - 图片纹理缓存淘汰后不能导致“图永远变占位”：被绘制时通过 `get()` 刷新 LRU；可见图片不能因为一次插入被驱逐到消失。
+- 图片解码禁止在 UI 线程同步读盘/解码（首帧只投递后台队列并返回 `Loading` 占位）；后台线程只做解码/降采样，纹理上传必须在主线程；同一 URL 的旧 generation 结果必须丢弃；源文件删除/改写后按 `(path, mtime, len)` 失效。
 - 图片解码禁止同时保留 `DynamicImage` + `to_rgba8()` 副本 + `ColorImage` 三份完整 RGBA；先按源通道格式（RGB/RGBA）降采样，再在超过 2048 最大边长时生成小尺寸 `ColorImage`；上传前释放中间缓冲，布局/显示使用原图尺寸比例，纹理像素预算按实际上传纹理统计。
 - Linux glibc 会在堆中保留已释放的中等大小块；大纹理（≥256KB）上传完成后在 shell 调用一次 `malloc_trim(0)` 归还空闲堆页，避免图片解码峰值把 VmRSS 长期抬高。其它平台/分配器为空操作，不随每帧调用。
 - 撤销栈不得无限增长；不得在每次 push 时做完整序列化，只做命令文本/结构的粗估字节数。
@@ -230,7 +236,7 @@ default_depth_is_bounded_and_undo_respects_byte_budget
 
 - 字体：拉丁 proportional 优先 `Inter / Noto Sans / DejaVu Sans / Liberation Sans / Cantarell / Adwaita Sans`；拉丁 monospace 优先 `JetBrains Mono / DejaVu Sans Mono / Liberation Mono / Noto Sans Mono / Adwaita Mono`；CJK fallback 文泉驿优先，其次 Droid，再次 Noto。
 - 本机实测日志（Fedora 可变字体）：`proportional=Noto Sans (wght 400, 0.68MB)`、`monospace=Noto Sans Mono (wght 400, 0.54MB)`（与正文同族配对，行内代码/正文基线一致）、`cjk_fallback=Noto Sans CJK SC (wght 100, 31.17MB)`、`cjk_bold=reuse-cjk-fallback`、`emoji=Noto Emoji (wght 400, 0.85MB)`。可变字体一份字节同时生成常规/粗体两个 `FontData`。静态字体系统（如 UOS）会显示 `cjk_bold=Noto Sans CJK SC (wght 700, ...)`，约多一份 Bold 字体常驻，这是中文真实粗体的必要开销；日志里的 `wght` 字段可用于确认是否误用了常规 face。
-- note cache：2；undo：256 条 / 8MB；图片缓存：32 项 / 约 64MB RGBA8 像素预算；离屏渲染缓存：视口 ±2 块。
+- note cache：2；undo：256 条 / 8MB；图片缓存：32 项 / 约 64MB RGBA8 像素预算（后台单线程解码、`Loading` 占位、`(path, mtime, len)` 失效）；离屏渲染缓存：视口 ±2 块（`rendered_paints` + `source_paints`）；源码块高亮防抖：8KB/32KB/180ms；`RevealState` 单条缓存；`SidebarModel` 按 revision/过滤/折叠失效；正文标签缓存 2048 条 LRU。
 
 ### 7.2 2026-12-26 空闲 CPU 事件复盘
 
