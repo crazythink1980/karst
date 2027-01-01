@@ -25,6 +25,22 @@ impl EditorView {
     ) {
         let scroll_y = viewport.min.y;
         self.scroll_y = scroll_y;
+        // 后台图片解码完成时在主线程上传纹理，并让所有图片块重新按新尺寸布局。
+        let image_poll_changed = self.image_cache.poll_results(ui.ctx());
+        if image_poll_changed {
+            let image_ids: Vec<BlockId> = self
+                .session
+                .document()
+                .blocks
+                .iter()
+                .filter(|block| block.kind.is_image())
+                .map(|block| block.id)
+                .collect();
+            for id in image_ids {
+                self.layout_hashes.remove(&id);
+                self.rendered_paints.remove(&id);
+            }
+        }
         let selected_before = self.selected_block;
         let palette = RenderPalette::from_render_style(&self.render_style);
         self.sync_table_edit_mode();
@@ -407,6 +423,7 @@ impl EditorView {
             || output.doc_changed
             || self.selected_block != selected_before
             || self.has_due_code_highlight(std::time::Instant::now())
+            || image_poll_changed
         {
             self.refresh_layout(ui.ctx(), layout_viewport, active, palette, reveal);
         }

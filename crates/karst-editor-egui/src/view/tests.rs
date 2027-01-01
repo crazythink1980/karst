@@ -2323,6 +2323,22 @@ fn temp_image_dir(name: &str) -> std::path::PathBuf {
     dir
 }
 
+/// 等待后台图片解码完成（轮询帧直到 Ready，再跑一帧让布局使用新尺寸）。
+fn wait_for_image_ready(ctx: &egui::Context, v: &mut EditorView, rect: egui::Rect, url: &str) {
+    for _ in 0..4_000 {
+        run_editor_frame(ctx, v, rect, Vec::new());
+        if matches!(
+            v.image_cache.get(url),
+            Some(super::image::ImageState::Ready { .. })
+        ) {
+            run_editor_frame(ctx, v, rect, Vec::new());
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("图片应在超时前完成后台解码: {url}");
+}
+
 #[test]
 fn local_image_block_decodes_and_uses_aspect_ratio() {
     let dir = temp_image_dir("local");
@@ -2337,7 +2353,7 @@ fn local_image_block_decodes_and_uses_aspect_ratio() {
     v.set_attachment_root(Some(dir.clone()));
     let ctx = egui::Context::default();
     let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
-    run_editor_frame(&ctx, &mut v, rect, Vec::new());
+    wait_for_image_ready(&ctx, &mut v, rect, "attachments/a.png");
 
     assert!(
         matches!(
@@ -4518,7 +4534,7 @@ fn large_local_image_downscales_texture_but_preserves_display_aspect() {
     v.set_attachment_root(Some(dir.clone()));
     let ctx = egui::Context::default();
     let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
-    run_editor_frame(&ctx, &mut v, rect, Vec::new());
+    wait_for_image_ready(&ctx, &mut v, rect, "attachments/large.png");
 
     match v.image_cache.get("attachments/large.png") {
         Some(super::image::ImageState::Ready { texture, size }) => {
@@ -4964,4 +4980,69 @@ fn reveal_state_cache_avoids_recompute_until_key_changes() {
     assert_eq!(v.reveal_compute_count, 4, "切换块应重算");
     let _ = v.reveal_state();
     assert_eq!(v.reveal_compute_count, 4);
+}
+
+#[test]
+fn image_background_decode_loading_ready_cache_hit_and_mtime_invalidation() {
+    use super::image::{ImageCache, ImageState, ensure_image_state};
+
+    let dir = temp_image_dir("async");
+    let path = dir.join("attachments/a.png");
+    ::image::RgbaImage::from_pixel(20, 10, ::image::Rgba([255, 0, 0, 255]))
+        .save(&path)
+        .unwrap();
+    let ctx = egui::Context::default();
+    let mut cache = ImageCache::new();
+
+    // 首次 ensure：立即返回 Loading（主线程不做同步解码），后台队列只投递一次。
+    let state = ensure_image_state(&mut cache, Some(&dir), "attachments/a.png", &ctx);
+    assert!(
+        matches!(state, ImageState::Loading),
+        "首次加载应返回 Loading 占位而不是阻塞解码"
+    );
+    assert_eq!(cache.dispatched_jobs, 1);
+
+    let mut ready = false;
+    for _ in 0..200 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        if cache.poll_results(&ctx) {
+            ready = true;
+            break;
+        }
+    }
+    assert!(ready, "后台线程应完成解码并回传结果");
+    assert!(matches!(
+        cache.get("attachments/a.png"),
+        Some(ImageState::Ready { .. })
+    ));
+    assert_eq!(cache.dispatched_jobs, 1);
+
+    // (path, mtime, len) 未变化 → 命中 Ready，不重复投递。
+    let state = ensure_image_state(&mut cache, Some(&dir), "attachments/a.png", &ctx);
+    assert!(matches!(state, ImageState::Ready { .. }));
+    assert_eq!(cache.dispatched_jobs, 1, "缓存命中不应重复解码");
+
+    // 改写不同尺寸/内容 → mtime/len 变化，缓存失效并重新进入 Loading。
+    ::image::RgbaImage::from_pixel(30, 20, ::image::Rgba([0, 255, 0, 255]))
+        .save(&path)
+        .unwrap();
+    let state = ensure_image_state(&mut cache, Some(&dir), "attachments/a.png", &ctx);
+    assert!(
+        matches!(state, ImageState::Loading),
+        "文件变化后应失效旧缓存并重新加载"
+    );
+    assert_eq!(cache.dispatched_jobs, 2);
+    for _ in 0..200 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        if cache.poll_results(&ctx) {
+            break;
+        }
+    }
+    match cache.get("attachments/a.png") {
+        Some(ImageState::Ready { size, .. }) => {
+            assert_eq!(*size, vec2(30.0, 20.0), "应使用重写后的新图片尺寸");
+        }
+        _ => panic!("改写后的图片应完成解码"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
