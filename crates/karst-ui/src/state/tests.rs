@@ -7669,3 +7669,44 @@ fn outline_scroll_spy_follows_viewport_without_moving_cursor() {
         "仅滚动、不移动光标时大纲高亮应跟随视口变为第二章"
     );
 }
+
+#[test]
+fn find_next_scrolls_to_match_even_when_editor_not_focused() {
+    let mut blocks = vec![Block {
+        id: BlockId(1),
+        kind: BlockKind::Paragraph,
+        text: "start paragraph".to_owned(),
+    }];
+    for i in 1..40 {
+        blocks.push(Block {
+            id: BlockId(i + 1),
+            kind: BlockKind::Paragraph,
+            text: format!("filler paragraph {i}"),
+        });
+    }
+    blocks.push(Block {
+        id: BlockId(42),
+        kind: BlockKind::Paragraph,
+        text: "target match near bottom".to_owned(),
+    });
+    let (mut state, mock) = state_with_find_blocks(blocks);
+    let backend: Arc<dyn Backend> = mock.clone();
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 500.0));
+    // 先渲染建立布局，再打开查找（查找框聚焦、编辑器不聚焦）。
+    let _ = render_texts(&ctx, &backend, &mut state, screen);
+    state.open_find(false);
+    state.find_query = "target".to_owned();
+    state.ensure_find_matches();
+    state.find_next(false); // 单匹配时循环回自身，触发 jump_to_current_find
+    let _ = render_texts(&ctx, &backend, &mut state, screen);
+    assert_eq!(
+        state.editor.cursor().cursor.as_ref().map(|c| c.block),
+        Some(BlockId(42))
+    );
+    assert!(
+        state.editor.scroll_y() > 0.0,
+        "焦点在查找框时，查找跳转仍应滚动编辑器到目标匹配（scroll_y={}）",
+        state.editor.scroll_y()
+    );
+}

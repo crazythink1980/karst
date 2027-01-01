@@ -6,7 +6,7 @@ Karst 是一个本地优先的 Rust 桌面 Markdown 笔记应用：文件系统�
 
 - 9 个 crate 已实现：`karst-core`、`karst-markdown`、`karst-editor`、`karst-editor-egui`、`karst-vault`、`karst-index`、`karst-ui`、`karst-shell`、`karst-app`。
 - `karst-sync` 为后续里程碑的预留空壳；`karst-ai` 已完成 M7a/M7b/M7c（确认层 + MockProvider + 提示词/严格 schema + Ollama/远程适配 + AI 来源标记/右侧 AI 面板/提案竞态收紧；本地 ONNX/Candle 运行时待依赖确认）。
-- 全工作区 **959 个测试**通过；`scripts/ci.sh`（fmt/clippy/test/check-docs）与 GitHub Actions 门禁已建立；性能基线见 [docs/BENCH-BASELINE.md](docs/BENCH-BASELINE.md)。
+- 全工作区 **961 个测试**通过；`scripts/ci.sh`（fmt/clippy/test/check-docs）与 GitHub Actions 门禁已建立；性能基线见 [docs/BENCH-BASELINE.md](docs/BENCH-BASELINE.md)。
 - 2026-12-26 内存/模型收口：拉丁主字体优先小字体、CJK fallback 文泉驿 → Droid → Noto 且只加载一份；笔记本采用扁平顶层文件夹模型（`NoteSummary.notebook`）；note cache 2、undo 256/8MB、图片 LRU 与离屏渲染缓存裁剪。
 - 搜索框支持 `@笔记本` / `#标签` 过滤（多标签 AND，带自动补全）；侧栏标签区独立滚动不限数量。
 - Markdown 支持源码保留注释（`%%...%%` / HTML 注释，参考 Hortus）与正文 `#标签`/层级标签（并入侧栏标签与搜索）；表格单元格输入 `|` 自动转义。
@@ -59,6 +59,7 @@ cargo bench --offline -p karst-bench --bench baseline
 
 - [设计文档](docs/DESIGN.md) — 架构、数据模型、命令模型、持久化与里程碑契约
 - [M5.5 与近期优化报告（2026-12-26）](docs/M5.5-REPORT-2026-12-26.md) — M5.5 完成项、性能/体积/字体/粘贴修复、验证结果与 M6 前置事项
+- [第二批 A 评审 P1 修复报告（2027-01-01）](docs/REVIEW2A-P1-REPORT-2027-01-01.md) — open_url 迁移至 WindowHost、大纲视口 scroll-spy、真实窗口验收与验收中缺陷修复
 - [评审后第二批 A 实施报告（2027-01-01）](docs/REVIEW-BATCH2A-REPORT-2027-01-01.md) — 前置确认、查找替换、链接/标签点击、大纲面板、搜索键盘导航与验收记录
 - [评审后第一批实施报告（2027-01-01）](docs/REVIEW-BATCH1-REPORT-2027-01-01.md) — 前置确认、check-docs/谓词/模块文档/bench、5 个性能项与前后对比
 - [结合 Hortus 的项目评审（2027-01-01）](docs/PROJECT-REVIEW-2027-01-01-HORTUS.md) — 代码结构、可扩展性、可读性、Markdown 功能与编辑体验的分阶段改进方案

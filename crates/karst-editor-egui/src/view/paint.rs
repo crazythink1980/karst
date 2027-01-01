@@ -316,10 +316,27 @@ impl EditorView {
                             // 按下即记录选区 anchor，拖动由上面的分支扩展；不切换源码模式。
                             if response.clicked() {
                                 let command = ui.input(|i| i.modifiers.command);
-                                let footnote = self.pending_click_footnote.take();
-                                let wikilink = self.pending_click_wikilink.take();
-                                let link = self.pending_click_link.take();
-                                let tag = self.pending_click_tag.take();
+                                // 快速点击时 press/release 可能落在同一帧，按下帧的 pending 尚未写入；
+                                // 此时用当前命中偏移兜底解析目标（同样适用于布局切换后的 release）。
+                                let footnote = self.pending_click_footnote.take().or_else(|| {
+                                    self.block_by_id(c.block).and_then(|block| {
+                                        super::hit_test::footnote_label_at(block, c.offset)
+                                    })
+                                });
+                                let wikilink = self.pending_click_wikilink.take().or_else(|| {
+                                    self.block_by_id(c.block).and_then(|block| {
+                                        super::hit_test::wikilink_target_at(block, c.offset)
+                                    })
+                                });
+                                let link = self.pending_click_link.take().or_else(|| {
+                                    self.block_by_id(c.block).and_then(|block| {
+                                        super::hit_test::link_target_at(block, c.offset)
+                                    })
+                                });
+                                let tag = self.pending_click_tag.take().or_else(|| {
+                                    self.block_by_id(c.block)
+                                        .and_then(|block| super::hit_test::tag_at(block, c.offset))
+                                });
                                 self.pointer_anchor = None;
                                 if command && let Some(target) = link {
                                     self.link_request = Some(target);
@@ -644,7 +661,14 @@ impl EditorView {
                 }
                 let is_current = self.find_current == Some((block_id, start, end));
                 let fill = if is_current {
-                    self.render_style.highlight_bg
+                    // 叠加在文字之上，必须保留透明通道，避免当前匹配的底色遮住文字。
+                    let highlight = self.render_style.highlight_bg;
+                    egui::Color32::from_rgba_unmultiplied(
+                        highlight.r(),
+                        highlight.g(),
+                        highlight.b(),
+                        140,
+                    )
                 } else {
                     self.render_style.accent_weak
                 };
@@ -698,11 +722,15 @@ impl EditorView {
             None
         };
         self.last_caret_rect = caret_rect;
+        // 程序性跳转（查找上下处/大纲点击/脚注返回）即使焦点在查找框等控件，
+        // 也必须滚动编辑器到目标光标；光标绘制仍只在编辑器聚焦时进行。
+        if scroll_to_cursor
+            && let Some(target) = self.caret_rect(&snapshot, content_rect, text_left, ui.ctx())
+        {
+            // 键盘输入/回车后立即跟随，避免编辑时先动画滚动、光标短暂不可见。
+            ui.scroll_to_rect_animation(target, None, egui::style::ScrollAnimation::none());
+        }
         if let Some(caret) = caret_rect {
-            if scroll_to_cursor {
-                // 键盘输入/回车后立即跟随，避免编辑时先动画滚动、光标短暂不可见。
-                ui.scroll_to_rect_animation(caret, None, egui::style::ScrollAnimation::none());
-            }
             let accent = self.render_style.accent;
             ui.painter().line_segment(
                 [caret.left_top(), caret.left_bottom()],

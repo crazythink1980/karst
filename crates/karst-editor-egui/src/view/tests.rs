@@ -5130,3 +5130,61 @@ fn ctrl_click_standard_link_and_tag_emit_editor_requests() {
         "Ctrl/Cmd+Click #标签应产生 tag_request"
     );
 }
+
+#[test]
+fn ctrl_click_same_frame_press_release_still_emits_link_and_tag_requests() {
+    let mut v = view(vec![
+        para(1, "[link](https://example.com) "),
+        para(2, "#rust"),
+    ]);
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+    let _ = frame_texts(&ctx, &mut v, rect);
+
+    // 同一帧内同时投递按下与松开（真实快速点击/输入采样可能合并），并保持 Ctrl/Cmd 按下。
+    let click_same_frame = |ctx: &egui::Context, v: &mut EditorView, pos: egui::Pos2| {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                time: Some(0.0),
+                screen_rect: Some(rect),
+                focused: true,
+                events: vec![
+                    egui::Event::ModifiersChanged(egui::Modifiers::COMMAND),
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::COMMAND,
+                    },
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: egui::Modifiers::COMMAND,
+                    },
+                ],
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.root_ui(|ui| {
+                    let _ = v.show(ui);
+                });
+            },
+        );
+        out.drop_without_applying_deltas();
+    };
+    click_same_frame(&ctx, &mut v, pos2(40.0, 10.0));
+    assert_eq!(
+        v.take_link_request().as_deref(),
+        Some("https://example.com"),
+        "同帧 press+release 的 Ctrl/Cmd+Click 链接仍应产生请求"
+    );
+    let top2 = v.layout_cache.block_top(BlockId(2)).unwrap();
+    click_same_frame(&ctx, &mut v, pos2(40.0, top2 + 10.0));
+    assert_eq!(
+        v.take_tag_request().as_deref(),
+        Some("rust"),
+        "同帧 press+release 的 Ctrl/Cmd+Click 标签仍应产生请求"
+    );
+}
