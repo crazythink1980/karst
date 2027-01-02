@@ -216,11 +216,6 @@ impl UiState {
             self.editor.set_find_highlights(highlights, None);
             return;
         }
-        if self.find_last_key.is_none() {
-            // 查找只在回车提交后计算；输入中不自动跳到匹配/高亮，避免打断输入。
-            self.editor.set_find_highlights(Vec::new(), None);
-            return;
-        }
         self.ensure_find_matches();
         let highlights: Vec<(BlockId, usize, usize)> = self
             .find_matches
@@ -439,11 +434,8 @@ pub(crate) fn render_find_bar(ui: &mut egui::Ui, state: &mut UiState) {
                     .corner_radius(tokens.radius.md)
                     .inner_margin(egui::Margin::symmetric(8, 6))
                     .show(ui, |ui| {
-                        let searched = state.find_last_key.is_some();
                         let match_label = if state.find_query.trim().is_empty() {
                             String::new()
-                        } else if !searched {
-                            "回车搜索".to_owned()
                         } else if state.find_matches.is_empty() {
                             "无结果".to_owned()
                         } else {
@@ -453,8 +445,8 @@ pub(crate) fn render_find_bar(ui: &mut egui::Ui, state: &mut UiState) {
                                 state.find_matches.len()
                             )
                         };
-                        let show_nav = searched && state.find_matches.len() > 1;
-                        let has_matches = searched && !state.find_matches.is_empty();
+                        let show_nav = state.find_matches.len() > 1;
+                        let has_matches = !state.find_matches.is_empty();
                         let focus_in_bar = ui.memory(|memory| {
                             memory.has_focus(query_id) || memory.has_focus(replace_id)
                         });
@@ -567,7 +559,7 @@ pub(crate) fn render_find_bar(ui: &mut egui::Ui, state: &mut UiState) {
                         if state.find_replace_visible {
                             ui.add_space(4.0);
                             let replace_input_width =
-                                (inner_width - 24.0 - 140.0 - spacing * 4.0).clamp(110.0, 280.0);
+                                (inner_width - 24.0 - 52.0 - spacing * 4.0).clamp(110.0, 280.0);
                             ui.horizontal(|ui| {
                                 ui.add_space(24.0 + spacing);
                                 ui.add(
@@ -576,28 +568,32 @@ pub(crate) fn render_find_bar(ui: &mut egui::Ui, state: &mut UiState) {
                                         .hint_text("替换为...")
                                         .desired_width(replace_input_width),
                                 );
-                                ui.add_enabled_ui(has_matches, |ui| {
-                                    if widgets::button(
-                                        ui,
-                                        &tokens,
-                                        "替换",
-                                        widgets::ButtonVariant::Primary,
-                                    )
-                                    .clicked()
-                                    {
-                                        replace_current = true;
-                                    }
-                                    if widgets::button(
-                                        ui,
-                                        &tokens,
-                                        "全部替换",
-                                        widgets::ButtonVariant::Secondary,
-                                    )
-                                    .clicked()
-                                    {
-                                        replace_all = true;
-                                    }
-                                });
+                                if icon_button_sized(
+                                    ui,
+                                    &tokens,
+                                    Icon::Replace,
+                                    "替换当前匹配",
+                                    tokens.colors.bg_surface,
+                                    24.0,
+                                )
+                                .clicked()
+                                    && has_matches
+                                {
+                                    replace_current = true;
+                                }
+                                if icon_button_sized(
+                                    ui,
+                                    &tokens,
+                                    Icon::ReplaceAll,
+                                    "全部替换",
+                                    tokens.colors.bg_surface,
+                                    24.0,
+                                )
+                                .clicked()
+                                    && has_matches
+                                {
+                                    replace_all = true;
+                                }
                             });
                         }
                         focused_in_bar = ui.memory(|memory| {
@@ -629,19 +625,11 @@ pub(crate) fn render_find_bar(ui: &mut egui::Ui, state: &mut UiState) {
         ctx.request_repaint();
         return;
     }
-    if query_changed {
+    if query_changed || case_changed {
+        // 动态搜索：每输入/删除一个字符（或切换大小写）立即重新计算匹配并更新高亮。
         state.find_last_key = None;
-        state.find_matches.clear();
         state.find_current = 0;
-        state.prepare_find_highlights();
-        ctx.request_repaint();
-    } else if case_changed {
-        state.find_last_key = None;
-        state.find_matches.clear();
-        state.find_current = 0;
-        if !state.find_query.trim().is_empty() {
-            state.find_submit(true);
-        }
+        state.ensure_find_matches();
         state.prepare_find_highlights();
         ctx.request_repaint();
     } else if next {

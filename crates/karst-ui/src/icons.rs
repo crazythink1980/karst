@@ -32,6 +32,8 @@ pub enum Icon {
     ChevronRight,
     ChevronDown,
     ChevronUp,
+    Replace,
+    ReplaceAll,
 }
 
 /// 新建笔记本可选的图标（存储名, 中文名）。
@@ -226,6 +228,22 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32, bg:
                 vec![p(0.24, 0.64), p(0.50, 0.34), p(0.76, 0.64)],
                 stroke,
             ));
+        }
+        Icon::Replace => {
+            painter.line_segment([p(0.20, 0.50), p(0.80, 0.50)], stroke);
+            painter.add(Shape::line(
+                vec![p(0.60, 0.30), p(0.80, 0.50), p(0.60, 0.70)],
+                stroke,
+            ));
+        }
+        Icon::ReplaceAll => {
+            for y in [0.34, 0.66] {
+                painter.line_segment([p(0.20, y), p(0.80, y)], stroke);
+                painter.add(Shape::line(
+                    vec![p(0.60, y - 0.14), p(0.80, y), p(0.60, y + 0.14)],
+                    stroke,
+                ));
+            }
         }
     }
 }

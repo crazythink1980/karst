@@ -7475,8 +7475,7 @@ fn find_shortcuts_open_bar_and_escape_closes() {
     run_key(&ctx, &mut state, egui::Key::H, Modifiers::COMMAND);
     assert!(state.find_open);
     assert!(state.find_replace_visible, "Ctrl/Cmd+H 应展开替换行");
-    let texts = render_texts(&ctx, &backend, &mut state, screen);
-    assert!(texts.iter().any(|(text, _)| text == "全部替换"));
+    let _ = render_texts(&ctx, &backend, &mut state, screen);
     // Esc 关闭查找并清空高亮。
     run_key(&ctx, &mut state, egui::Key::Escape, Modifiers::NONE);
     assert!(!state.find_open, "Esc 应关闭查找");
@@ -7846,22 +7845,22 @@ fn search_result_open_highlights_matches_and_jumps_to_first() {
 }
 
 #[test]
-fn find_enter_submits_search_then_navigates_and_shows_count() {
+fn find_dynamic_search_updates_on_input_and_navigates_with_enter() {
     let (mut state, mock) = state_with_find_blocks(vec![
         Block {
             id: BlockId(1),
             kind: BlockKind::Paragraph,
-            text: "alpha hello".to_owned(),
+            text: "one hello".to_owned(),
         },
         Block {
             id: BlockId(2),
             kind: BlockKind::Paragraph,
-            text: "beta hello".to_owned(),
+            text: "two hello".to_owned(),
         },
         Block {
             id: BlockId(3),
             kind: BlockKind::Paragraph,
-            text: "gamma hello".to_owned(),
+            text: "four hello".to_owned(),
         },
     ]);
     let backend: Arc<dyn Backend> = mock.clone();
@@ -7871,24 +7870,38 @@ fn find_enter_submits_search_then_navigates_and_shows_count() {
     let _ = render_texts(&ctx, &backend, &mut state, screen);
     ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("karst_find_query")));
     let _ = render_texts(&ctx, &backend, &mut state, screen);
-    // 输入查询但不回车：不应立即计算匹配/跳转。
-    let out = ctx.run_pass(
-        egui::RawInput {
-            screen_rect: Some(screen),
-            focused: true,
-            events: vec![egui::Event::Text("hello".to_owned())],
-            ..Default::default()
-        },
-        |ctx| render(ctx, &backend, &mut state),
-    );
-    out.drop_without_applying_deltas();
+    let send_text = |ctx: &egui::Context, state: &mut UiState, text: &str| {
+        let out = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                focused: true,
+                events: vec![egui::Event::Text(text.to_owned())],
+                ..Default::default()
+            },
+            |ctx| render(ctx, &backend, state),
+        );
+        out.drop_without_applying_deltas();
+    };
+    // 每输入一个字符都立即动态搜索（无需按回车）。
+    send_text(&ctx, &mut state, "h");
+    assert_eq!(state.find_query, "h");
+    assert_eq!(state.find_matches.len(), 3, "输入首字符即应搜索");
+    send_text(&ctx, &mut state, "ello");
     assert_eq!(state.find_query, "hello");
-    assert!(
-        state.find_matches.is_empty(),
-        "输入过程中不应自动搜索（需按回车搜索）"
+    assert_eq!(state.find_matches.len(), 3);
+    assert_eq!(state.find_current, 0);
+    assert_eq!(
+        state
+            .editor
+            .cursor()
+            .cursor
+            .as_ref()
+            .map(|c| (c.block, c.offset)),
+        Some((BlockId(1), 4)),
+        "动态搜索应跳到第一处匹配"
     );
     let texts = render_texts(&ctx, &backend, &mut state, screen);
-    assert!(texts.iter().any(|(text, _)| text == "回车搜索"));
+    assert!(texts.iter().any(|(text, _)| text == "1/3"));
 
     let press_key = |ctx: &egui::Context, state: &mut UiState, key: egui::Key, mods: Modifiers| {
         let out = ctx.run_pass(
@@ -7909,21 +7922,6 @@ fn find_enter_submits_search_then_navigates_and_shows_count() {
         out.drop_without_applying_deltas();
     };
     press_key(&ctx, &mut state, egui::Key::Enter, Modifiers::NONE);
-    assert_eq!(state.find_matches.len(), 3, "回车后应计算全部匹配");
-    assert_eq!(state.find_current, 0);
-    assert_eq!(
-        state
-            .editor
-            .cursor()
-            .cursor
-            .as_ref()
-            .map(|c| (c.block, c.offset)),
-        Some((BlockId(1), 6)),
-        "首次回车应跳到第一处匹配"
-    );
-    let texts = render_texts(&ctx, &backend, &mut state, screen);
-    assert!(texts.iter().any(|(text, _)| text == "1/3"));
-    press_key(&ctx, &mut state, egui::Key::Enter, Modifiers::NONE);
     assert_eq!(state.find_current, 1);
     assert_eq!(
         state.editor.cursor().cursor.as_ref().map(|c| c.block),
@@ -7941,6 +7939,31 @@ fn find_enter_submits_search_then_navigates_and_shows_count() {
         },
     );
     assert_eq!(state.find_current, 0, "Shift+Enter 应回到上一处");
+
+    // 删除字符也触发一次搜索，删除到空则清空结果/高亮。
+    let out = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            focused: true,
+            events: vec![egui::Event::Key {
+                key: egui::Key::Backspace,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+            ..Default::default()
+        },
+        |ctx| render(ctx, &backend, &mut state),
+    );
+    out.drop_without_applying_deltas();
+    assert_eq!(state.find_query, "hell");
+    assert_eq!(state.find_matches.len(), 3, "删除字符后应按新查询重新搜索");
+    for _ in 0..4 {
+        press_key(&ctx, &mut state, egui::Key::Backspace, Modifiers::NONE);
+    }
+    assert!(state.find_query.is_empty());
+    assert!(state.find_matches.is_empty(), "清空查询应清空匹配");
 }
 
 #[test]
@@ -7954,17 +7977,14 @@ fn find_replace_mode_toggles_replace_row_visibility() {
     let ctx = egui::Context::default();
     let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
     state.open_find(false);
-    let texts = render_texts(&ctx, &backend, &mut state, screen);
-    assert!(!texts.iter().any(|(text, _)| text == "全部替换"));
+    let _ = render_texts(&ctx, &backend, &mut state, screen);
+    assert!(!state.find_replace_visible);
     state.toggle_find_replace_mode();
     assert!(state.find_replace_visible);
-    let texts = render_texts(&ctx, &backend, &mut state, screen);
-    assert!(
-        texts.iter().any(|(text, _)| text == "全部替换"),
-        "替换模式应显示替换/全部替换行"
-    );
+    let _ = render_texts(&ctx, &backend, &mut state, screen);
+    assert!(state.find_replace_visible, "替换模式应显示替换行");
     state.toggle_find_replace_mode();
     assert!(!state.find_replace_visible);
-    let texts = render_texts(&ctx, &backend, &mut state, screen);
-    assert!(!texts.iter().any(|(text, _)| text == "全部替换"));
+    let _ = render_texts(&ctx, &backend, &mut state, screen);
+    assert!(!state.find_replace_visible);
 }
